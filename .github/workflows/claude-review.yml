@@ -4,9 +4,8 @@ name: Claude code review
 # posts its findings as PR comments. It only comments; it never approves, merges or pushes.
 #
 # Credentials: the job uses the GitHub environment named CLAUDE_CODE_OAUTH_TOKEN, which holds a
-# secret of the same name (from `claude setup-token`, uses the Claude subscription). A repository
-# secret CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY also works.
-# Without any of them the job skips itself instead of failing.
+# secret of the same name (from `claude setup-token`, uses the Claude subscription).
+# Without it the job skips itself instead of failing.
 
 on:
   pull_request:
@@ -31,13 +30,12 @@ jobs:
         id: auth
         env:
           OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          if [ -n "$OAUTH" ] || [ -n "$API_KEY" ]; then
+          if [ -n "$OAUTH" ]; then
             echo "has=true" >> "$GITHUB_OUTPUT"
           else
             echo "has=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Add CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY to enable Claude code review."
+            echo "::notice::Add the CLAUDE_CODE_OAUTH_TOKEN secret to enable Claude code review."
           fi
 
       - uses: actions/checkout@v4
@@ -57,8 +55,13 @@ jobs:
       - uses: anthropics/claude-code-action@v1
         if: steps.auth.outputs.has == 'true'
         with:
+          # Only the subscription token is passed. Passing an empty ANTHROPIC_API_KEY as well
+          # sets that variable to an empty string for Claude Code. To use an API key instead,
+          # replace this line with: anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Full output while the reviewer is being set up, so a failure shows its real error.
+          # The repository is private; turn this off once reviews run reliably.
+          show_full_output: true
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
