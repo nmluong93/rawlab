@@ -3,10 +3,10 @@ name: Claude code review
 # Runs the code-reviewer agent (.claude/agents/code-reviewer.md) on every pull request and
 # posts its findings as PR comments. It only comments; it never approves, merges or pushes.
 #
-# Setup (once): add ONE of these repository secrets in Settings > Secrets and variables > Actions
-#   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` (uses your Claude subscription), or
-#   ANTHROPIC_API_KEY        from console.anthropic.com (billed per use)
-# Without a secret the job skips itself instead of failing.
+# Credentials: the job uses the GitHub environment named CLAUDE_CODE_OAUTH_TOKEN, which holds a
+# secret of the same name (from `claude setup-token`, uses the Claude subscription). A repository
+# secret CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY also works.
+# Without any of them the job skips itself instead of failing.
 
 on:
   pull_request:
@@ -21,33 +21,41 @@ jobs:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: CLAUDE_CODE_OAUTH_TOKEN
     permissions:
       contents: read
       pull-requests: write
       id-token: write
-    env:
-      HAS_CLAUDE_AUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
     steps:
-      - name: Skip without credentials
-        if: env.HAS_CLAUDE_AUTH != 'true'
-        run: echo "::notice::Add CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY to enable Claude code review."
+      - name: Check credentials
+        id: auth
+        env:
+          OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$OAUTH" ] || [ -n "$API_KEY" ]; then
+            echo "has=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Add CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY to enable Claude code review."
+          fi
 
       - uses: actions/checkout@v4
-        if: env.HAS_CLAUDE_AUTH == 'true'
+        if: steps.auth.outputs.has == 'true'
         with:
           fetch-depth: 0
 
       - uses: dtolnay/rust-toolchain@stable
-        if: env.HAS_CLAUDE_AUTH == 'true'
+        if: steps.auth.outputs.has == 'true'
         with:
           components: rustfmt, clippy
 
       - name: Software GPU for GPU tests
-        if: env.HAS_CLAUDE_AUTH == 'true'
+        if: steps.auth.outputs.has == 'true'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
 
       - uses: anthropics/claude-code-action@v1
-        if: env.HAS_CLAUDE_AUTH == 'true'
+        if: steps.auth.outputs.has == 'true'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
