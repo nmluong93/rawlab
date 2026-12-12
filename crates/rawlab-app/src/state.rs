@@ -93,6 +93,9 @@ pub enum Slider {
     Shadows,
     Whites,
     Blacks,
+    Texture,
+    Clarity,
+    Dehaze,
     Vibrance,
     Saturation,
     Curve(CurveParam),
@@ -113,8 +116,14 @@ impl Slider {
         Slider::Blacks,
     ];
 
-    /// The Presence section of the Basic panel.
-    pub const PRESENCE: [Slider; 2] = [Slider::Vibrance, Slider::Saturation];
+    /// The Presence section of the Basic panel, in Lightroom's order.
+    pub const PRESENCE: [Slider; 5] = [
+        Slider::Texture,
+        Slider::Clarity,
+        Slider::Dehaze,
+        Slider::Vibrance,
+        Slider::Saturation,
+    ];
 
     /// Tone curve region sliders, in Lightroom's order.
     pub const CURVE_REGIONS: [Slider; 4] = [
@@ -159,6 +168,9 @@ impl Slider {
             Slider::Shadows => "Shadows",
             Slider::Whites => "Whites",
             Slider::Blacks => "Blacks",
+            Slider::Texture => "Texture",
+            Slider::Clarity => "Clarity",
+            Slider::Dehaze => "Dehaze",
             Slider::Vibrance => "Vibrance",
             Slider::Saturation => "Saturation",
             Slider::Curve(p) => match p {
@@ -255,6 +267,9 @@ impl EditorState {
             Slider::Shadows => r.shadows,
             Slider::Whites => r.whites,
             Slider::Blacks => r.blacks,
+            Slider::Texture => r.texture,
+            Slider::Clarity => r.clarity,
+            Slider::Dehaze => r.dehaze,
             Slider::Vibrance => r.vibrance,
             Slider::Saturation => r.saturation,
             Slider::Curve(p) => curve_value(&r.tone_curve, p),
@@ -291,6 +306,9 @@ impl EditorState {
             Slider::Shadows => r.shadows = v,
             Slider::Whites => r.whites = v,
             Slider::Blacks => r.blacks = v,
+            Slider::Texture => r.texture = v,
+            Slider::Clarity => r.clarity = v,
+            Slider::Dehaze => r.dehaze = v,
             Slider::Vibrance => r.vibrance = v,
             Slider::Saturation => r.saturation = v,
             Slider::Curve(p) => *curve_field(&mut r.tone_curve, p) = v,
@@ -659,7 +677,7 @@ mod tests {
     #[test]
     fn slider_lists_cover_every_control_once() {
         let all = Slider::every();
-        assert_eq!(all.len(), 8 + 2 + 4 + 3 + 24);
+        assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24);
         for (i, a) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
         }
@@ -668,6 +686,9 @@ mod tests {
     #[test]
     fn presence_and_mixer_sliders_map_to_the_recipe() {
         let mut s = state();
+        s.set(Slider::Texture, 12.0, true);
+        s.set(Slider::Clarity, -35.0, true);
+        s.set(Slider::Dehaze, 60.0, true);
         s.set(Slider::Vibrance, 40.0, true);
         s.set(Slider::Saturation, -20.0, true);
         s.set(Slider::Hsl(1, HslChannel::Hue), 15.0, true);
@@ -676,6 +697,7 @@ mod tests {
         s.set(Slider::Curve(CurveParam::SplitMidtones), 60.0, true);
         let r = s.recipe();
         assert_eq!((r.vibrance, r.saturation), (40.0, -20.0));
+        assert_eq!((r.texture, r.clarity, r.dehaze), (12.0, -35.0, 60.0));
         assert_eq!(r.hsl[1].hue, 15.0);
         assert_eq!(r.hsl[5].luminance, -30.0);
         assert_eq!(r.hsl[5].hue, 0.0);

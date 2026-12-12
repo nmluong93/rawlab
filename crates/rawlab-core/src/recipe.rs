@@ -99,6 +99,10 @@ pub struct EditRecipe {
     pub whites: f32,
     /// -100..+100
     pub blacks: f32,
+    /// Presence: -100..+100 each.
+    pub texture: f32,
+    pub clarity: f32,
+    pub dehaze: f32,
     /// -100..+100
     pub vibrance: f32,
     /// -100..+100
@@ -119,6 +123,9 @@ impl Default for EditRecipe {
             shadows: 0.0,
             whites: 0.0,
             blacks: 0.0,
+            texture: 0.0,
+            clarity: 0.0,
+            dehaze: 0.0,
             vibrance: 0.0,
             saturation: 0.0,
             hsl: [HslBand::default(); 8],
@@ -167,6 +174,9 @@ impl EditRecipe {
             shadows: t(self.shadows),
             whites: t(self.whites),
             blacks: t(self.blacks),
+            texture: t(self.texture),
+            clarity: t(self.clarity),
+            dehaze: t(self.dehaze),
             vibrance: t(self.vibrance),
             saturation: t(self.saturation),
             hsl: self.hsl.map(|b| HslBand {
@@ -298,6 +308,8 @@ mod tests {
     fn clamps_new_panels() {
         let mut r = EditRecipe {
             vibrance: 500.0,
+            clarity: -300.0,
+            dehaze: 101.0,
             ..Default::default()
         };
         r.hsl[7].hue = -250.0;
@@ -305,6 +317,7 @@ mod tests {
         r.tone_curve.point = vec![CurvePoint { x: -5.0, y: 400.0 }];
         let c = r.clamped();
         assert_eq!(c.vibrance, 100.0);
+        assert_eq!((c.clarity, c.dehaze), (-100.0, 100.0));
         assert_eq!(c.hsl[7].hue, -100.0);
         assert_eq!(c.tone_curve.split_shadows, limits::SPLIT.0);
         assert_eq!(c.tone_curve.point[0], CurvePoint { x: 0.0, y: 255.0 });

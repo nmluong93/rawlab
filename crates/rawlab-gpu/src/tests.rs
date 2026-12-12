@@ -464,3 +464,62 @@ fn all_new_controls_together_match_cpu() {
     r.tone_curve.lights = 30.0;
     assert_matches_cpu(&frame, &r);
 }
+
+#[test]
+fn clarity_texture_and_dehaze_match_cpu() {
+    let frame = gradient_frame(96, 64);
+    for (texture, clarity, dehaze) in [
+        (0.0, 100.0, 0.0),
+        (0.0, -100.0, 0.0),
+        (100.0, 0.0, 0.0),
+        (-60.0, 0.0, 0.0),
+        (0.0, 0.0, 80.0),
+        (0.0, 0.0, -70.0),
+        (40.0, 55.0, 30.0),
+    ] {
+        assert_matches_cpu(
+            &frame,
+            &EditRecipe {
+                texture,
+                clarity,
+                dehaze,
+                ..Default::default()
+            },
+        );
+    }
+}
+
+#[test]
+fn local_controls_follow_orientation() {
+    // The guides stay in sensor orientation; the develop pass must sample them with the same
+    // source coordinates as the base image.
+    let mut frame = gradient_frame(72, 40);
+    for o in [
+        Orientation::Rotate90,
+        Orientation::Rotate180,
+        Orientation::Rotate270,
+    ] {
+        frame.orientation = o;
+        assert_matches_cpu(
+            &frame,
+            &EditRecipe {
+                clarity: 80.0,
+                dehaze: 40.0,
+                ..Default::default()
+            },
+        );
+    }
+}
+
+#[test]
+fn guides_are_built_at_the_planned_size() {
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(2100, 30);
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let (cb, tb) = rawlab_core::local::guide_blocks(2100, 30);
+    assert_eq!((cb, tb), (4, 1));
+    let t = &img.textures;
+    assert_eq!((t.clarity.width(), t.clarity.height()), (525, 8));
+    assert_eq!((t.texture.width(), t.texture.height()), (2100, 30));
+    assert!(img.gpu_bytes() > 2100 * 30 * 8);
+}

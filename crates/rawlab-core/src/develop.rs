@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use crate::color::{self, Mat3};
 use crate::curve::{self, CurveLut};
 use crate::decode::RawFrame;
+use crate::local::{self, LocalSample};
 use crate::recipe::{EditRecipe, WhiteBalance};
 
 /// Recipe values resolved into the numbers the pipeline uses directly.
@@ -36,6 +37,12 @@ pub struct DevelopParams {
     /// Vibrance and saturation, -1..1.
     pub vibrance: f32,
     pub saturation: f32,
+    /// Texture and Clarity: how strongly local detail (in stops) is scaled; Dehaze -1..1.
+    pub texture: f32,
+    pub clarity: f32,
+    pub dehaze: f32,
+    /// True when Texture, Clarity or Dehaze is set, so the guides are read.
+    pub local_on: bool,
     /// True when any color mixer, vibrance or saturation value is set. When false the Oklab
     /// stage is skipped, so photos without these edits render exactly as before.
     pub color_on: bool,
@@ -44,6 +51,19 @@ pub struct DevelopParams {
 /// Hue (degrees, Oklab LCh) at the centre of each color mixer range: red, orange, yellow, green,
 /// aqua, blue, purple, magenta. These are the hues of the matching pure sRGB colors.
 pub const HSL_CENTERS_DEG: [f32; 8] = [29.0, 56.0, 110.0, 142.0, 195.0, 264.0, 295.0, 328.0];
+
+/// Local detail gain of Clarity and Texture at 100 (detail is multiplied by 1 + this).
+const CLARITY_STRENGTH: f32 = 0.7;
+const TEXTURE_STRENGTH: f32 = 0.6;
+/// Largest local brightness change from Clarity and Texture together, in stops.
+const LOCAL_LIMIT_STOPS: f32 = 2.0;
+/// How much haze Dehaze at 100 removes (fraction of the estimated haze), and the least
+/// transmission it leaves, so dense haze is not pushed to black.
+const DEHAZE_STRENGTH: f32 = 0.9;
+const DEHAZE_MIN_T: f32 = 0.2;
+/// Negative Dehaze blends toward this grey, by up to this much.
+const ADD_HAZE_GREY: f32 = 0.8;
+const ADD_HAZE_STRENGTH: f32 = 0.5;
 
 /// How far a hue slider at 100 moves a color toward its neighbour range, as a fraction of the gap.
 const HSL_HUE_REACH: f32 = 0.75;
@@ -80,6 +100,10 @@ impl DevelopParams {
             curve: curve::bake(&r.tone_curve),
             curve_on: !curve::is_identity(&r.tone_curve),
             hsl: hsl_params(&r),
+            texture: r.texture / 100.0 * TEXTURE_STRENGTH,
+            clarity: r.clarity / 100.0 * CLARITY_STRENGTH,
+            dehaze: r.dehaze / 100.0,
+            local_on: r.texture != 0.0 || r.clarity != 0.0 || r.dehaze != 0.0,
             vibrance: r.vibrance / 100.0,
             saturation: r.saturation / 100.0,
             color_on: r.vibrance != 0.0
@@ -219,13 +243,52 @@ pub fn tone_v1(v: f32, p: &DevelopParams) -> f32 {
 /// Develop one demosaiced camera-RGB pixel (normalized 0..1, before white balance) into
 /// linear sRGB 0..1.
 pub fn develop_pixel(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
+    develop_pixel_local(cam, LocalSample::default(), p)
+}
+
+/// Texture, Clarity and Dehaze on linear Rec.2020 `rgb` (after exposure). `cam` is the same
+/// pixel before white balance, which the guides were built from.
+pub fn apply_local(rgb: [f32; 3], cam: [f32; 3], ls: LocalSample, p: &DevelopParams) -> [f32; 3] {
+    let g = local::GUIDE_LUMA;
+    let lp = (cam[0] * g[0] + cam[1] * g[1] + cam[2] * g[2])
+        .max(local::LOG_FLOOR)
+        .log2();
+    let y =
+        rgb[0] * color::REC2020_LUMA[0] + rgb[1] * color::REC2020_LUMA[1] + rgb[2] * color::REC2020_LUMA[2];
+    let v = y.max(0.0).powf(1.0 / TONE_GAMMA).min(1.0);
+    // Clarity works mostly on midtones; Texture reaches further into shadows and highlights.
+    let mid = 4.0 * v * (1.0 - v);
+    let stops = (p.clarity * (lp - ls.clarity_base) * mid
+        + p.texture * (lp - ls.texture_base) * (0.5 + 0.5 * mid))
+        .clamp(-LOCAL_LIMIT_STOPS, LOCAL_LIMIT_STOPS);
+    let mut rgb = rgb.map(|c| c * stops.exp2());
+
+    // Dehaze inverts the haze model I = J t + A (1 - t) with airlight A = 1 and the haze
+    // amount taken from the blurred dark channel. Negative values add haze instead.
+    let haze = (ls.haze * p.exposure_gain).clamp(0.0, 1.0);
+    if p.dehaze > 0.0 {
+        let t = (1.0 - DEHAZE_STRENGTH * p.dehaze * haze).max(DEHAZE_MIN_T);
+        rgb = rgb.map(|c| ((c - (1.0 - t)) / t).max(0.0));
+    } else if p.dehaze < 0.0 {
+        let k = -p.dehaze * ADD_HAZE_STRENGTH;
+        rgb = rgb.map(|c| c + (ADD_HAZE_GREY - c) * k);
+    }
+    rgb
+}
+
+/// [`develop_pixel`] with the guide values for this pixel, used when Texture, Clarity or
+/// Dehaze is set.
+pub fn develop_pixel_local(cam: [f32; 3], ls: LocalSample, p: &DevelopParams) -> [f32; 3] {
     // White balance, then clip so saturated highlights stay neutral instead of turning pink.
     let wb = [
         (cam[0] * p.wb[0]).min(1.0),
         (cam[1] * p.wb[1]).min(1.0),
         (cam[2] * p.wb[2]).min(1.0),
     ];
-    let rgb = color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0) * p.exposure_gain);
+    let mut rgb = color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0) * p.exposure_gain);
+    if p.local_on {
+        rgb = apply_local(rgb, cam, ls, p);
+    }
 
     let l =
         rgb[0] * color::REC2020_LUMA[0] + rgb[1] * color::REC2020_LUMA[1] + rgb[2] * color::REC2020_LUMA[2];
@@ -306,6 +369,9 @@ pub struct Rgb8Image {
 pub fn render_cpu(frame: &RawFrame, recipe: &EditRecipe) -> Rgb8Image {
     let p = DevelopParams::resolve(frame, recipe);
     let cam = demosaic_bilinear(frame);
+    let guides = p
+        .local_on
+        .then(|| local::build_guides(&cam, frame.width, frame.height, frame.as_shot_wb));
     let (sw, sh) = (frame.width, frame.height);
     let (dw, dh) = frame.display_size();
     let m = frame.orientation.display_to_source();
@@ -322,7 +388,11 @@ pub fn render_cpu(frame: &RawFrame, recipe: &EditRecipe) -> Rgb8Image {
                 let sv = m[1][0] * u + m[1][1] * v + m[1][2];
                 let sx = ((su * sw as f32) as u32).min(sw - 1);
                 let sy = ((sv * sh as f32) as u32).min(sh - 1);
-                let out = develop_pixel(cam[(sy * sw + sx) as usize], &p);
+                let ls = guides
+                    .as_ref()
+                    .map(|(c, t)| local::sample_guides(c, t, su, sv))
+                    .unwrap_or_default();
+                let out = develop_pixel_local(cam[(sy * sw + sx) as usize], ls, &p);
                 let i = (dx * 3) as usize;
                 for c in 0..3 {
                     row[i + c] = (color::srgb_encode(out[c]) * 255.0 + 0.5) as u8;
@@ -593,5 +663,134 @@ mod tests {
             (lifted[0] - lifted[2]).abs() < 1e-4,
             "master curve keeps greys grey"
         );
+    }
+
+    #[test]
+    fn clarity_and_texture_scale_local_detail() {
+        let cam = [0.3, 0.3, 0.3];
+        // This pixel is half a stop brighter than its blurred surroundings.
+        let lp = 0.3f32.log2();
+        let ls = LocalSample {
+            clarity_base: lp - 0.5,
+            texture_base: lp - 0.5,
+            haze: 0.0,
+        };
+        let base = develop_pixel_local(cam, ls, &params(EditRecipe::default()));
+        let more = |r: EditRecipe| develop_pixel_local(cam, ls, &params(r))[1];
+        assert!(
+            more(EditRecipe {
+                clarity: 100.0,
+                ..Default::default()
+            }) > base[1] + 0.02
+        );
+        assert!(
+            more(EditRecipe {
+                clarity: -100.0,
+                ..Default::default()
+            }) < base[1] - 0.02
+        );
+        assert!(
+            more(EditRecipe {
+                texture: 100.0,
+                ..Default::default()
+            }) > base[1] + 0.02
+        );
+        // A pixel that matches its surroundings is left alone.
+        let flat = LocalSample {
+            clarity_base: lp,
+            texture_base: lp,
+            haze: 0.0,
+        };
+        let c = develop_pixel_local(
+            cam,
+            flat,
+            &params(EditRecipe {
+                clarity: 100.0,
+                texture: 100.0,
+                ..Default::default()
+            }),
+        );
+        assert!((c[1] - develop_pixel(cam, &params(EditRecipe::default()))[1]).abs() < 1e-5);
+    }
+
+    #[test]
+    fn dehaze_removes_and_adds_haze() {
+        let cam = [0.5, 0.55, 0.6];
+        let hazy = LocalSample {
+            clarity_base: 0.0,
+            texture_base: 0.0,
+            haze: 0.45,
+        };
+        let p0 = params(EditRecipe::default());
+        let rgb = [0.5, 0.55, 0.6];
+        let base = apply_local(rgb, cam, hazy, &DevelopParams { local_on: true, ..p0 });
+        let clear = apply_local(
+            rgb,
+            cam,
+            hazy,
+            &params(EditRecipe {
+                dehaze: 100.0,
+                ..Default::default()
+            }),
+        );
+        let more = apply_local(
+            rgb,
+            cam,
+            hazy,
+            &params(EditRecipe {
+                dehaze: -100.0,
+                ..Default::default()
+            }),
+        );
+        let spread = |c: [f32; 3]| c[2] - c[0];
+        assert!(clear[1] < base[1], "dehaze darkens the haze veil");
+        assert!(
+            spread(clear) > spread(base) * 1.2,
+            "and brings back color contrast"
+        );
+        assert!(spread(more) < spread(base), "negative dehaze washes colors out");
+        // No haze, nothing to remove.
+        let clean = LocalSample { haze: 0.0, ..hazy };
+        let c = apply_local(
+            rgb,
+            cam,
+            clean,
+            &params(EditRecipe {
+                dehaze: 100.0,
+                ..Default::default()
+            }),
+        );
+        assert!((c[1] - rgb[1]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn local_controls_off_render_like_before() {
+        let p = params(EditRecipe::default());
+        assert!(!p.local_on);
+        let ls = LocalSample {
+            clarity_base: -3.0,
+            texture_base: 1.0,
+            haze: 0.9,
+        };
+        assert_eq!(
+            develop_pixel_local([0.2, 0.3, 0.4], ls, &p),
+            develop_pixel([0.2, 0.3, 0.4], &p)
+        );
+    }
+
+    #[test]
+    fn clarity_adds_contrast_to_a_cpu_render() {
+        // A gradient frame: Clarity raises local contrast, so neighbouring pixels differ more.
+        let f = crate::synthetic::gradient_frame(64, 48);
+        let base = render_cpu(&f, &EditRecipe::default());
+        let clar = render_cpu(
+            &f,
+            &EditRecipe {
+                clarity: 100.0,
+                ..Default::default()
+            },
+        );
+        assert_eq!(base.pixels.len(), clar.pixels.len());
+        assert_ne!(base.pixels, clar.pixels);
     }
 }

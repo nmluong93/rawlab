@@ -6,6 +6,7 @@
 //!   8-bit sRGB texture the UI can show directly, at any size.
 //! - [`Pipelines::render_full_rgba`] runs the same pass at full resolution for export.
 
+use rawlab_core::local;
 use rawlab_core::{DevelopParams, Orientation, RawFrame};
 use wgpu::util::DeviceExt;
 
@@ -14,6 +15,10 @@ pub use wgpu;
 /// Format of every rendered output: gamma-encoded sRGB in 8 bits, as egui expects.
 pub const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const BASE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Clarity guide: log2 luminance and dark channel. Texture guide: log2 luminance.
+/// 32-bit, read with `textureLoad` and filtered by hand, so no filtering support is needed.
+const CLARITY_GUIDE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+const TEXTURE_GUIDE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
@@ -90,6 +95,7 @@ struct DevelopUniform {
     tone_a: [f32; 4],
     tone_b: [f32; 4],
     color: [f32; 4],
+    local: [f32; 4],
     hsl: [[f32; 4]; 8],
     curve: [[f32; 4]; rawlab_core::curve::LUT_SIZE],
 }
@@ -114,6 +120,7 @@ impl DevelopUniform {
                 if p.curve_on { 1.0 } else { 0.0 },
                 if p.color_on { 1.0 } else { 0.0 },
             ],
+            local: [p.texture, p.clarity, p.dehaze, if p.local_on { 1.0 } else { 0.0 }],
             hsl: p.hsl,
             curve: p.curve.map(|e| [e[0], e[1], e[2], 0.0]),
         }
@@ -187,6 +194,10 @@ pub struct Pipelines {
     demosaic: wgpu::RenderPipeline,
     downsample: wgpu::RenderPipeline,
     develop: wgpu::RenderPipeline,
+    extract_clarity: wgpu::RenderPipeline,
+    extract_texture: wgpu::RenderPipeline,
+    blur_clarity: wgpu::RenderPipeline,
+    blur_texture: wgpu::RenderPipeline,
     linear_sampler: wgpu::Sampler,
     trilinear_sampler: wgpu::Sampler,
 }
@@ -196,6 +207,12 @@ impl Pipelines {
         let demosaic = shader(device, "demosaic", include_str!("shaders/demosaic.wgsl"));
         let downsample = shader(device, "downsample", include_str!("shaders/downsample.wgsl"));
         let develop = shader(device, "develop", include_str!("shaders/develop.wgsl"));
+        let extract = shader(
+            device,
+            "guide extract",
+            include_str!("shaders/guide_extract.wgsl"),
+        );
+        let blur = shader(device, "guide blur", include_str!("shaders/guide_blur.wgsl"));
         let sampler = |label, mip| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some(label),
@@ -211,6 +228,10 @@ impl Pipelines {
             demosaic: fullscreen_pipeline(device, "demosaic", &demosaic, BASE_FORMAT),
             downsample: fullscreen_pipeline(device, "downsample", &downsample, BASE_FORMAT),
             develop: fullscreen_pipeline(device, "develop", &develop, OUTPUT_FORMAT),
+            extract_clarity: fullscreen_pipeline(device, "extract clarity", &extract, CLARITY_GUIDE_FORMAT),
+            extract_texture: fullscreen_pipeline(device, "extract texture", &extract, TEXTURE_GUIDE_FORMAT),
+            blur_clarity: fullscreen_pipeline(device, "blur clarity", &blur, CLARITY_GUIDE_FORMAT),
+            blur_texture: fullscreen_pipeline(device, "blur texture", &blur, TEXTURE_GUIDE_FORMAT),
             linear_sampler: sampler("linear", wgpu::MipmapFilterMode::Nearest),
             trilinear_sampler: sampler("trilinear", wgpu::MipmapFilterMode::Linear),
         }
@@ -277,7 +298,7 @@ impl Pipelines {
         // Export gets its own uniform buffer. It can run on a worker thread while the UI keeps
         // rendering previews, and sharing the preview buffer would let a slider change made
         // between this write and the submit leak into the exported file.
-        let binding = DevelopBinding::new(device, self, &image.base);
+        let binding = DevelopBinding::new(device, self, &image.textures);
         self.encode_render(queue, &mut encoder, image, &binding, params, &target);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
@@ -347,9 +368,135 @@ pub struct GpuImage {
     height: u32,
     orientation: Orientation,
     mip_levels: u32,
-    base: wgpu::Texture,
+    textures: ImageTextures,
     /// Uniform buffer and bind group for preview renders, reused for every slider change.
     preview_binding: DevelopBinding,
+}
+
+/// The GPU textures of one photo: the demosaiced base with its mips, and the two guides for
+/// Texture, Clarity and Dehaze (see `rawlab_core::local`).
+struct ImageTextures {
+    base: wgpu::Texture,
+    clarity: wgpu::Texture,
+    texture: wgpu::Texture,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ExtractUniform {
+    info: [u32; 4],
+    wb: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct BlurUniform {
+    info: [i32; 4],
+    weights: [[f32; 4]; 16],
+}
+
+/// Most Gaussian weights a blur pass takes (radius 63).
+const MAX_BLUR_WEIGHTS: usize = 64;
+
+fn guide_texture(
+    device: &wgpu::Device,
+    label: &str,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+fn bind_texture_and_uniform(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    view: &wgpu::TextureView,
+    contents: &[u8],
+) -> wgpu::BindGroup {
+    let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("guide params"),
+        contents,
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("guide"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: buf.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+/// Encode the passes that build one guide: extract into a scratch texture, blur across into
+/// the guide, blur down back into the scratch, which becomes the guide. Returns the guide.
+#[allow(clippy::too_many_arguments)]
+fn encode_guide(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    base: &wgpu::Texture,
+    src_size: (u32, u32),
+    block: u32,
+    wb: [f32; 3],
+    sigma: f32,
+    extract: &wgpu::RenderPipeline,
+    blur: &wgpu::RenderPipeline,
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
+    let size = local::guide_size(src_size.0, src_size.1, block);
+    let a = guide_texture(device, "guide", size, format);
+    let b = guide_texture(device, "guide scratch", size, format);
+    let (av, bv) = (
+        a.create_view(&Default::default()),
+        b.create_view(&Default::default()),
+    );
+    let base_view = base.create_view(&wgpu::TextureViewDescriptor {
+        base_mip_level: 0,
+        mip_level_count: Some(1),
+        ..Default::default()
+    });
+    let ex = ExtractUniform {
+        info: [block, src_size.0, src_size.1, 0],
+        wb: [wb[0], wb[1], wb[2], 0.0],
+    };
+    let bind = bind_texture_and_uniform(device, extract, &base_view, bytemuck::bytes_of(&ex));
+    run_pass(encoder, "guide extract", &av, extract, &bind);
+
+    let weights = local::gaussian_weights(sigma);
+    let weights = &weights[..weights.len().min(MAX_BLUR_WEIGHTS)];
+    let mut packed = [[0.0f32; 4]; 16];
+    for (i, w) in weights.iter().enumerate() {
+        packed[i / 4][i % 4] = *w;
+    }
+    let radius = weights.len() as i32 - 1;
+    for (dir, src, dst) in [([1, 0], &av, &bv), ([0, 1], &bv, &av)] {
+        let u = BlurUniform {
+            info: [dir[0], dir[1], radius, 0],
+            weights: packed,
+        };
+        let bind = bind_texture_and_uniform(device, blur, src, bytemuck::bytes_of(&u));
+        run_pass(encoder, "guide blur", dst, blur, &bind);
+    }
+    a
 }
 
 /// A develop uniform buffer and the bind group that reads it with an image's base texture.
@@ -360,8 +507,10 @@ struct DevelopBinding {
 }
 
 impl DevelopBinding {
-    fn new(device: &wgpu::Device, pipelines: &Pipelines, base: &wgpu::Texture) -> Self {
-        let base_view = base.create_view(&Default::default());
+    fn new(device: &wgpu::Device, pipelines: &Pipelines, textures: &ImageTextures) -> Self {
+        let base_view = textures.base.create_view(&Default::default());
+        let clarity_view = textures.clarity.create_view(&Default::default());
+        let texture_view = textures.texture.create_view(&Default::default());
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("develop params"),
             size: std::mem::size_of::<DevelopUniform>() as u64,
@@ -383,6 +532,14 @@ impl DevelopBinding {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&clarity_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&texture_view),
                 },
             ],
         });
@@ -504,17 +661,48 @@ impl GpuImage {
                 &bind,
             );
         }
+        let (clarity_block, texture_block) = local::guide_blocks(w, h);
+        let (cw, ch) = local::guide_size(w, h, clarity_block);
+        let clarity = encode_guide(
+            device,
+            &mut encoder,
+            &base,
+            (w, h),
+            clarity_block,
+            frame.as_shot_wb,
+            local::clarity_sigma(cw, ch),
+            &pipelines.extract_clarity,
+            &pipelines.blur_clarity,
+            CLARITY_GUIDE_FORMAT,
+        );
+        let texture = encode_guide(
+            device,
+            &mut encoder,
+            &base,
+            (w, h),
+            texture_block,
+            frame.as_shot_wb,
+            local::texture_sigma(),
+            &pipelines.extract_texture,
+            &pipelines.blur_texture,
+            TEXTURE_GUIDE_FORMAT,
+        );
         queue.submit([encoder.finish()]);
         // The raw texture is dropped here; wgpu keeps it alive until the GPU is done with it.
 
-        let preview_binding = DevelopBinding::new(device, pipelines, &base);
+        let textures = ImageTextures {
+            base,
+            clarity,
+            texture,
+        };
+        let preview_binding = DevelopBinding::new(device, pipelines, &textures);
 
         Ok(Self {
             width: w,
             height: h,
             orientation: frame.orientation,
             mip_levels,
-            base,
+            textures,
             preview_binding,
         })
     }
@@ -530,7 +718,11 @@ impl GpuImage {
 
     /// GPU memory held by this image, in bytes (half-float RGBA plus mips).
     pub fn gpu_bytes(&self) -> u64 {
-        (self.width as u64 * self.height as u64 * 8) * 4 / 3
+        let size = |t: &wgpu::Texture, bytes: u64| t.width() as u64 * t.height() as u64 * bytes;
+        // Base with its mip chain (a third more), then the two guides.
+        size(&self.textures.base, 8) * 4 / 3
+            + size(&self.textures.clarity, 8)
+            + size(&self.textures.texture, 4)
     }
 }
 

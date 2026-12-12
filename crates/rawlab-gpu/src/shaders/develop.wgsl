@@ -14,6 +14,8 @@ struct DevelopParams {
     tone_b: vec4<f32>,
     // vibrance, saturation, curve on (0/1), color stage on (0/1)
     color: vec4<f32>,
+    // texture, clarity, dehaze, local stage on (0/1)
+    local: vec4<f32>,
     // Color mixer per range: hue shift (radians), saturation, luminance, unused
     hsl: array<vec4<f32>, 8>,
     // Tone curve table: r, g, b, unused for 256 input levels
@@ -23,11 +25,21 @@ struct DevelopParams {
 @group(0) @binding(0) var base: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> P: DevelopParams;
+// Guides for Texture, Clarity and Dehaze (rawlab_core::local), in source orientation.
+@group(0) @binding(3) var clarity_guide: texture_2d<f32>;
+@group(0) @binding(4) var texture_guide: texture_2d<f32>;
 
 const LUMA = vec3<f32>(0.2627002, 0.6779981, 0.0593017);
 const TONE_GAMMA: f32 = 2.2;
 const SHOULDER: f32 = 0.85;
 const CURVE_GAMMA: f32 = 2.2;
+const GUIDE_LUMA = vec3<f32>(0.25, 0.5, 0.25);
+const LOG_FLOOR: f32 = 1e-6;
+const LOCAL_LIMIT_STOPS: f32 = 2.0;
+const DEHAZE_STRENGTH: f32 = 0.9;
+const DEHAZE_MIN_T: f32 = 0.2;
+const ADD_HAZE_GREY: f32 = 0.8;
+const ADD_HAZE_STRENGTH: f32 = 0.5;
 const PI: f32 = 3.14159265358979;
 const HSL_CENTERS = array<f32, 8>(29.0, 56.0, 110.0, 142.0, 195.0, 264.0, 295.0, 328.0);
 const HSL_LUM_STRENGTH: f32 = 0.5;
@@ -186,6 +198,52 @@ fn adjust_color(rgb: vec3<f32>) -> vec3<f32> {
     return m3(LMS_TO_SRGB, lms2 * lms2 * lms2);
 }
 
+// Bilinear sample by hand, texel centres at (i + 0.5) / size, clamped at the edges.
+// Must match rawlab_core::local::sample.
+fn sample_guide(t: texture_2d<f32>, uv: vec2<f32>) -> vec2<f32> {
+    let dims = vec2<f32>(textureDimensions(t, 0));
+    let p = uv * dims - 0.5;
+    let p0 = floor(p);
+    let f = p - p0;
+    let hi = dims - 1.0;
+    let a = vec2<i32>(clamp(p0, vec2<f32>(0.0), hi));
+    let b = vec2<i32>(clamp(p0 + 1.0, vec2<f32>(0.0), hi));
+    let v00 = textureLoad(t, vec2<i32>(a.x, a.y), 0).rg;
+    let v10 = textureLoad(t, vec2<i32>(b.x, a.y), 0).rg;
+    let v01 = textureLoad(t, vec2<i32>(a.x, b.y), 0).rg;
+    let v11 = textureLoad(t, vec2<i32>(b.x, b.y), 0).rg;
+    let top = v00 + (v10 - v00) * f.x;
+    let bottom = v01 + (v11 - v01) * f.x;
+    return top + (bottom - top) * f.y;
+}
+
+// Texture, Clarity and Dehaze. Must match rawlab_core::develop::apply_local.
+fn apply_local(rgb_in: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let cg = sample_guide(clarity_guide, uv);
+    let tg = sample_guide(texture_guide, uv).x;
+    let lp = log2(max(cam.x * GUIDE_LUMA.x + cam.y * GUIDE_LUMA.y + cam.z * GUIDE_LUMA.z, LOG_FLOOR));
+    let y = dot(rgb_in, LUMA);
+    let v = min(pow(max(y, 0.0), 1.0 / TONE_GAMMA), 1.0);
+    let mid = 4.0 * v * (1.0 - v);
+    let stops = clamp(
+        P.local.y * (lp - cg.x) * mid + P.local.x * (lp - tg) * (0.5 + 0.5 * mid),
+        -LOCAL_LIMIT_STOPS,
+        LOCAL_LIMIT_STOPS,
+    );
+    var rgb = rgb_in * exp2(stops);
+
+    let haze = clamp(cg.y * P.tone_a.x, 0.0, 1.0);
+    let dehaze = P.local.z;
+    if (dehaze > 0.0) {
+        let t = max(1.0 - DEHAZE_STRENGTH * dehaze * haze, DEHAZE_MIN_T);
+        rgb = max((rgb - (1.0 - t)) / t, vec3<f32>(0.0));
+    } else if (dehaze < 0.0) {
+        let k = -dehaze * ADD_HAZE_STRENGTH;
+        rgb = rgb + (vec3<f32>(ADD_HAZE_GREY) - rgb) * k;
+    }
+    return rgb;
+}
+
 fn srgb_encode(x: f32) -> f32 {
     let c = clamp(x, 0.0, 1.0);
     if (c <= 0.0031308) {
@@ -203,7 +261,10 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     let cam = textureSampleLevel(base, samp, src_uv, P.tone_b.z).rgb;
 
     let balanced = min(cam * P.wb.xyz, vec3<f32>(1.0));
-    let rgb = max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0)) * P.tone_a.x;
+    var rgb = max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0)) * P.tone_a.x;
+    if (P.local.w > 0.5) {
+        rgb = apply_local(rgb, cam, src_uv);
+    }
 
     let l = dot(rgb, LUMA);
     let v = pow(max(l, 0.0), 1.0 / TONE_GAMMA);

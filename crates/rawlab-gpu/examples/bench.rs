@@ -43,13 +43,16 @@ fn main() -> anyhow::Result<()> {
     let mut target = None;
     let mut times = Vec::with_capacity(SLIDER_STEPS);
     for i in 0..SLIDER_STEPS {
-        // Worst case: every per-pixel stage on (tone, curve, color mixer, vibrance). Resolving
+        // Worst case: every stage on (local detail, tone, curve, color mixer, vibrance). Resolving
         // the recipe (which bakes the curve) is timed too, since the app does it per change.
         let t = Instant::now();
         let mut recipe = EditRecipe {
             exposure: (i as f32 / SLIDER_STEPS as f32) * 2.0 - 1.0,
             shadows: 20.0,
             vibrance: 25.0,
+            texture: 20.0,
+            clarity: 30.0,
+            dehaze: 15.0,
             ..Default::default()
         };
         recipe.hsl[1].saturation = -15.0;
