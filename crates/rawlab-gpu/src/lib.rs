@@ -218,7 +218,7 @@ impl Pipelines {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("develop"),
         });
-        self.encode_render(queue, &mut encoder, image, params, target);
+        self.encode_render(queue, &mut encoder, image, &image.preview_binding, params, target);
         queue.submit([encoder.finish()])
     }
 
@@ -227,6 +227,7 @@ impl Pipelines {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         image: &GpuImage,
+        binding: &DevelopBinding,
         params: &DevelopParams,
         target: &wgpu::Texture,
     ) {
@@ -234,14 +235,14 @@ impl Pipelines {
         let scale = (dw as f32 / target.width().max(1) as f32).max(dh as f32 / target.height().max(1) as f32);
         let lod = scale.max(1.0).log2().min((image.mip_levels - 1) as f32);
         let uniform = DevelopUniform::new(params, image.orientation, lod);
-        // One uniform buffer and bind group per image, updated in place: a slider change
-        // allocates nothing on the GPU.
-        queue.write_buffer(&image.develop_uniform, 0, bytemuck::bytes_of(&uniform));
+        queue.write_buffer(&binding.uniform, 0, bytemuck::bytes_of(&uniform));
         let view = target.create_view(&Default::default());
-        run_pass(encoder, "develop", &view, &self.develop, &image.develop_bind);
+        run_pass(encoder, "develop", &view, &self.develop, &binding.bind);
     }
 
     /// Render at full resolution and read the pixels back as tightly packed RGBA8 (sRGB).
+    /// Blocks until the GPU is done, so call it off the UI thread. Safe to run while other
+    /// threads render previews of the same image.
     pub fn render_full_rgba(
         &self,
         device: &wgpu::Device,
@@ -262,7 +263,11 @@ impl Pipelines {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("export"),
         });
-        self.encode_render(queue, &mut encoder, image, params, &target);
+        // Export gets its own uniform buffer. It can run on a worker thread while the UI keeps
+        // rendering previews, and sharing the preview buffer would let a slider change made
+        // between this write and the submit leak into the exported file.
+        let binding = DevelopBinding::new(device, self, &image.base);
+        self.encode_render(queue, &mut encoder, image, &binding, params, &target);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -331,9 +336,47 @@ pub struct GpuImage {
     height: u32,
     orientation: Orientation,
     mip_levels: u32,
-    _base: wgpu::Texture,
-    develop_uniform: wgpu::Buffer,
-    develop_bind: wgpu::BindGroup,
+    base: wgpu::Texture,
+    /// Uniform buffer and bind group for preview renders, reused for every slider change.
+    preview_binding: DevelopBinding,
+}
+
+/// A develop uniform buffer and the bind group that reads it with an image's base texture.
+/// Updated in place with `queue.write_buffer`, so a render allocates nothing on the GPU.
+struct DevelopBinding {
+    uniform: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+}
+
+impl DevelopBinding {
+    fn new(device: &wgpu::Device, pipelines: &Pipelines, base: &wgpu::Texture) -> Self {
+        let base_view = base.create_view(&Default::default());
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("develop params"),
+            size: std::mem::size_of::<DevelopUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("develop"),
+            layout: &pipelines.develop.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&base_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&pipelines.trilinear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        });
+        Self { uniform, bind }
+    }
 }
 
 impl GpuImage {
@@ -453,40 +496,15 @@ impl GpuImage {
         queue.submit([encoder.finish()]);
         // The raw texture is dropped here; wgpu keeps it alive until the GPU is done with it.
 
-        let base_view = base.create_view(&Default::default());
-        let develop_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("develop params"),
-            size: std::mem::size_of::<DevelopUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let develop_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("develop"),
-            layout: &pipelines.develop.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&base_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&pipelines.trilinear_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: develop_uniform.as_entire_binding(),
-                },
-            ],
-        });
+        let preview_binding = DevelopBinding::new(device, pipelines, &base);
 
         Ok(Self {
             width: w,
             height: h,
             orientation: frame.orientation,
             mip_levels,
-            _base: base,
-            develop_uniform,
-            develop_bind,
+            base,
+            preview_binding,
         })
     }
 

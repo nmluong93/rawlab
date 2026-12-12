@@ -19,8 +19,10 @@ const RAW_FILTER: &[&str] = &[
 
 struct Photo {
     path: PathBuf,
+    /// Metadata only: the sensor samples are dropped once the photo is on the GPU.
     frame: RawFrame,
-    image: GpuImage,
+    /// Shared with the export thread, which renders the full-size image off the UI thread.
+    image: Arc<GpuImage>,
     state: EditorState,
     decode_time: Duration,
 }
@@ -99,21 +101,22 @@ impl RawlabApp {
             return;
         };
         let params = DevelopParams::resolve(&photo.frame, photo.state.recipe());
-        let pixels = match self.engine.render_full_rgba(&photo.image, &params) {
-            Ok(p) => p,
-            Err(e) => {
-                self.status = format!("Export failed: {e}");
-                return;
-            }
-        };
+        let image = photo.image.clone();
+        let engine = self.engine.clone();
         self.exporting = Some(format!("Exporting {}...", file_name(&target)));
         let tx = self.jobs.0.clone();
         let ctx = ctx.clone();
+        // The full-size render waits for the GPU and reads back every pixel, so it runs on the
+        // worker thread with the JPEG encode. The UI keeps drawing and shows the spinner.
         std::thread::spawn(move || {
-            let (w, h, px) = pixels;
-            let r = write_jpeg(&target, w, h, &px, PixelLayout::Rgba8, 92)
-                .map(|_| target)
-                .map_err(|e| e.to_string());
+            let r = engine
+                .render_full_rgba(&image, &params)
+                .map_err(|e| e.to_string())
+                .and_then(|(w, h, px)| {
+                    write_jpeg(&target, w, h, &px, PixelLayout::Rgba8, 92)
+                        .map(|_| target)
+                        .map_err(|e| e.to_string())
+                });
             let _ = tx.send(Job::Exported(r));
             ctx.request_repaint();
         });
@@ -138,8 +141,8 @@ impl RawlabApp {
                         );
                         self.photo = Some(Photo {
                             path,
-                            frame,
-                            image,
+                            frame: frame.into_metadata(),
+                            image: Arc::new(image),
                             state: EditorState::new(temp, tint),
                             decode_time,
                         });

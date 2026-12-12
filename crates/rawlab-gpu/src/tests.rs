@@ -322,3 +322,52 @@ fn reused_uniform_buffer_tracks_each_render() {
         assert!(d <= 2, "render with {recipe:?} differs by {d}/255");
     }
 }
+
+#[test]
+fn engine_and_image_can_move_to_a_worker_thread() {
+    // The app exports on a worker thread with a cloned Engine and a shared GpuImage.
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Engine>();
+    assert_send_sync::<GpuImage>();
+}
+
+#[test]
+fn export_ignores_previews_rendered_at_the_same_time() {
+    // The app exports on a worker thread while the UI keeps rendering previews of the same
+    // image with whatever the sliders say now. The export must use its own recipe only.
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(64, 40);
+    let img = std::sync::Arc::new(GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap());
+    let export_recipe = EditRecipe {
+        exposure: 1.0,
+        ..Default::default()
+    };
+    let preview_recipe = EditRecipe {
+        exposure: -2.0,
+        contrast: 60.0,
+        ..Default::default()
+    };
+    let export_params = DevelopParams::resolve(&frame, &export_recipe);
+    let preview_params = DevelopParams::resolve(&frame, &preview_recipe);
+    let expected = render_cpu(&frame, &export_recipe).pixels;
+    let preview = create_output_texture(&g.h.device, 32, 20);
+
+    std::thread::scope(|s| {
+        let exporter = s.spawn(|| {
+            (0..5)
+                .map(|_| {
+                    g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &export_params)
+                        .unwrap()
+                        .2
+                })
+                .collect::<Vec<_>>()
+        });
+        while !exporter.is_finished() {
+            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+        }
+        for px in exporter.join().unwrap() {
+            let d = max_diff(&px, &expected);
+            assert!(d <= 2, "export picked up preview settings: differs by {d}/255");
+        }
+    });
+}

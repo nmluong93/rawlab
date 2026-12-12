@@ -98,6 +98,15 @@ impl std::fmt::Debug for RawFrame {
 }
 
 impl RawFrame {
+    /// Drop the sensor samples and keep only the metadata. Once a photo is on the GPU, the UI
+    /// needs just the metadata to resolve develop parameters, and the samples (about 48 MB for
+    /// 24 MP) would count against the idle memory budget. The result has empty `data`, so it
+    /// cannot be rendered on the CPU or uploaded again.
+    pub fn into_metadata(mut self) -> RawFrame {
+        self.data = Vec::new();
+        self
+    }
+
     pub fn camera_name(&self) -> String {
         format!("{} {}", self.make, self.model).trim().to_string()
     }
@@ -531,5 +540,20 @@ mod tests {
         assert!(frame.width > 1000 && frame.height > 1000);
         assert!(frame.white > frame.black[0]);
         println!("{frame:?}");
+    }
+
+    #[test]
+    fn metadata_frame_drops_samples_but_resolves_the_same() {
+        let frame = crate::synthetic::gradient_frame(16, 8);
+        let recipe = crate::EditRecipe {
+            exposure: 0.5,
+            ..Default::default()
+        };
+        let before = crate::DevelopParams::resolve(&frame, &recipe);
+        let meta = frame.clone().into_metadata();
+        assert!(meta.data.is_empty());
+        assert_eq!(meta.data.capacity(), 0);
+        assert_eq!((meta.width, meta.height), (frame.width, frame.height));
+        assert_eq!(before, crate::DevelopParams::resolve(&meta, &recipe));
     }
 }
