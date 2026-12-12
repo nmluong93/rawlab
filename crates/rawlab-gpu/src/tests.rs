@@ -294,3 +294,31 @@ fn export_writes_full_size_jpeg_in_display_orientation() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(jpeg_size(&bytes), Some((80, 120)));
 }
+
+#[test]
+fn reused_uniform_buffer_tracks_each_render() {
+    // The develop parameters live in one buffer per image; consecutive renders with different
+    // recipes must each use their own values.
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(48, 32);
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    for recipe in [
+        EditRecipe {
+            exposure: 1.0,
+            ..Default::default()
+        },
+        EditRecipe {
+            exposure: -1.0,
+            contrast: 50.0,
+            ..Default::default()
+        },
+        EditRecipe::default(),
+    ] {
+        let params = DevelopParams::resolve(&frame, &recipe);
+        let (_, _, px) =
+            g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
+                .unwrap();
+        let d = max_diff(&px, &render_cpu(&frame, &recipe).pixels);
+        assert!(d <= 2, "render with {recipe:?} differs by {d}/255");
+    }
+}

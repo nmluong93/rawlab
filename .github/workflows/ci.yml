@@ -34,5 +34,8 @@ jobs:
       # state by accident, which plain `cargo test` threads can hide.
       - name: Tests (parallel)
         run: cargo nextest run --workspace --no-fail-fast
-      - name: Benchmark (synthetic 24 MP)
+      # Informational only: CI machines are not the M2 target (Linux uses a software GPU), so
+      # the numbers are printed for comparison but cannot fail the build. Budgets are checked
+      # by running the same benchmark on the Mac.
+      - name: Benchmark (synthetic 24 MP, informational)
         run: cargo run --release -p rawlab-gpu --example bench

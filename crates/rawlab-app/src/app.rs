@@ -41,7 +41,10 @@ pub struct RawlabApp {
     /// Time from submitting a render until the GPU finished it.
     last_render: Arc<Mutex<Option<Duration>>>,
     jobs: (std::sync::mpsc::Sender<Job>, Receiver<Job>),
-    busy: Option<String>,
+    /// What is running in the background, shown in the toolbar. Opening and exporting are
+    /// tracked separately so one finishing does not hide the other.
+    opening: Option<String>,
+    exporting: Option<String>,
     status: String,
 }
 
@@ -60,7 +63,8 @@ impl RawlabApp {
             rendered: None,
             last_render: Arc::new(Mutex::new(None)),
             jobs: channel(),
-            busy: None,
+            opening: None,
+            exporting: None,
             status: "Open a RAW file to start (Cmd+O).".into(),
         };
         if let Some(path) = initial_file {
@@ -70,7 +74,7 @@ impl RawlabApp {
     }
 
     fn open(&mut self, path: PathBuf, ctx: &egui::Context) {
-        self.busy = Some(format!("Opening {}...", file_name(&path)));
+        self.opening = Some(format!("Opening {}...", file_name(&path)));
         let tx = self.jobs.0.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -102,7 +106,7 @@ impl RawlabApp {
                 return;
             }
         };
-        self.busy = Some(format!("Exporting {}...", file_name(&target)));
+        self.exporting = Some(format!("Exporting {}...", file_name(&target)));
         let tx = self.jobs.0.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -117,7 +121,10 @@ impl RawlabApp {
 
     fn poll_jobs(&mut self) {
         while let Ok(job) = self.jobs.1.try_recv() {
-            self.busy = None;
+            match &job {
+                Job::Decoded(..) => self.opening = None,
+                Job::Exported(..) => self.exporting = None,
+            }
             match job {
                 Job::Decoded(path, Ok((frame, decode_time))) => match self.engine.load(&frame) {
                     Ok(image) => {
@@ -319,7 +326,7 @@ impl eframe::App for RawlabApp {
                 {
                     self.export(&ctx);
                 }
-                if let Some(b) = &self.busy {
+                for b in [&self.opening, &self.exporting].into_iter().flatten() {
                     ui.spinner();
                     ui.label(b);
                 }

@@ -153,12 +153,129 @@ impl RawDecoder for RawlerDecoder {
                 path.display().to_string(),
             )));
         }
-        let img = rawler::decode_file(path).map_err(|e| match e {
+        // A malformed file must give an error, never take the app down: rawler can panic on
+        // some corrupt inputs, so contain that here.
+        let decoded = std::panic::catch_unwind(|| rawler::decode_file(path))
+            .map_err(|_| DecodeError::Corrupt("the decoder failed on this file".into()))?;
+        let img = decoded.map_err(|e| match e {
             rawler::RawlerError::Unsupported { .. } => DecodeError::Unsupported(e.to_string()),
             other => DecodeError::Corrupt(other.to_string()),
         })?;
-        frame_from_rawler(img)
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame_from_rawler(img)))
+            .map_err(|_| DecodeError::Corrupt("the decoder failed on this file".into()))?
     }
+}
+
+/// Sensor samples as a decoder hands them over.
+pub(crate) enum Samples<'a> {
+    Integer(&'a [u16]),
+    Float(&'a [f32]),
+}
+
+/// Everything a backend reports about a Bayer sensor image, in backend-neutral form.
+/// [`build_frame`] turns it into a [`RawFrame`]; keeping that step separate lets it be tested
+/// without RAW files.
+pub(crate) struct SensorImage<'a> {
+    pub make: String,
+    pub model: String,
+    /// Full sensor size, including masked borders.
+    pub width: usize,
+    pub height: usize,
+    /// CFA colors at sensor positions (0,0), (1,0), (0,1), (1,1) as (x, y).
+    pub cfa: [u8; 4],
+    /// Black levels at the same four sensor positions.
+    pub black: [f32; 4],
+    pub white: f32,
+    /// As-shot multipliers (R, G, B, E); non-finite or non-positive means "not recorded".
+    pub wb_coeffs: [f32; 4],
+    pub xyz_to_cam: Mat3,
+    pub orientation: Orientation,
+    /// Area to keep, as (x, y, width, height). `None` keeps the whole sensor.
+    pub crop: Option<(usize, usize, usize, usize)>,
+    pub samples: Samples<'a>,
+}
+
+pub(crate) fn build_frame(s: SensorImage<'_>) -> Result<RawFrame, DecodeError> {
+    let (x0, y0, w, h) = s.crop.unwrap_or((0, 0, s.width, s.height));
+    if w < 2 || h < 2 || x0 + w > s.width || y0 + h > s.height {
+        return Err(DecodeError::Corrupt(format!(
+            "invalid crop {w}x{h} at ({x0},{y0}) for a {}x{} sensor",
+            s.width, s.height
+        )));
+    }
+    let needed = s.width * s.height;
+    let have = match s.samples {
+        Samples::Integer(v) => v.len(),
+        Samples::Float(v) => v.len(),
+    };
+    if have < needed {
+        return Err(DecodeError::Corrupt(format!(
+            "image data is truncated ({have} of {needed} samples)"
+        )));
+    }
+    if s.cfa.iter().any(|&c| c > 2) {
+        return Err(DecodeError::Unsupported(
+            "CFA colors other than red, green and blue".into(),
+        ));
+    }
+    if s.white <= s.black.iter().cloned().fold(0.0, f32::max) {
+        return Err(DecodeError::Corrupt(
+            "white level is not above the black level".into(),
+        ));
+    }
+
+    // The crop origin's parity decides which tile position becomes the new (0,0).
+    let shifted = |a: [u8; 4]| -> [u8; 4] {
+        let at = |dx: usize, dy: usize| a[((y0 + dy) % 2) * 2 + (x0 + dx) % 2];
+        [at(0, 0), at(1, 0), at(0, 1), at(1, 1)]
+    };
+    let cfa = shifted(s.cfa);
+    let black_idx = shifted([0, 1, 2, 3]);
+    let black_raw = black_idx.map(|i| s.black[i as usize]);
+
+    let (data, black, white) = match s.samples {
+        Samples::Integer(v) => {
+            let mut out = Vec::with_capacity(w * h);
+            for row in y0..y0 + h {
+                out.extend_from_slice(&v[row * s.width + x0..row * s.width + x0 + w]);
+            }
+            (out, black_raw, s.white)
+        }
+        Samples::Float(v) => {
+            let scale = 65535.0 / s.white;
+            let mut out = Vec::with_capacity(w * h);
+            for row in y0..y0 + h {
+                out.extend(
+                    v[row * s.width + x0..row * s.width + x0 + w]
+                        .iter()
+                        .map(|&f| (f * scale).clamp(0.0, 65535.0) as u16),
+                );
+            }
+            (out, black_raw.map(|b| b * scale), 65535.0)
+        }
+    };
+
+    let c = s.wb_coeffs;
+    let as_shot_wb = if [c[0], c[1], c[2]].iter().all(|v| v.is_finite() && *v > 0.0) {
+        [c[0] / c[1], 1.0, c[2] / c[1]]
+    } else {
+        // No usable as-shot white balance: assume daylight.
+        crate::color::multipliers_for_white(&s.xyz_to_cam, crate::color::cct_to_xyz(5500.0))
+    };
+
+    Ok(RawFrame {
+        make: s.make,
+        model: s.model,
+        width: w as u32,
+        height: h as u32,
+        cfa,
+        black,
+        white,
+        as_shot_wb,
+        xyz_to_cam: s.xyz_to_cam,
+        orientation: s.orientation,
+        data,
+    })
 }
 
 fn frame_from_rawler(img: rawler::RawImage) -> Result<RawFrame, DecodeError> {
@@ -179,93 +296,41 @@ fn frame_from_rawler(img: rawler::RawImage) -> Result<RawFrame, DecodeError> {
             cfa.name, cfa.width, cfa.height
         )));
     }
-
-    // Use the recommended crop, else the active area, else the whole sensor.
-    let (x0, y0, w, h) = match img.crop_area.or(img.active_area) {
-        Some(r) => (r.p.x, r.p.y, r.d.w, r.d.h),
-        None => (0, 0, img.width, img.height),
-    };
-    if w < 2 || h < 2 || x0 + w > img.width || y0 + h > img.height {
-        return Err(DecodeError::Corrupt("invalid crop area".into()));
-    }
-
-    let mut cfa_tile = [0u8; 4];
-    for (i, (dx, dy)) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().enumerate() {
-        let c = cfa.color_at(y0 + dy, x0 + dx);
-        if c > 2 {
-            return Err(DecodeError::Unsupported(format!(
-                "CFA color {c} is not red, green or blue"
-            )));
-        }
-        cfa_tile[i] = c as u8;
-    }
-
-    // Black levels follow the pattern position; shift them by the crop origin.
-    let bl = img.blacklevel.shift(x0, y0).as_bayer_array();
-    let black_raw = if img.blacklevel.levels.len() == 1 {
+    let tile = |f: &dyn Fn(usize, usize) -> usize| [f(0, 0), f(1, 0), f(0, 1), f(1, 1)];
+    let cfa_colors = tile(&|x, y| cfa.color_at(y, x)).map(|c| c.min(255) as u8);
+    let bl = img.blacklevel.as_bayer_array();
+    let black = if img.blacklevel.levels.len() == 1 {
         [bl[0]; 4]
     } else {
         bl
     };
-    let white_raw = img
+    let white = img
         .whitelevel
         .as_bayer_array()
         .iter()
         .cloned()
         .fold(0.0f32, f32::max);
-
-    // Copy the cropped area into a tight u16 buffer. Float sources are rescaled to u16.
-    let src_w = img.width;
-    let (data, black, white) = match &img.data {
-        RawImageData::Integer(v) => {
-            let mut out = Vec::with_capacity(w * h);
-            for row in y0..y0 + h {
-                out.extend_from_slice(&v[row * src_w + x0..row * src_w + x0 + w]);
-            }
-            (out, black_raw, white_raw)
-        }
-        RawImageData::Float(v) => {
-            let scale = if white_raw > 0.0 {
-                65535.0 / white_raw
-            } else {
-                65535.0
-            };
-            let mut out = Vec::with_capacity(w * h);
-            for row in y0..y0 + h {
-                out.extend(
-                    v[row * src_w + x0..row * src_w + x0 + w]
-                        .iter()
-                        .map(|&f| (f * scale).clamp(0.0, 65535.0) as u16),
-                );
-            }
-            (out, black_raw.map(|b| b * scale), 65535.0)
-        }
+    let crop = img
+        .crop_area
+        .or(img.active_area)
+        .map(|r| (r.p.x, r.p.y, r.d.w, r.d.h));
+    let samples = match &img.data {
+        RawImageData::Integer(v) => Samples::Integer(v),
+        RawImageData::Float(v) => Samples::Float(v),
     };
-
-    let xyz_to_cam = pick_color_matrix(&img);
-    let as_shot_wb = {
-        let c = img.wb_coeffs;
-        if c[0].is_finite() && c[1].is_finite() && c[2].is_finite() && c[0] > 0.0 && c[1] > 0.0 && c[2] > 0.0
-        {
-            [c[0] / c[1], 1.0, c[2] / c[1]]
-        } else {
-            // No usable as-shot white balance: assume daylight.
-            crate::color::multipliers_for_white(&xyz_to_cam, crate::color::cct_to_xyz(5500.0))
-        }
-    };
-
-    Ok(RawFrame {
+    build_frame(SensorImage {
         make: img.clean_make.clone(),
         model: img.clean_model.clone(),
-        width: w as u32,
-        height: h as u32,
-        cfa: cfa_tile,
+        width: img.width,
+        height: img.height,
+        cfa: cfa_colors,
         black,
         white,
-        as_shot_wb,
-        xyz_to_cam,
+        wb_coeffs: img.wb_coeffs,
+        xyz_to_cam: pick_color_matrix(&img),
         orientation: map_orientation(img.orientation),
-        data,
+        crop,
+        samples,
     })
 }
 
@@ -327,6 +392,129 @@ mod tests {
     fn missing_file_is_io_error() {
         let err = decode_file("/definitely/not/here.ARW").unwrap_err();
         assert!(matches!(err, DecodeError::Io(_)));
+    }
+
+    #[test]
+    fn garbage_file_is_an_error_not_a_panic() {
+        let dir = std::env::temp_dir().join(format!("rawlab-garbage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, bytes) in [
+            ("empty.ARW", Vec::new()),
+            ("text.ARW", b"not a raw file at all".to_vec()),
+            // A TIFF header followed by nonsense, which gets past format detection.
+            (
+                "tiff.ARW",
+                [b"II*\0\x08\0\0\0".to_vec(), vec![0xAB; 4096]].concat(),
+            ),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert!(decode_file(&path).is_err(), "{name} should fail to decode");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn sensor(data: &[u16]) -> SensorImage<'_> {
+        SensorImage {
+            make: "Sony".into(),
+            model: "ILCE-7M2".into(),
+            width: 6,
+            height: 4,
+            cfa: [0, 1, 1, 2], // RGGB at the sensor origin
+            black: [100.0, 200.0, 300.0, 400.0],
+            white: 4095.0,
+            wb_coeffs: [2.0, 1.0, 1.5, f32::NAN],
+            xyz_to_cam: crate::color::invert3(&crate::color::REC2020_TO_XYZ).unwrap(),
+            orientation: Orientation::Rotate90,
+            crop: None,
+            samples: Samples::Integer(data),
+        }
+    }
+
+    fn ramp() -> Vec<u16> {
+        (0..24).map(|i| 1000 + i as u16).collect()
+    }
+
+    #[test]
+    fn builds_frame_without_crop() {
+        let data = ramp();
+        let f = build_frame(sensor(&data)).unwrap();
+        assert_eq!((f.width, f.height), (6, 4));
+        assert_eq!(f.cfa, [0, 1, 1, 2]);
+        assert_eq!(f.black, [100.0, 200.0, 300.0, 400.0]);
+        assert_eq!(f.as_shot_wb, [2.0, 1.0, 1.5]);
+        assert_eq!(f.orientation, Orientation::Rotate90);
+        assert_eq!(f.data, data);
+    }
+
+    #[test]
+    fn odd_crop_shifts_cfa_and_black_levels() {
+        let data = ramp();
+        let mut s = sensor(&data);
+        s.crop = Some((1, 1, 4, 2)); // starts on a blue photosite
+        let f = build_frame(s).unwrap();
+        assert_eq!((f.width, f.height), (4, 2));
+        assert_eq!(f.cfa, [2, 1, 1, 0]); // BGGR
+        assert_eq!(f.black, [400.0, 300.0, 200.0, 100.0]);
+        assert_eq!(&f.data[..4], &[1007, 1008, 1009, 1010]); // row 1, columns 1..5
+        assert_eq!(f.data[4], 1013); // row 2, column 1
+    }
+
+    #[test]
+    fn float_samples_are_rescaled_to_u16() {
+        let data: Vec<f32> = (0..24).map(|i| i as f32 / 23.0).collect();
+        let mut s = sensor(&[]);
+        s.samples = Samples::Float(&data);
+        s.white = 1.0;
+        s.black = [0.1; 4];
+        let f = build_frame(s).unwrap();
+        assert_eq!(f.white, 65535.0);
+        assert!((f.black[0] - 6553.5).abs() < 0.1);
+        assert_eq!(f.data[0], 0);
+        assert_eq!(f.data[23], 65535);
+    }
+
+    #[test]
+    fn missing_white_balance_falls_back_to_daylight() {
+        let data = ramp();
+        let mut s = sensor(&data);
+        s.wb_coeffs = [f32::NAN; 4];
+        let f = build_frame(s).unwrap();
+        assert_eq!(f.as_shot_wb[1], 1.0);
+        assert!(f.as_shot_wb.iter().all(|m| m.is_finite() && *m > 0.0));
+        let mut s = sensor(&data);
+        s.wb_coeffs = [0.0, 1.0, 1.0, 0.0];
+        assert_ne!(build_frame(s).unwrap().as_shot_wb[0], 0.0);
+    }
+
+    #[test]
+    fn truncated_data_is_an_error_not_a_panic() {
+        let data = vec![1000u16; 10];
+        assert!(matches!(build_frame(sensor(&data)), Err(DecodeError::Corrupt(_))));
+    }
+
+    #[test]
+    fn bad_crop_is_an_error() {
+        let data = ramp();
+        let mut s = sensor(&data);
+        s.crop = Some((4, 0, 4, 4));
+        assert!(matches!(build_frame(s), Err(DecodeError::Corrupt(_))));
+    }
+
+    #[test]
+    fn non_rgb_cfa_is_unsupported() {
+        let data = ramp();
+        let mut s = sensor(&data);
+        s.cfa = [0, 1, 3, 2];
+        assert!(matches!(build_frame(s), Err(DecodeError::Unsupported(_))));
+    }
+
+    #[test]
+    fn white_must_exceed_black() {
+        let data = ramp();
+        let mut s = sensor(&data);
+        s.white = 300.0;
+        assert!(matches!(build_frame(s), Err(DecodeError::Corrupt(_))));
     }
 
     /// Runs on a real Sony file when one is present in `test-images/`.

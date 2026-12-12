@@ -218,13 +218,13 @@ impl Pipelines {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("develop"),
         });
-        self.encode_render(device, &mut encoder, image, params, target);
+        self.encode_render(queue, &mut encoder, image, params, target);
         queue.submit([encoder.finish()])
     }
 
     fn encode_render(
         &self,
-        device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         image: &GpuImage,
         params: &DevelopParams,
@@ -234,31 +234,11 @@ impl Pipelines {
         let scale = (dw as f32 / target.width().max(1) as f32).max(dh as f32 / target.height().max(1) as f32);
         let lod = scale.max(1.0).log2().min((image.mip_levels - 1) as f32);
         let uniform = DevelopUniform::new(params, image.orientation, lod);
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("develop params"),
-            contents: bytemuck::bytes_of(&uniform),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("develop"),
-            layout: &self.develop.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&image.base_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.trilinear_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: buffer.as_entire_binding(),
-                },
-            ],
-        });
+        // One uniform buffer and bind group per image, updated in place: a slider change
+        // allocates nothing on the GPU.
+        queue.write_buffer(&image.develop_uniform, 0, bytemuck::bytes_of(&uniform));
         let view = target.create_view(&Default::default());
-        run_pass(encoder, "develop", &view, &self.develop, &bind_group);
+        run_pass(encoder, "develop", &view, &self.develop, &image.develop_bind);
     }
 
     /// Render at full resolution and read the pixels back as tightly packed RGBA8 (sRGB).
@@ -282,7 +262,7 @@ impl Pipelines {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("export"),
         });
-        self.encode_render(device, &mut encoder, image, params, &target);
+        self.encode_render(queue, &mut encoder, image, params, &target);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -352,7 +332,8 @@ pub struct GpuImage {
     orientation: Orientation,
     mip_levels: u32,
     _base: wgpu::Texture,
-    base_view: wgpu::TextureView,
+    develop_uniform: wgpu::Buffer,
+    develop_bind: wgpu::BindGroup,
 }
 
 impl GpuImage {
@@ -472,13 +453,40 @@ impl GpuImage {
         queue.submit([encoder.finish()]);
         // The raw texture is dropped here; wgpu keeps it alive until the GPU is done with it.
 
+        let base_view = base.create_view(&Default::default());
+        let develop_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("develop params"),
+            size: std::mem::size_of::<DevelopUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let develop_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("develop"),
+            layout: &pipelines.develop.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&base_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&pipelines.trilinear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: develop_uniform.as_entire_binding(),
+                },
+            ],
+        });
+
         Ok(Self {
             width: w,
             height: h,
             orientation: frame.orientation,
             mip_levels,
-            base_view: base.create_view(&Default::default()),
             _base: base,
+            develop_uniform,
+            develop_bind,
         })
     }
 
