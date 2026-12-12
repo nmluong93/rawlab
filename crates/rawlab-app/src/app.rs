@@ -100,6 +100,9 @@ impl RawlabApp {
     }
 
     fn export(&mut self, ctx: &egui::Context) {
+        if !can_start_export(self.photo.is_some(), self.exporting.is_some()) {
+            return;
+        }
         let Some(photo) = &self.photo else { return };
         let suggested = default_export_path(&photo.path);
         let Some(target) = rfd::FileDialog::new()
@@ -144,6 +147,7 @@ impl RawlabApp {
             return false;
         };
         let full = photo.image.display_size();
+        let busy = self.exporting.is_some();
         let s = &mut self.export_settings;
         let mut open = self.export_dialog;
         let mut go = false;
@@ -231,7 +235,11 @@ impl RawlabApp {
                 ui.separator();
                 ui.label(export_summary(s, full));
                 ui.horizontal(|ui| {
-                    if ui.button("Export...").clicked() {
+                    let ready = can_start_export(true, busy);
+                    let export = ui
+                        .add_enabled(ready, egui::Button::new("Export..."))
+                        .on_disabled_hover_text("Wait for the current export to finish");
+                    if export.clicked() {
                         go = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -437,6 +445,12 @@ fn px_value(v: &mut u32) -> egui::DragValue<'_> {
     egui::DragValue::new(v).range(1..=65_535).suffix(" px")
 }
 
+/// An export can start when a photo is open and no other export is still running. Two at
+/// once would race on the toolbar status and could both write the same file.
+fn can_start_export(photo_open: bool, exporting: bool) -> bool {
+    photo_open && !exporting
+}
+
 fn file_name(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -493,5 +507,20 @@ impl eframe::App for RawlabApp {
         if self.export_dialog && self.export_dialog(&ctx) {
             self.export(&ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_start_export;
+
+    #[test]
+    fn second_export_waits_for_the_first() {
+        assert!(can_start_export(true, false));
+        assert!(!can_start_export(true, true), "a running export blocks another");
+        assert!(
+            !can_start_export(false, false),
+            "nothing to export without a photo"
+        );
     }
 }
