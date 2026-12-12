@@ -1,0 +1,294 @@
+//! GPU tests. They compare GPU output with the CPU reference pipeline on synthetic frames.
+//! Skipped (with a note) when no GPU adapter exists. Safe to run in parallel: the device is
+//! shared read-only through a `OnceLock`, and every test creates its own textures.
+
+use std::sync::OnceLock;
+
+use rawlab_core::synthetic::{flat_frame, gradient_frame};
+use rawlab_core::{DevelopParams, EditRecipe, Orientation, RawFrame, WhiteBalance, render_cpu};
+
+use super::*;
+
+struct Gpu {
+    h: Headless,
+    p: Pipelines,
+}
+
+fn gpu() -> Option<&'static Gpu> {
+    static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
+    GPU.get_or_init(|| match Headless::new() {
+        Ok(h) => {
+            let p = Pipelines::new(&h.device);
+            Some(Gpu { h, p })
+        }
+        Err(e) => {
+            eprintln!("skipping GPU tests: {e}");
+            None
+        }
+    })
+    .as_ref()
+}
+
+fn render_gpu(g: &Gpu, frame: &RawFrame, recipe: &EditRecipe) -> (u32, u32, Vec<u8>) {
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, frame).unwrap();
+    let params = DevelopParams::resolve(frame, recipe);
+    g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
+        .unwrap()
+}
+
+/// Largest per-channel difference between GPU RGBA and CPU RGB output.
+fn max_diff(gpu: &[u8], cpu: &[u8]) -> u8 {
+    gpu.chunks_exact(4)
+        .zip(cpu.chunks_exact(3))
+        .flat_map(|(g, c)| (0..3).map(move |i| g[i].abs_diff(c[i])))
+        .max()
+        .unwrap_or(0)
+}
+
+fn assert_matches_cpu(frame: &RawFrame, recipe: &EditRecipe) {
+    let Some(g) = gpu() else { return };
+    let (w, h, gpu_px) = render_gpu(g, frame, recipe);
+    let cpu = render_cpu(frame, recipe);
+    assert_eq!((w, h), (cpu.width, cpu.height));
+    let d = max_diff(&gpu_px, &cpu.pixels);
+    assert!(d <= 2, "GPU differs from CPU reference by {d}/255 for {recipe:?}");
+}
+
+fn mean_rgb(px: &[u8]) -> [f32; 3] {
+    let n = (px.len() / 4) as f32;
+    let mut s = [0f32; 3];
+    for p in px.chunks_exact(4) {
+        for i in 0..3 {
+            s[i] += p[i] as f32;
+        }
+    }
+    s.map(|v| v / n)
+}
+
+#[test]
+fn default_render_matches_cpu() {
+    assert_matches_cpu(&gradient_frame(64, 48), &EditRecipe::default());
+}
+
+#[test]
+fn exposure_matches_cpu() {
+    assert_matches_cpu(
+        &gradient_frame(64, 48),
+        &EditRecipe {
+            exposure: 1.3,
+            ..Default::default()
+        },
+    );
+    assert_matches_cpu(
+        &gradient_frame(64, 48),
+        &EditRecipe {
+            exposure: -2.0,
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
+fn contrast_matches_cpu() {
+    assert_matches_cpu(
+        &gradient_frame(64, 48),
+        &EditRecipe {
+            contrast: 70.0,
+            ..Default::default()
+        },
+    );
+    assert_matches_cpu(
+        &gradient_frame(64, 48),
+        &EditRecipe {
+            contrast: -70.0,
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
+fn highlights_and_shadows_match_cpu() {
+    let r = EditRecipe {
+        highlights: -80.0,
+        shadows: 60.0,
+        ..Default::default()
+    };
+    assert_matches_cpu(&gradient_frame(64, 48), &r);
+}
+
+#[test]
+fn whites_and_blacks_match_cpu() {
+    let r = EditRecipe {
+        whites: 50.0,
+        blacks: -50.0,
+        ..Default::default()
+    };
+    assert_matches_cpu(&gradient_frame(64, 48), &r);
+}
+
+#[test]
+fn white_balance_matches_cpu() {
+    let r = EditRecipe {
+        white_balance: WhiteBalance::Custom {
+            temperature: 3200.0,
+            tint: 20.0,
+        },
+        ..Default::default()
+    };
+    assert_matches_cpu(&gradient_frame(64, 48), &r);
+}
+
+#[test]
+fn every_orientation_matches_cpu() {
+    for o in [
+        Orientation::Normal,
+        Orientation::FlipHorizontal,
+        Orientation::Rotate180,
+        Orientation::FlipVertical,
+        Orientation::Transpose,
+        Orientation::Rotate90,
+        Orientation::Transverse,
+        Orientation::Rotate270,
+    ] {
+        let mut f = gradient_frame(40, 24);
+        f.orientation = o;
+        assert_matches_cpu(&f, &EditRecipe::default());
+    }
+}
+
+#[test]
+fn small_preview_uses_mips_and_keeps_color() {
+    let Some(g) = gpu() else { return };
+    let frame = flat_frame(512, 256, [0.3, 0.4, 0.5]);
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let params = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let (_, _, full) =
+        g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
+            .unwrap();
+
+    // Render a 64x32 preview into its own texture and read it back.
+    let target = create_output_texture(&g.h.device, 64, 32);
+    g.p.render(&g.h.device, &g.h.queue, &img, &params, &target);
+    let small = read_texture(g, &target);
+    let (a, b) = (mean_rgb(&full), mean_rgb(&small));
+    for i in 0..3 {
+        assert!((a[i] - b[i]).abs() <= 1.0, "{a:?} vs {b:?}");
+    }
+}
+
+#[test]
+fn rejects_images_larger_than_the_gpu_allows() {
+    let Some(g) = gpu() else { return };
+    let max = g.h.device.limits().max_texture_dimension_2d;
+    let mut f = flat_frame(2, 2, [0.1; 3]);
+    f.width = max + 2; // metadata only; upload must refuse before touching the data
+    match GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &f) {
+        Err(GpuError::TooLarge(..)) => {}
+        Err(e) => panic!("wrong error: {e}"),
+        Ok(_) => panic!("should refuse"),
+    }
+}
+
+#[test]
+fn display_size_follows_orientation() {
+    let Some(g) = gpu() else { return };
+    let mut f = flat_frame(30, 20, [0.2; 3]);
+    f.orientation = Orientation::Rotate270;
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &f).unwrap();
+    assert_eq!(img.display_size(), (20, 30));
+    assert!(img.gpu_bytes() > 30 * 20 * 8);
+}
+
+fn read_texture(g: &Gpu, tex: &wgpu::Texture) -> Vec<u8> {
+    let (w, h) = (tex.width(), tex.height());
+    let padded = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buf = g.h.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (padded * h) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = g.h.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(h),
+            },
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    g.h.queue.submit([enc.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    g.h.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buf.slice(..).get_mapped_range().unwrap();
+    data.chunks_exact(padded as usize)
+        .flat_map(|r| r[..(w * 4) as usize].to_vec())
+        .collect()
+}
+
+fn engine() -> Option<&'static Engine> {
+    static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
+    ENGINE.get_or_init(|| Engine::headless().ok()).as_ref()
+}
+
+#[test]
+fn engine_preview_recreates_only_on_resize() {
+    let Some(e) = engine() else { return };
+    let frame = gradient_frame(128, 96);
+    let img = e.load(&frame).unwrap();
+    let p = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let mut target = None;
+    assert!(e.render_preview(&img, &p, &mut target, (64, 48)));
+    assert!(!e.render_preview(&img, &p, &mut target, (64, 48)));
+    assert!(e.render_preview(&img, &p, &mut target, (32, 24)));
+    assert_eq!(target.as_ref().map(|t| (t.width(), t.height())), Some((32, 24)));
+    e.wait_idle();
+}
+
+/// Width and height from a JPEG's start-of-frame marker.
+fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 2;
+    while i + 9 < bytes.len() {
+        if bytes[i] != 0xFF {
+            return None;
+        }
+        let marker = bytes[i + 1];
+        let len = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
+        if (0xC0..=0xC2).contains(&marker) {
+            let h = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+            let w = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
+            return Some((w, h));
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+#[test]
+fn export_writes_full_size_jpeg_in_display_orientation() {
+    let Some(e) = engine() else { return };
+    let mut frame = gradient_frame(120, 80);
+    frame.orientation = Orientation::Rotate90;
+    let img = e.load(&frame).unwrap();
+    let p = DevelopParams::resolve(
+        &frame,
+        &EditRecipe {
+            exposure: 0.5,
+            ..Default::default()
+        },
+    );
+    let (w, h, px) = e.render_full_rgba(&img, &p).unwrap();
+    let path = std::env::temp_dir().join(format!("rawlab-gpu-export-{}.jpg", std::process::id()));
+    rawlab_core::export::write_jpeg(&path, w, h, &px, rawlab_core::export::PixelLayout::Rgba8, 92).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(jpeg_size(&bytes), Some((80, 120)));
+}
