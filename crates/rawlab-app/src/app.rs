@@ -384,6 +384,12 @@ fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) {
     });
 }
 
+/// Whether a curve drag's move starts a new undo step: only the first move of a drag on an
+/// existing point. A drag that began by adding a point already started its step.
+fn drag_move_begins_edit(drag_started: bool, point_added: bool) -> bool {
+    drag_started && !point_added
+}
+
 /// The point curve editor: a square plot of the curve, with draggable points.
 /// Point logic lives in `state` (add, move, remove, hit test); this only maps the mouse.
 fn curve_editor(ui: &mut egui::Ui, st: &mut EditorState, ch: CurveChannel, drag: &mut Option<usize>) {
@@ -404,6 +410,7 @@ fn curve_editor(ui: &mut egui::Ui, st: &mut EditorState, ch: CurveChannel, drag:
     let hit_radius = 8.0 / rect.width() * 255.0;
 
     let press = ui.input(|i| i.pointer.press_origin());
+    let mut added = false;
     if resp.drag_started()
         && let Some(pos) = press
     {
@@ -414,6 +421,7 @@ fn curve_editor(ui: &mut egui::Ui, st: &mut EditorState, ch: CurveChannel, drag:
             None => {
                 let (v, i) = add_curve_point(pts, x, y);
                 st.set_curve_points(ch, v, true);
+                added = true;
                 Some(i)
             }
         };
@@ -423,8 +431,7 @@ fn curve_editor(ui: &mut egui::Ui, st: &mut EditorState, ch: CurveChannel, drag:
     {
         let (x, y) = from_screen(pos);
         let v = move_curve_point(st.curve_points(ch), i, x, y);
-        // The first move of a drag on an existing point starts an undo step.
-        st.set_curve_points(ch, v, resp.drag_started());
+        st.set_curve_points(ch, v, drag_move_begins_edit(resp.drag_started(), added));
     }
     if resp.drag_stopped() {
         *drag = None;
@@ -529,5 +536,43 @@ impl eframe::App for RawlabApp {
                 egui::ScrollArea::vertical().show(ui, |ui| self.develop_panel(ui));
             });
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::CurveChannel;
+
+    /// Replays the editor's calls for one drag and counts the undo steps it made.
+    fn undo_steps_for_drag(start_on_point: bool) -> usize {
+        let ch = CurveChannel::Rgb;
+        let mut st = EditorState::new(5500.0, 0.0);
+        let (v, i) = add_curve_point(st.curve_points(ch), 100.0, 100.0);
+        let added = !start_on_point;
+        if start_on_point {
+            // The point already exists before the gesture: no history yet.
+            let mut r = st.recipe().clone();
+            r.tone_curve.point = v;
+            st = st.with_recipe_for_test(r);
+        } else {
+            st.set_curve_points(ch, v, true);
+        }
+        for (n, y) in [110.0, 120.0, 130.0].into_iter().enumerate() {
+            let v = move_curve_point(st.curve_points(ch), i, 100.0, y);
+            st.set_curve_points(ch, v, drag_move_begins_edit(n == 0, added));
+        }
+        let mut steps = 0;
+        while st.can_undo() {
+            st.undo();
+            steps += 1;
+        }
+        steps
+    }
+
+    #[test]
+    fn one_curve_drag_is_one_undo_step() {
+        assert_eq!(undo_steps_for_drag(false), 1, "drag that adds a point");
+        assert_eq!(undo_steps_for_drag(true), 1, "drag on an existing point");
     }
 }
