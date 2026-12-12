@@ -239,7 +239,9 @@ pub fn develop_pixel(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
 
     if p.curve_on {
         for (c, v) in toned.iter_mut().enumerate() {
-            let g = curve::apply(&p.curve, c, v.powf(1.0 / curve::CURVE_GAMMA));
+            // Channels are never negative here, but clamp anyway: pow of a negative base is NaN
+            // on the CPU and undefined on the GPU.
+            let g = curve::apply(&p.curve, c, v.max(0.0).powf(1.0 / curve::CURVE_GAMMA));
             *v = g.max(0.0).powf(curve::CURVE_GAMMA);
         }
     }

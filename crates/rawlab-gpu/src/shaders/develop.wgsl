@@ -217,7 +217,7 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
 
     if (P.color.z > 0.5) {
         for (var c = 0u; c < 3u; c++) {
-            let g = curve_apply(c, pow(toned[c], 1.0 / CURVE_GAMMA));
+            let g = curve_apply(c, pow(max(toned[c], 0.0), 1.0 / CURVE_GAMMA));
             toned[c] = pow(max(g, 0.0), CURVE_GAMMA);
         }
     }

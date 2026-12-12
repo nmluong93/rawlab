@@ -232,6 +232,13 @@ impl EditorState {
         }
     }
 
+    /// A state that starts from `recipe` with no undo history (tests replaying UI gestures).
+    #[cfg(test)]
+    pub fn with_recipe_for_test(mut self, recipe: EditRecipe) -> Self {
+        self.recipe = recipe;
+        self
+    }
+
     pub fn recipe(&self) -> &EditRecipe {
         &self.recipe
     }
