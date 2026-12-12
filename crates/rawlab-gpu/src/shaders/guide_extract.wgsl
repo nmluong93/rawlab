@@ -3,9 +3,9 @@
 // Must match rawlab_core::local::extract.
 
 struct ExtractParams {
-    // block size, source width, source height, unused
+    // block size, source width, source height; w is padding
     info: vec4<u32>,
-    // as-shot white balance multipliers (rgb), unused
+    // as-shot white balance multipliers in rgb, used for the dark channel; w is padding
     wb: vec4<f32>,
 };
 
