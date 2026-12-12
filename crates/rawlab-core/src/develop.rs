@@ -87,6 +87,7 @@ impl DevelopParams {
             }
         };
         let min = mult.iter().cloned().fold(f32::INFINITY, f32::min).max(1e-6);
+        let curve_on = !curve::is_identity(&r.tone_curve);
         Self {
             wb: mult.map(|m| m / min),
             cam_to_rgb: color::cam_to_rec2020(&frame.xyz_to_cam),
@@ -97,8 +98,13 @@ impl DevelopParams {
             shadows: r.shadows / 100.0,
             whites: r.whites / 100.0,
             blacks: r.blacks / 100.0,
-            curve: curve::bake(&r.tone_curve),
-            curve_on: !curve::is_identity(&r.tone_curve),
+            // Most edits leave the curve alone; skip baking it on every slider change then.
+            curve: if curve_on {
+                curve::bake(&r.tone_curve)
+            } else {
+                curve::IDENTITY_LUT
+            },
+            curve_on,
             hsl: hsl_params(&r),
             texture: r.texture / 100.0 * TEXTURE_STRENGTH,
             clarity: r.clarity / 100.0 * CLARITY_STRENGTH,

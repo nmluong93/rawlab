@@ -15,6 +15,18 @@ pub const CURVE_GAMMA: f32 = 2.2;
 /// The baked curve: for each input level 0..=255 (scaled to 0..1), the red, green and blue output.
 pub type CurveLut = [[f32; 3]; LUT_SIZE];
 
+/// The table of a curve that changes nothing.
+pub const IDENTITY_LUT: CurveLut = {
+    let mut lut = [[0.0; 3]; LUT_SIZE];
+    let mut i = 0;
+    while i < LUT_SIZE {
+        let x = i as f32 / (LUT_SIZE - 1) as f32;
+        lut[i] = [x, x, x];
+        i += 1;
+    }
+    lut
+};
+
 /// Largest change the parametric sliders make at full strength, as a fraction of the range.
 const PARAMETRIC_STRENGTH: f32 = 0.15;
 
@@ -189,6 +201,10 @@ mod tests {
             assert!((apply(&lut, 1, x) - x).abs() < 1e-5, "{x}");
         }
         assert!(is_identity(&ToneCurve::default()));
+        assert_eq!(
+            lut, IDENTITY_LUT,
+            "the shortcut table equals a baked neutral curve"
+        );
     }
 
     #[test]
