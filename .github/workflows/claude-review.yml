@@ -1,0 +1,66 @@
+name: Claude code review
+
+# Runs the code-reviewer agent (.claude/agents/code-reviewer.md) on every pull request and
+# posts its findings as PR comments. It only comments; it never approves, merges or pushes.
+#
+# Setup (once): add ONE of these repository secrets in Settings > Secrets and variables > Actions
+#   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` (uses your Claude subscription), or
+#   ANTHROPIC_API_KEY        from console.anthropic.com (billed per use)
+# Without a secret the job skips itself instead of failing.
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    env:
+      HAS_CLAUDE_AUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: Skip without credentials
+        if: env.HAS_CLAUDE_AUTH != 'true'
+        run: echo "::notice::Add CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY to enable Claude code review."
+
+      - uses: actions/checkout@v4
+        if: env.HAS_CLAUDE_AUTH == 'true'
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.HAS_CLAUDE_AUTH == 'true'
+        with:
+          components: rustfmt, clippy
+
+      - name: Software GPU for GPU tests
+        if: env.HAS_CLAUDE_AUTH == 'true'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - uses: anthropics/claude-code-action@v1
+        if: env.HAS_CLAUDE_AUTH == 'true'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            You are the code-reviewer agent. Read .claude/agents/code-reviewer.md and CLAUDE.md,
+            then review this pull request exactly as that file describes.
+            The PR branch is checked out in the working directory.
+
+            Post findings on specific lines with mcp__github_inline_comment__create_inline_comment
+            (with confirmed: true). Post the summary and verdict once with `gh pr comment`.
+            Only post GitHub comments; never approve, merge or push.
+          claude_args: |
+            --allowedTools "Read,Grep,Glob,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git diff:*),Bash(git log:*),Bash(cargo test:*),Bash(cargo clippy:*),Bash(cargo fmt:*),Bash(cargo build:*),Bash(cargo run --release -p rawlab-gpu --example bench:*)"
