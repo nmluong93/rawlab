@@ -47,6 +47,14 @@ Check, in this order:
    `anyhow` only in the app; no `unsafe` without a `// SAFETY:` comment; new dependencies are
    justified.
 
+## Running commands
+
+- Run every command in the foreground and wait for it to finish, even a slow first build.
+  Never start one in the background: in CI the session ends when you stop, and a background
+  command's result is lost along with the review.
+- Post the summary comment before you finish. A run that ends without it counts as a failed
+  review.
+
 ## How to report
 
 - Report only real problems you can point to in the diff, each with file and line, what is
