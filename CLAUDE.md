@@ -1,0 +1,116 @@
+# rawlab
+
+An offline, non-destructive RAW photo editor in the spirit of Lightroom Classic, built for one
+photographer: fast, lightweight, Sony-first. The full design lives in the plan doc
+("Offline RAW photo editor: architecture and plan"); this file is the working summary Claude
+follows in this repository.
+
+## Product rules (never break these)
+
+- **Offline only.** No network calls at runtime: no telemetry, update checks, cloud sync or
+  online model downloads. Do not add HTTP client crates to any runtime crate.
+- **Originals are read-only.** Never write to, move or rename a RAW file. Never write to a
+  Lightroom `.lrcat` catalog; import works from a read-only copy.
+- **Non-destructive.** Every edit is a value in the `EditRecipe`. Pixels are always re-rendered
+  from the original RAW plus the recipe.
+- **Process versions.** `EditRecipe` carries `process_version`. Changing the math of an existing
+  adjustment means adding a new process version and keeping the old path, so old edits never
+  change their look silently.
+- **Sony first, every brand supported.** Sony ARW (Sony A7 II is the main test camera) is tested on
+  every change to decoding or color. Other brands must not break.
+- **No "Lightroom" in the product name or UI**, except in import features that name the source
+  ("Import Lightroom catalog", "Import Lightroom presets").
+
+## Target machine and budgets
+
+Primary target: MacBook Air M2, 16 GB, macOS, Metal (through wgpu). Linux and Windows should
+build, but macOS is what must feel fast.
+
+| Budget | Target |
+| --- | --- |
+| Slider change to new frame on screen (24 MP ARW) | under 50 ms |
+| Cold launch | under 2 s |
+| Idle memory | under 300 MB |
+| Installer size | under 40 MB (AI features ship as an optional add-on) |
+
+A change that breaks a budget needs a benchmark result in its PR and a reason.
+
+## Architecture
+
+```
+crates/
+  rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
+  rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
+  rawlab-app    egui / eframe UI only
+```
+
+- **Layers depend downward only:** app -> gpu -> core. `rawlab-core` has no GPU or UI deps.
+- **UI is thin.** No image math in `rawlab-app`. It edits the recipe and asks the pipeline to
+  render. This keeps the UI toolkit replaceable (iced or Slint later) without touching the engine.
+- **Decoding sits behind the `RawDecoder` trait.** Step 1 uses `rawler` (pure Rust, no system
+  libraries on macOS). A LibRaw backend is added later for wider camera coverage; callers must not
+  care which backend ran.
+- **GPU pipeline shape:**
+  1. Once per photo: upload the raw sensor data, normalize (black/white levels) and demosaic on
+     the GPU into a linear camera-RGB `rgba16float` base texture (half-float) with a mip chain.
+     White balance and the color matrix are applied per change (bilinear demosaic commutes with
+     per-channel gains), so the white balance sliders stay cheap.
+  2. Per change: per-pixel adjustments (exposure, white balance, contrast, tone, curves, HSL,
+     color grading) are fused into one shader. Spatial steps (local tone mapping, sharpening,
+     noise reduction, lens distortion, masks) are separate passes with cached outputs, so a
+     slider re-runs only the passes after it.
+  3. Preview renders at window size. Full resolution only for 1:1 zoom (visible tiles) and export.
+- **Same math for preview and export.** Export runs the same shaders at full resolution and reads
+  back; there is no second implementation that could drift. The CPU reference pipeline in
+  `rawlab-core` exists for tests and as a fallback, and must match the GPU output within
+  tolerance.
+- **Working color space:** linear, wide gamut (Rec.2020 primaries, D65). Output transforms happen
+  only at display and export.
+- **Catalog (later steps):** SQLite via `rusqlite`, one file. Recipes stored as versioned JSON.
+
+## Code conventions
+
+- Rust stable, edition 2024. `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
+  must pass before a commit.
+- Errors: `thiserror` in library crates, `anyhow` only in `rawlab-app` and tools.
+- No `unsafe` outside FFI wrappers (the future LibRaw backend); every `unsafe` block gets a
+  `// SAFETY:` comment.
+- `wgpu` is pinned in the workspace to the major version `egui-wgpu` uses (30 for egui 0.38).
+  Bump them together, or the app cannot share textures with the UI.
+- Shaders are WGSL files in `crates/rawlab-gpu/src/shaders/`, loaded with `include_str!`.
+- Slider ranges and defaults match Lightroom's where one exists (exposure -5..+5 EV, others
+  -100..+100), so imported presets and catalog edits map one to one.
+- Keep dependencies few. Ask before adding a large one.
+
+## Testing
+
+- **Every feature ships with tests in the same PR.** A new adjustment, decoder path, export
+  option or UI action is not done until a test covers it. Bug fixes add a test that fails
+  without the fix.
+- **Tests must run in parallel.** `cargo test` runs tests on many threads, and CI runs them with
+  `cargo nextest` (one process per test). So tests never share mutable state: no fixed temp-file
+  names (use a unique name per test), no global settings, no reliance on test order. Shared
+  read-only setup (such as the headless GPU device) goes behind a `OnceLock`.
+- `cargo test --workspace` runs without a GPU and without RAW files: recipe, color math and the
+  CPU reference pipeline are tested on synthetic images.
+- GPU output is checked against the CPU reference pipeline on synthetic images (within 2/255).
+- UI logic that is not drawing (state changes, slider-to-recipe mapping) lives in plain
+  functions so it can be unit tested without a window.
+- RAW sample files are **not committed** (too large). Put them in `test-images/` (git-ignored).
+  Tests that need them are `#[ignore]` and run with `cargo test -- --ignored`.
+- GPU tests run where an adapter exists and are skipped otherwise.
+
+## Workflow
+
+- Work happens in the four steps of the plan: (1) core prototype, (2) full Develop module,
+  (3) Library and catalog, including Lightroom catalog import, (4) polish, speed and packaging.
+- One branch and one pull request per coherent piece of a step. Branch names: `step1/<topic>`.
+- Commit messages: short imperative subject, body explains why.
+- Never push to `main` directly; open a PR.
+
+## Running
+
+```
+cargo run --release -p rawlab-app            # open the app (binary: rawlab)
+cargo run --release -p rawlab-app -- <file>  # open a RAW directly
+```

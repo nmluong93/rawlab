@@ -1,0 +1,99 @@
+//! Speed benchmark against the budgets in CLAUDE.md.
+//!
+//!     cargo run --release -p rawlab-gpu --example bench -- [path/to/file.ARW]
+//!
+//! Without a file it uses a synthetic 24 MP frame (the Sony A7 II size).
+
+use std::time::{Duration, Instant};
+
+use rawlab_core::{DevelopParams, EditRecipe, synthetic};
+use rawlab_gpu::Engine;
+
+const PREVIEW: (u32, u32) = (2560, 1664); // MacBook Air M2 display, full Retina resolution
+const SLIDER_STEPS: usize = 60;
+const BUDGET_MS: f64 = 50.0;
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+fn main() -> anyhow::Result<()> {
+    let t = Instant::now();
+    let frame = match std::env::args().nth(1) {
+        Some(path) => rawlab_core::decode_file(&path)?,
+        None => synthetic::gradient_frame(6000, 4000),
+    };
+    let decode = t.elapsed();
+
+    let t = Instant::now();
+    let engine = Engine::headless()?;
+    let init = t.elapsed();
+
+    let t = Instant::now();
+    let image = engine.load(&frame)?;
+    engine.wait_idle();
+    let upload = t.elapsed();
+
+    // Simulate dragging the exposure slider: one render per step, each waited on.
+    let (dw, dh) = image.display_size();
+    let scale = (PREVIEW.0 as f32 / dw as f32)
+        .min(PREVIEW.1 as f32 / dh as f32)
+        .min(1.0);
+    let size = ((dw as f32 * scale) as u32, (dh as f32 * scale) as u32);
+    let mut target = None;
+    let mut times = Vec::with_capacity(SLIDER_STEPS);
+    for i in 0..SLIDER_STEPS {
+        let recipe = EditRecipe {
+            exposure: (i as f32 / SLIDER_STEPS as f32) * 2.0 - 1.0,
+            shadows: 20.0,
+            ..Default::default()
+        };
+        let params = DevelopParams::resolve(&frame, &recipe);
+        let t = Instant::now();
+        engine.render_preview(&image, &params, &mut target, size);
+        engine.wait_idle();
+        times.push(ms(t.elapsed()));
+    }
+    times.sort_by(|a, b| a.total_cmp(b));
+    let median = times[times.len() / 2];
+    let p95 = times[times.len() * 95 / 100];
+
+    let params = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let t = Instant::now();
+    let (w, h, px) = engine.render_full_rgba(&image, &params)?;
+    let export_render = t.elapsed();
+    let path = std::env::temp_dir().join(format!("rawlab-bench-{}.jpg", std::process::id()));
+    let t = Instant::now();
+    rawlab_core::export::write_jpeg(&path, w, h, &px, rawlab_core::export::PixelLayout::Rgba8, 92)?;
+    let encode = t.elapsed();
+    let _ = std::fs::remove_file(&path);
+
+    println!("camera            {}", frame.camera_name());
+    println!(
+        "image             {}x{} ({:.1} MP)",
+        frame.width,
+        frame.height,
+        (frame.width * frame.height) as f64 / 1e6
+    );
+    println!("GPU               {:.0} ms to open device", ms(init));
+    println!("decode            {:.0} ms", ms(decode));
+    println!(
+        "upload + demosaic {:.0} ms (GPU image {} MB)",
+        ms(upload),
+        image.gpu_bytes() / 1_000_000
+    );
+    println!(
+        "preview {}x{}  median {:.1} ms, p95 {:.1} ms  (budget {BUDGET_MS} ms) {}",
+        size.0,
+        size.1,
+        median,
+        p95,
+        if p95 <= BUDGET_MS { "PASS" } else { "OVER BUDGET" }
+    );
+    println!(
+        "export render     {:.0} ms (full size, with readback)",
+        ms(export_render)
+    );
+    println!("JPEG encode       {:.0} ms", ms(encode));
+    Ok(())
+}

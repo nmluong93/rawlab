@@ -1,0 +1,363 @@
+//! The window: a Develop panel on the right, the photo in the middle.
+//! All image work goes through `rawlab_gpu::Engine`; this file only wires UI to it.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rawlab_core::export::{PixelLayout, write_jpeg};
+use rawlab_core::{DevelopParams, RawFrame, as_shot_temp_tint};
+use rawlab_gpu::{Engine, GpuImage};
+
+use crate::state::{EditorState, Slider, default_export_path, preview_size};
+
+/// File extensions offered in the Open dialog.
+const RAW_FILTER: &[&str] = &[
+    "arw", "ARW", "sr2", "srf", "cr2", "cr3", "nef", "raf", "rw2", "orf", "pef", "dng",
+];
+
+struct Photo {
+    path: PathBuf,
+    /// Metadata only: the sensor samples are dropped once the photo is on the GPU.
+    frame: RawFrame,
+    /// Shared with the export thread, which renders the full-size image off the UI thread.
+    image: Arc<GpuImage>,
+    state: EditorState,
+    decode_time: Duration,
+}
+
+enum Job {
+    Decoded(PathBuf, Result<(RawFrame, Duration), String>),
+    Exported(Result<PathBuf, String>),
+}
+
+pub struct RawlabApp {
+    engine: Engine,
+    renderer: Arc<egui::mutex::RwLock<egui_wgpu::Renderer>>,
+    photo: Option<Photo>,
+    preview: Option<wgpu::Texture>,
+    preview_id: Option<egui::TextureId>,
+    /// Revision and size the preview was last rendered for.
+    rendered: Option<(u64, (u32, u32))>,
+    /// Time from submitting a render until the GPU finished it.
+    last_render: Arc<Mutex<Option<Duration>>>,
+    jobs: (std::sync::mpsc::Sender<Job>, Receiver<Job>),
+    /// What is running in the background, shown in the toolbar. Opening and exporting are
+    /// tracked separately so one finishing does not hide the other.
+    opening: Option<String>,
+    exporting: Option<String>,
+    status: String,
+}
+
+impl RawlabApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, initial_file: Option<PathBuf>) -> anyhow::Result<Self> {
+        let rs = cc
+            .wgpu_render_state
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("rawlab needs the wgpu renderer"))?;
+        let mut app = Self {
+            engine: Engine::new(rs.device.clone(), rs.queue.clone()),
+            renderer: rs.renderer.clone(),
+            photo: None,
+            preview: None,
+            preview_id: None,
+            rendered: None,
+            last_render: Arc::new(Mutex::new(None)),
+            jobs: channel(),
+            opening: None,
+            exporting: None,
+            status: "Open a RAW file to start (Cmd+O).".into(),
+        };
+        if let Some(path) = initial_file {
+            app.open(path, &cc.egui_ctx);
+        }
+        Ok(app)
+    }
+
+    fn open(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.opening = Some(format!("Opening {}...", file_name(&path)));
+        let tx = self.jobs.0.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let t = Instant::now();
+            let result = rawlab_core::decode_file(&path)
+                .map(|f| (f, t.elapsed()))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(Job::Decoded(path, result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn export(&mut self, ctx: &egui::Context) {
+        let Some(photo) = &self.photo else { return };
+        let suggested = default_export_path(&photo.path);
+        let Some(target) = rfd::FileDialog::new()
+            .set_directory(suggested.parent().unwrap_or(Path::new(".")))
+            .set_file_name(file_name(&suggested))
+            .add_filter("JPEG", &["jpg", "jpeg"])
+            .save_file()
+        else {
+            return;
+        };
+        let params = DevelopParams::resolve(&photo.frame, photo.state.recipe());
+        let image = photo.image.clone();
+        let engine = self.engine.clone();
+        self.exporting = Some(format!("Exporting {}...", file_name(&target)));
+        let tx = self.jobs.0.clone();
+        let ctx = ctx.clone();
+        // The full-size render waits for the GPU and reads back every pixel, so it runs on the
+        // worker thread with the JPEG encode. The UI keeps drawing and shows the spinner.
+        std::thread::spawn(move || {
+            let r = engine
+                .render_full_rgba(&image, &params)
+                .map_err(|e| e.to_string())
+                .and_then(|(w, h, px)| {
+                    write_jpeg(&target, w, h, &px, PixelLayout::Rgba8, 92)
+                        .map(|_| target)
+                        .map_err(|e| e.to_string())
+                });
+            let _ = tx.send(Job::Exported(r));
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_jobs(&mut self) {
+        while let Ok(job) = self.jobs.1.try_recv() {
+            match &job {
+                Job::Decoded(..) => self.opening = None,
+                Job::Exported(..) => self.exporting = None,
+            }
+            match job {
+                Job::Decoded(path, Ok((frame, decode_time))) => match self.engine.load(&frame) {
+                    Ok(image) => {
+                        let (temp, tint) = as_shot_temp_tint(&frame);
+                        self.status = format!(
+                            "{} · {}x{} · decoded in {} ms",
+                            frame.camera_name(),
+                            frame.width,
+                            frame.height,
+                            decode_time.as_millis()
+                        );
+                        self.photo = Some(Photo {
+                            path,
+                            frame: frame.into_metadata(),
+                            image: Arc::new(image),
+                            state: EditorState::new(temp, tint),
+                            decode_time,
+                        });
+                        self.rendered = None;
+                    }
+                    Err(e) => self.status = format!("Could not load {}: {e}", file_name(&path)),
+                },
+                Job::Decoded(path, Err(e)) => {
+                    self.status = format!("Could not open {}: {e}", file_name(&path))
+                }
+                Job::Exported(Ok(path)) => self.status = format!("Exported {}", path.display()),
+                Job::Exported(Err(e)) => self.status = format!("Export failed: {e}"),
+            }
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let (open, export, redo, undo) = ctx.input_mut(|i| {
+            use egui::{Key, KeyboardShortcut, Modifiers};
+            let cmd = Modifiers::COMMAND;
+            (
+                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::O)),
+                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::E)),
+                // Redo first: egui matches Cmd+Z even when Shift is also held.
+                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::Z)),
+                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Z)),
+            )
+        });
+        if open {
+            self.pick_and_open(ctx);
+        }
+        if export {
+            self.export(ctx);
+        }
+        if let Some(p) = &mut self.photo {
+            if redo {
+                p.state.redo();
+            } else if undo {
+                p.state.undo();
+            }
+        }
+    }
+
+    fn pick_and_open(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("RAW", RAW_FILTER).pick_file() {
+            self.open(path, ctx);
+        }
+    }
+
+    fn develop_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Develop");
+        ui.add_space(4.0);
+        let Some(photo) = &mut self.photo else {
+            ui.label("No photo open.");
+            return;
+        };
+        let st = &mut photo.state;
+
+        ui.horizontal(|ui| {
+            ui.label("White balance:");
+            let label = if st.is_as_shot() { "As Shot" } else { "Custom" };
+            if ui.selectable_label(st.is_as_shot(), label).clicked() {
+                st.set_as_shot();
+            }
+        });
+        for s in Slider::ALL {
+            if s == Slider::Exposure {
+                ui.separator();
+                ui.label("Tone");
+            }
+            slider_row(ui, st, s);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.add_enabled(st.can_undo(), egui::Button::new("Undo")).clicked() {
+                st.undo();
+            }
+            if ui.add_enabled(st.can_redo(), egui::Button::new("Redo")).clicked() {
+                st.redo();
+            }
+            if ui.button("Reset all").clicked() {
+                st.reset_all();
+            }
+        });
+        ui.add_space(8.0);
+        ui.collapsing("Edit recipe (JSON)", |ui| {
+            ui.monospace(st.recipe().to_json());
+        });
+    }
+
+    fn photo_view(&mut self, ui: &mut egui::Ui) {
+        let Some(photo) = &self.photo else {
+            ui.centered_and_justified(|ui| ui.label("Open a RAW file (Cmd+O)"));
+            return;
+        };
+        let avail = ui.available_size();
+        let size = preview_size(
+            (avail.x, avail.y),
+            ui.ctx().pixels_per_point(),
+            photo.image.display_size(),
+        );
+        let key = (photo.state.revision(), size);
+        if self.rendered != Some(key) {
+            let params = DevelopParams::resolve(&photo.frame, photo.state.recipe());
+            let started = Instant::now();
+            let recreated = self
+                .engine
+                .render_preview(&photo.image, &params, &mut self.preview, size);
+            let timing = self.last_render.clone();
+            self.engine.queue.on_submitted_work_done(move || {
+                *timing.lock().expect("timing lock") = Some(started.elapsed());
+            });
+            let view = self
+                .preview
+                .as_ref()
+                .expect("rendered")
+                .create_view(&Default::default());
+            let mut r = self.renderer.write();
+            match (recreated, self.preview_id) {
+                (false, Some(id)) | (true, Some(id)) => r.update_egui_texture_from_wgpu_texture(
+                    &self.engine.device,
+                    &view,
+                    wgpu::FilterMode::Linear,
+                    id,
+                ),
+                (_, None) => {
+                    self.preview_id =
+                        Some(r.register_native_texture(&self.engine.device, &view, wgpu::FilterMode::Linear))
+                }
+            }
+            self.rendered = Some(key);
+        }
+        if let Some(id) = self.preview_id {
+            let ppp = ui.ctx().pixels_per_point();
+            let points = egui::vec2(size.0 as f32 / ppp, size.1 as f32 / ppp);
+            ui.centered_and_justified(|ui| ui.image((id, points)));
+        }
+    }
+}
+
+fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) {
+    let (lo, hi) = s.range();
+    let mut v = st.value(s);
+    ui.horizontal(|ui| {
+        ui.add_sized([80.0, 18.0], egui::Label::new(s.label()));
+        let mut slider = egui::Slider::new(&mut v, lo..=hi).step_by(s.step() as f64);
+        if s == Slider::Temperature {
+            slider = slider.logarithmic(true).suffix(" K").fixed_decimals(0);
+        } else if s == Slider::Exposure {
+            slider = slider.fixed_decimals(2);
+        } else {
+            slider = slider.fixed_decimals(0);
+        }
+        let resp = ui.add(slider);
+        if resp.changed() {
+            st.set(s, v, resp.drag_started() || !resp.dragged());
+        }
+        if resp.double_clicked() {
+            st.reset(s);
+        }
+    });
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+impl eframe::App for RawlabApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll_jobs();
+        self.shortcuts(&ctx);
+
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Open...").clicked() {
+                    self.pick_and_open(&ctx);
+                }
+                if ui
+                    .add_enabled(self.photo.is_some(), egui::Button::new("Export JPEG..."))
+                    .clicked()
+                {
+                    self.export(&ctx);
+                }
+                for b in [&self.opening, &self.exporting].into_iter().flatten() {
+                    ui.spinner();
+                    ui.label(b);
+                }
+            });
+        });
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(&self.status);
+                if let Some(d) = *self.last_render.lock().expect("timing lock") {
+                    ui.separator();
+                    ui.label(format!("render {:.1} ms", d.as_secs_f64() * 1000.0));
+                }
+                if let Some(p) = &self.photo {
+                    ui.separator();
+                    ui.label(format!(
+                        "GPU image {} MB · decode {} ms",
+                        p.image.gpu_bytes() / 1_000_000,
+                        p.decode_time.as_millis()
+                    ));
+                }
+            });
+        });
+        egui::Panel::right("develop")
+            .resizable(true)
+            .default_size(320.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.develop_panel(ui));
+            });
+        egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
+    }
+}

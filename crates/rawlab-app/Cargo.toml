@@ -1,0 +1,23 @@
+[package]
+name = "rawlab-app"
+description = "rawlab desktop app (egui UI)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rawlab"
+path = "src/main.rs"
+
+[dependencies]
+rawlab-core.workspace = true
+rawlab-gpu.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+wgpu.workspace = true
+rfd.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true

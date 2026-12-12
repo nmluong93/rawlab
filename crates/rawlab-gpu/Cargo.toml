@@ -1,0 +1,18 @@
+[package]
+name = "rawlab-gpu"
+description = "GPU develop pipeline (wgpu + WGSL)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rawlab-core.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
