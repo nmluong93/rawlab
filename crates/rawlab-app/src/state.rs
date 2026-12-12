@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rawlab_core::export::{JpegSettings, Resize, output_size};
 use rawlab_core::recipe::limits;
 use rawlab_core::{EditRecipe, WhiteBalance};
 
@@ -223,6 +224,89 @@ pub fn preview_size(view_points: (f32, f32), pixels_per_point: f32, image: (u32,
     )
 }
 
+/// The choices in the export dialog's "Resize to fit" menu, in Lightroom's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeKind {
+    WidthHeight,
+    Dimensions,
+    LongEdge,
+    ShortEdge,
+    Megapixels,
+    Percentage,
+}
+
+impl ResizeKind {
+    pub const ALL: [ResizeKind; 6] = [
+        ResizeKind::WidthHeight,
+        ResizeKind::Dimensions,
+        ResizeKind::LongEdge,
+        ResizeKind::ShortEdge,
+        ResizeKind::Megapixels,
+        ResizeKind::Percentage,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ResizeKind::WidthHeight => "Width & Height",
+            ResizeKind::Dimensions => "Dimensions",
+            ResizeKind::LongEdge => "Long Edge",
+            ResizeKind::ShortEdge => "Short Edge",
+            ResizeKind::Megapixels => "Megapixels",
+            ResizeKind::Percentage => "Percentage",
+        }
+    }
+
+    pub fn of(r: Resize) -> Option<ResizeKind> {
+        Some(match r {
+            Resize::None => return None,
+            Resize::WidthHeight { .. } => ResizeKind::WidthHeight,
+            Resize::Dimensions { .. } => ResizeKind::Dimensions,
+            Resize::LongEdge(_) => ResizeKind::LongEdge,
+            Resize::ShortEdge(_) => ResizeKind::ShortEdge,
+            Resize::Megapixels(_) => ResizeKind::Megapixels,
+            Resize::Percentage(_) => ResizeKind::Percentage,
+        })
+    }
+
+    /// The resize for this menu choice, with Lightroom's starting values.
+    pub fn default_resize(self) -> Resize {
+        match self {
+            ResizeKind::WidthHeight => Resize::WidthHeight {
+                width: 2048,
+                height: 2048,
+            },
+            ResizeKind::Dimensions => Resize::Dimensions {
+                long: 2048,
+                short: 1365,
+            },
+            ResizeKind::LongEdge => Resize::LongEdge(2048),
+            ResizeKind::ShortEdge => Resize::ShortEdge(1365),
+            ResizeKind::Megapixels => Resize::Megapixels(4.0),
+            ResizeKind::Percentage => Resize::Percentage(50.0),
+        }
+    }
+}
+
+/// Turn "Resize to fit" on or off, or switch its menu choice. Keeps the current values when the
+/// choice does not change.
+pub fn set_resize(current: Resize, kind: Option<ResizeKind>) -> Resize {
+    match kind {
+        None => Resize::None,
+        Some(k) if ResizeKind::of(current) == Some(k) => current,
+        Some(k) => k.default_resize(),
+    }
+}
+
+/// One line for the export dialog: what the file will look like.
+pub fn export_summary(settings: &JpegSettings, full_size: (u32, u32)) -> String {
+    let (w, h) = output_size(full_size, settings.resize, settings.dont_enlarge);
+    let limit = settings
+        .limit_kb
+        .map(|kb| format!(", at most {kb} KB"))
+        .unwrap_or_default();
+    format!("{w} x {h} px, quality {}{limit}", settings.quality)
+}
+
 /// Default export location: next to the RAW, same name, `.jpg`, never overwriting a file.
 pub fn default_export_path(raw: &Path) -> PathBuf {
     let dir = raw.parent().unwrap_or(Path::new("."));
@@ -361,5 +445,38 @@ mod tests {
         std::fs::write(dir.join("DSC01234.jpg"), b"x").unwrap();
         assert_eq!(default_export_path(&raw), dir.join("DSC01234-1.jpg"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn resize_menu_keeps_values_until_the_choice_changes() {
+        let r = Resize::LongEdge(3000);
+        assert_eq!(set_resize(r, Some(ResizeKind::LongEdge)), r);
+        assert_eq!(
+            set_resize(r, Some(ResizeKind::Percentage)),
+            Resize::Percentage(50.0)
+        );
+        assert_eq!(set_resize(r, None), Resize::None);
+        assert_eq!(
+            set_resize(Resize::None, Some(ResizeKind::ShortEdge)),
+            Resize::ShortEdge(1365)
+        );
+        for k in ResizeKind::ALL {
+            assert_eq!(ResizeKind::of(k.default_resize()), Some(k));
+        }
+    }
+
+    #[test]
+    fn export_summary_shows_size_quality_and_limit() {
+        let mut s = JpegSettings {
+            quality: 80,
+            resize: Resize::LongEdge(2048),
+            ..Default::default()
+        };
+        assert_eq!(export_summary(&s, (6000, 4000)), "2048 x 1365 px, quality 80");
+        s.limit_kb = Some(500);
+        assert_eq!(
+            export_summary(&s, (6000, 4000)),
+            "2048 x 1365 px, quality 80, at most 500 KB"
+        );
     }
 }
