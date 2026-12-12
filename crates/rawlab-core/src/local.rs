@@ -11,8 +11,9 @@
 //! difference is local detail, which Clarity and Texture scale. Working in log2 makes the detail
 //! independent of exposure, so the guides never need rebuilding when a slider moves.
 //!
-//! The GPU builds the same guides with the same arithmetic (`guide.wgsl`) and samples them with
-//! the same manual bilinear filter, so both pipelines agree.
+//! The GPU builds the same guides with the same arithmetic (`guide_extract.wgsl` and
+//! `guide_blur.wgsl`) and samples them with the same manual bilinear filter, so both
+//! pipelines agree.
 
 use rayon::prelude::*;
 

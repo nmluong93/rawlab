@@ -593,3 +593,37 @@ fn preview_of_local_controls_matches_downscaled_export() {
         }
     }
 }
+
+#[test]
+fn local_controls_match_cpu_on_detailed_image_with_large_guide_blocks() {
+    // Wide enough that both guides average blocks (clarity 8 px, texture 2 px), with edges
+    // and fine stripes so there is real local detail for Clarity and Texture to act on.
+    let Some(g) = gpu() else { return };
+    let (w, h) = (4200, 96);
+    assert_eq!(rawlab_core::local::guide_blocks(w, h), (8, 2));
+    let frame = rawlab_core::synthetic::pattern_frame(w, h, |x, y| {
+        let step = if (x / 300) % 2 == 0 { 0.15 } else { 0.35 };
+        let stripe = if (x / 3) % 2 == 0 { 0.04 } else { -0.04 };
+        let v = step + stripe + 0.1 * (y as f32 / h as f32);
+        [v * 1.1, v, v * 0.8]
+    });
+    let base = render_gpu(g, &frame, &EditRecipe::default()).2;
+    for (texture, clarity, dehaze) in [
+        (100.0, 0.0, 0.0),
+        (0.0, 100.0, 0.0),
+        (-100.0, -100.0, 0.0),
+        (50.0, 60.0, 40.0),
+    ] {
+        let r = EditRecipe {
+            texture,
+            clarity,
+            dehaze,
+            ..Default::default()
+        };
+        assert_matches_cpu(&frame, &r);
+        // And the controls really changed the picture, so the match is not trivial.
+        let px = render_gpu(g, &frame, &r).2;
+        let changed = px.iter().zip(&base).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+        assert!(changed > px.len() / 20, "{r:?} changed only {changed} values");
+    }
+}
