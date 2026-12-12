@@ -354,7 +354,7 @@ fn export_ignores_previews_rendered_at_the_same_time() {
 
     std::thread::scope(|s| {
         let exporter = s.spawn(|| {
-            (0..5)
+            (0..20)
                 .map(|_| {
                     g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &export_params)
                         .unwrap()
