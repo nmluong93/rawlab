@@ -233,6 +233,15 @@ impl Pipelines {
         queue.submit([encoder.finish()])
     }
 
+    /// Develop parameters for rendering `image` into `target`. The target's size picks the mip
+    /// level to read.
+    fn develop_uniform(image: &GpuImage, params: &DevelopParams, target: &wgpu::Texture) -> DevelopUniform {
+        let (dw, dh) = image.display_size();
+        let scale = (dw as f32 / target.width().max(1) as f32).max(dh as f32 / target.height().max(1) as f32);
+        let lod = scale.max(1.0).log2().min((image.mip_levels - 1) as f32);
+        DevelopUniform::new(params, image.orientation, lod)
+    }
+
     fn encode_render(
         &self,
         queue: &wgpu::Queue,
@@ -242,11 +251,17 @@ impl Pipelines {
         params: &DevelopParams,
         target: &wgpu::Texture,
     ) {
-        let (dw, dh) = image.display_size();
-        let scale = (dw as f32 / target.width().max(1) as f32).max(dh as f32 / target.height().max(1) as f32);
-        let lod = scale.max(1.0).log2().min((image.mip_levels - 1) as f32);
-        let uniform = DevelopUniform::new(params, image.orientation, lod);
+        let uniform = Self::develop_uniform(image, params, target);
         queue.write_buffer(&binding.uniform, 0, bytemuck::bytes_of(&uniform));
+        self.encode_pass(encoder, binding, target);
+    }
+
+    fn encode_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        binding: &DevelopBinding,
+        target: &wgpu::Texture,
+    ) {
         let view = target.create_view(&Default::default());
         run_pass(encoder, "develop", &view, &self.develop, &binding.bind);
     }
@@ -274,11 +289,14 @@ impl Pipelines {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("export"),
         });
-        // Export gets its own uniform buffer. It can run on a worker thread while the UI keeps
-        // rendering previews, and sharing the preview buffer would let a slider change made
-        // between this write and the submit leak into the exported file.
-        let binding = DevelopBinding::new(device, self, &image.base);
-        self.encode_render(queue, &mut encoder, image, &binding, params, &target);
+        // Export gets its own uniform buffer, filled when it is created. It runs on a worker
+        // thread while the UI keeps rendering previews: sharing the preview buffer would let a
+        // slider change leak into the file. Filling it at creation also leaves no staged
+        // `queue.write_buffer` to interleave with the UI thread's submits; on macOS CI an
+        // export rendered next to concurrent previews once came back completely wrong.
+        let uniform = Self::develop_uniform(image, params, &target);
+        let binding = DevelopBinding::with_contents(device, self, &image.base, &uniform);
+        self.encode_pass(&mut encoder, &binding, &target);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -361,13 +379,37 @@ struct DevelopBinding {
 
 impl DevelopBinding {
     fn new(device: &wgpu::Device, pipelines: &Pipelines, base: &wgpu::Texture) -> Self {
-        let base_view = base.create_view(&Default::default());
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("develop params"),
             size: std::mem::size_of::<DevelopUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        Self::from_buffer(device, pipelines, base, uniform)
+    }
+
+    /// A binding whose buffer already holds `contents`, with no staged write to wait for.
+    fn with_contents(
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        base: &wgpu::Texture,
+        contents: &DevelopUniform,
+    ) -> Self {
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("develop params (export)"),
+            contents: bytemuck::bytes_of(contents),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        Self::from_buffer(device, pipelines, base, uniform)
+    }
+
+    fn from_buffer(
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        base: &wgpu::Texture,
+        uniform: wgpu::Buffer,
+    ) -> Self {
+        let base_view = base.create_view(&Default::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("develop"),
             layout: &pipelines.develop.get_bind_group_layout(0),
