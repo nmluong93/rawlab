@@ -28,6 +28,17 @@ fn encode(v: f32) -> u16 {
     (BLACK + v.clamp(0.0, 1.0) * (WHITE - BLACK)).round() as u16
 }
 
+/// A Bayer frame whose camera RGB at (x, y) is `f(x, y)` (0..1).
+pub fn pattern_frame(w: u32, h: u32, f: impl Fn(u32, u32) -> [f32; 3]) -> RawFrame {
+    let mut data = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            data.push(encode(f(x, y)[RGGB[((y & 1) * 2 + (x & 1)) as usize] as usize]));
+        }
+    }
+    frame(w, h, data)
+}
+
 /// A Bayer frame whose camera RGB is `rgb` (0..1) everywhere.
 pub fn flat_frame(w: u32, h: u32, rgb: [f32; 3]) -> RawFrame {
     let mut data = Vec::with_capacity((w * h) as usize);

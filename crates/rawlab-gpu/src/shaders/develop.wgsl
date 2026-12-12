@@ -221,6 +221,9 @@ fn sample_guide(t: texture_2d<f32>, uv: vec2<f32>) -> vec2<f32> {
 fn apply_local(rgb_in: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     let cg = sample_guide(clarity_guide, uv);
     let tg = sample_guide(texture_guide, uv).x;
+    // `cam` comes from the preview's mip level while the guides come from full resolution, so
+    // detail finer than a preview pixel drops out here. It also drops out when the full-size
+    // export is viewed at that size; a test pins that the two agree.
     let lp = log2(max(cam.x * GUIDE_LUMA.x + cam.y * GUIDE_LUMA.y + cam.z * GUIDE_LUMA.z, LOG_FLOOR));
     let y = dot(rgb_in, LUMA);
     let v = min(pow(max(y, 0.0), 1.0 / TONE_GAMMA), 1.0);

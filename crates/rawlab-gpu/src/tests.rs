@@ -523,3 +523,73 @@ fn guides_are_built_at_the_planned_size() {
     assert_eq!((t.texture.width(), t.texture.height()), (2100, 30));
     assert!(img.gpu_bytes() > 2100 * 30 * 8);
 }
+
+/// Mean absolute difference (0..255 units, first channel) between a preview rendered at 1/4
+/// size and the full-size export box-downscaled to the same size in linear light.
+fn preview_vs_downscaled_export(g: &Gpu, frame: &RawFrame, recipe: &EditRecipe) -> f32 {
+    const K: u32 = 4;
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, frame).unwrap();
+    let params = DevelopParams::resolve(frame, recipe);
+    let (w, h, full) =
+        g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
+            .unwrap();
+    let (pw, ph) = (w / K, h / K);
+    let tex = create_output_texture(&g.h.device, pw, ph);
+    g.p.render(&g.h.device, &g.h.queue, &img, &params, &tex);
+    let preview = read_texture(g, &tex);
+    let linear = |v: u8| {
+        let c = v as f32 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let mut total = 0.0;
+    for y in 0..ph {
+        for x in 0..pw {
+            let mut acc = 0.0;
+            for dy in 0..K {
+                for dx in 0..K {
+                    acc += linear(full[(((y * K + dy) * w + x * K + dx) * 4) as usize]);
+                }
+            }
+            let down = rawlab_core::color::srgb_encode(acc / (K * K) as f32) * 255.0;
+            total += (down - preview[((y * pw + x) * 4) as usize] as f32).abs();
+        }
+    }
+    total / (pw * ph) as f32
+}
+
+#[test]
+fn preview_of_local_controls_matches_downscaled_export() {
+    // The preview reads the pixel from a mip level while the guides come from full resolution,
+    // so detail finer than a preview pixel drops out of the preview. It drops out of a
+    // downscaled export too: the preview must look like the export viewed at the same size.
+    let Some(g) = gpu() else { return };
+    for period in [8, 32] {
+        let frame = rawlab_core::synthetic::pattern_frame(512, 512, |x, y| {
+            let s = if (x / (period / 2)) % 2 == 0 { 0.06 } else { -0.06 };
+            let v = 0.2 + 0.2 * (y as f32 / 512.0) + s;
+            [v, v * 0.9, v * 1.1]
+        });
+        for (texture, clarity) in [
+            (0.0, 0.0),
+            (100.0, 0.0),
+            (0.0, 100.0),
+            (-100.0, -100.0),
+            (100.0, 100.0),
+        ] {
+            let r = EditRecipe {
+                texture,
+                clarity,
+                ..Default::default()
+            };
+            let d = preview_vs_downscaled_export(g, &frame, &r);
+            assert!(
+                d < 1.5,
+                "period {period}, texture {texture}, clarity {clarity}: differs by {d:.2}/255"
+            );
+        }
+    }
+}
