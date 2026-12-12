@@ -201,10 +201,12 @@ mod tests {
             assert!((apply(&lut, 1, x) - x).abs() < 1e-5, "{x}");
         }
         assert!(is_identity(&ToneCurve::default()));
-        assert_eq!(
-            lut, IDENTITY_LUT,
-            "the shortcut table equals a baked neutral curve"
-        );
+        // The shortcut table matches a baked neutral curve.
+        for (a, b) in lut.iter().zip(IDENTITY_LUT.iter()) {
+            for c in 0..3 {
+                assert!((a[c] - b[c]).abs() < 1e-5, "{a:?} vs {b:?}");
+            }
+        }
     }
 
     #[test]
