@@ -171,6 +171,46 @@ pub fn srgb_encode(x: f32) -> f32 {
     }
 }
 
+/// Linear sRGB to Oklab's LMS cone space (Björn Ottosson, 2020).
+pub const SRGB_TO_OKLAB_LMS: Mat3 = [
+    [0.412_221_46, 0.536_332_55, 0.051_445_995],
+    [0.211_903_5, 0.680_699_5, 0.107_396_96],
+    [0.088_302_46, 0.281_718_85, 0.629_978_7],
+];
+
+/// Cube-rooted LMS to Oklab (L, a, b).
+pub const OKLAB_LMS_TO_LAB: Mat3 = [
+    [0.210_454_26, 0.793_617_8, -0.004_072_047],
+    [1.977_998_5, -2.428_592_2, 0.450_593_7],
+    [0.025_904_037, 0.782_771_77, -0.808_675_77],
+];
+
+/// Oklab (L, a, b) to cube-rooted LMS.
+pub const OKLAB_LAB_TO_LMS: Mat3 = [
+    [1.0, 0.396_337_78, 0.215_803_76],
+    [1.0, -0.105_561_346, -0.063_854_17],
+    [1.0, -0.089_484_18, -1.291_485_5],
+];
+
+/// LMS to linear sRGB.
+pub const OKLAB_LMS_TO_SRGB: Mat3 = [
+    [4.076_741_7, -3.307_711_6, 0.230_969_94],
+    [-1.268_438, 2.609_757_4, -0.341_319_38],
+    [-0.004_196_086_3, -0.703_418_6, 1.707_614_7],
+];
+
+/// Linear sRGB to Oklab. Works for out-of-gamut (negative) values too.
+pub fn srgb_to_oklab(rgb: [f32; 3]) -> [f32; 3] {
+    let lms = mul_vec(&SRGB_TO_OKLAB_LMS, rgb).map(f32::cbrt);
+    mul_vec(&OKLAB_LMS_TO_LAB, lms)
+}
+
+/// Oklab to linear sRGB (not clamped).
+pub fn oklab_to_srgb(lab: [f32; 3]) -> [f32; 3] {
+    let lms = mul_vec(&OKLAB_LAB_TO_LMS, lab).map(|v| v * v * v);
+    mul_vec(&OKLAB_LMS_TO_SRGB, lms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,5 +278,30 @@ mod tests {
         assert_eq!(srgb_encode(0.0), 0.0);
         assert!(close(srgb_encode(1.0), 1.0, 1e-6));
         assert!(close(srgb_encode(0.18), 0.4614, 1e-3));
+    }
+
+    #[test]
+    fn oklab_roundtrip_and_reference_values() {
+        for rgb in [
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [0.2, 0.5, 0.8],
+            [1.0, 0.0, 0.0],
+            [-0.05, 0.3, 1.1],
+        ] {
+            let back = oklab_to_srgb(srgb_to_oklab(rgb));
+            for c in 0..3 {
+                assert!(close(back[c], rgb[c], 1e-4), "{rgb:?} -> {back:?}");
+            }
+        }
+        // White is L=1 with no chroma; pure sRGB red has hue about 29 degrees (published values).
+        let w = srgb_to_oklab([1.0; 3]);
+        assert!(
+            close(w[0], 1.0, 1e-3) && close(w[1], 0.0, 1e-3) && close(w[2], 0.0, 1e-3),
+            "{w:?}"
+        );
+        let r = srgb_to_oklab([1.0, 0.0, 0.0]);
+        assert!(close(r[0], 0.628, 2e-3), "{r:?}");
+        assert!(close(r[2].atan2(r[1]).to_degrees(), 29.2, 0.5), "{r:?}");
     }
 }

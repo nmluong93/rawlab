@@ -17,6 +17,69 @@ pub enum WhiteBalance {
     Custom { temperature: f32, tint: f32 },
 }
 
+/// One point of a point curve, on Lightroom's 0..255 axes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CurvePoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+fn linear_curve() -> Vec<CurvePoint> {
+    vec![CurvePoint { x: 0.0, y: 0.0 }, CurvePoint { x: 255.0, y: 255.0 }]
+}
+
+/// The Tone Curve panel: a parametric curve and point curves (master and per channel).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToneCurve {
+    /// Parametric region sliders, -100..+100.
+    pub highlights: f32,
+    pub lights: f32,
+    pub darks: f32,
+    pub shadows: f32,
+    /// Where the regions meet, 0..100 (defaults 25, 50, 75).
+    pub split_shadows: f32,
+    pub split_midtones: f32,
+    pub split_highlights: f32,
+    /// Master point curve, applied to all channels.
+    pub point: Vec<CurvePoint>,
+    pub red: Vec<CurvePoint>,
+    pub green: Vec<CurvePoint>,
+    pub blue: Vec<CurvePoint>,
+}
+
+impl Default for ToneCurve {
+    fn default() -> Self {
+        Self {
+            highlights: 0.0,
+            lights: 0.0,
+            darks: 0.0,
+            shadows: 0.0,
+            split_shadows: 25.0,
+            split_midtones: 50.0,
+            split_highlights: 75.0,
+            point: linear_curve(),
+            red: linear_curve(),
+            green: linear_curve(),
+            blue: linear_curve(),
+        }
+    }
+}
+
+/// The eight color ranges of the color mixer, in Lightroom's order.
+pub const HSL_BANDS: [&str; 8] = [
+    "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta",
+];
+
+/// Hue, saturation and luminance adjustments for one color range, each -100..+100.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HslBand {
+    pub hue: f32,
+    pub saturation: f32,
+    pub luminance: f32,
+}
+
 /// All Develop settings for one photo. Ranges match the familiar Lightroom sliders so
 /// presets and catalogs map one to one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,6 +99,13 @@ pub struct EditRecipe {
     pub whites: f32,
     /// -100..+100
     pub blacks: f32,
+    /// -100..+100
+    pub vibrance: f32,
+    /// -100..+100
+    pub saturation: f32,
+    /// Color mixer, one entry per range in [`HSL_BANDS`] order.
+    pub hsl: [HslBand; 8],
+    pub tone_curve: ToneCurve,
 }
 
 impl Default for EditRecipe {
@@ -49,6 +119,10 @@ impl Default for EditRecipe {
             shadows: 0.0,
             whites: 0.0,
             blacks: 0.0,
+            vibrance: 0.0,
+            saturation: 0.0,
+            hsl: [HslBand::default(); 8],
+            tone_curve: ToneCurve::default(),
         }
     }
 }
@@ -59,6 +133,19 @@ pub mod limits {
     pub const TONE: (f32, f32) = (-100.0, 100.0);
     pub const TEMPERATURE: (f32, f32) = (2000.0, 50000.0);
     pub const TINT: (f32, f32) = (-150.0, 150.0);
+    /// Tone curve split points, kept apart so every region has some width.
+    pub const SPLIT: (f32, f32) = (5.0, 95.0);
+    /// Point curve axes.
+    pub const CURVE: (f32, f32) = (0.0, 255.0);
+}
+
+/// Why a stored recipe cannot be used.
+#[derive(Debug, thiserror::Error)]
+pub enum RecipeError {
+    #[error("invalid recipe JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("recipe uses process version {0}, but this build supports 1 to {CURRENT_PROCESS_VERSION}")]
+    UnsupportedVersion(u32),
 }
 
 impl EditRecipe {
@@ -80,6 +167,38 @@ impl EditRecipe {
             shadows: t(self.shadows),
             whites: t(self.whites),
             blacks: t(self.blacks),
+            vibrance: t(self.vibrance),
+            saturation: t(self.saturation),
+            hsl: self.hsl.map(|b| HslBand {
+                hue: t(b.hue),
+                saturation: t(b.saturation),
+                luminance: t(b.luminance),
+            }),
+            tone_curve: {
+                let c = &self.tone_curve;
+                let split = |v: f32| v.clamp(limits::SPLIT.0, limits::SPLIT.1);
+                let pts = |p: &[CurvePoint]| {
+                    p.iter()
+                        .map(|p| CurvePoint {
+                            x: p.x.clamp(limits::CURVE.0, limits::CURVE.1),
+                            y: p.y.clamp(limits::CURVE.0, limits::CURVE.1),
+                        })
+                        .collect()
+                };
+                ToneCurve {
+                    highlights: t(c.highlights),
+                    lights: t(c.lights),
+                    darks: t(c.darks),
+                    shadows: t(c.shadows),
+                    split_shadows: split(c.split_shadows),
+                    split_midtones: split(c.split_midtones),
+                    split_highlights: split(c.split_highlights),
+                    point: pts(&c.point),
+                    red: pts(&c.red),
+                    green: pts(&c.green),
+                    blue: pts(&c.blue),
+                }
+            },
         }
     }
 
@@ -87,8 +206,14 @@ impl EditRecipe {
         serde_json::to_string_pretty(self).expect("recipe serializes")
     }
 
-    pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(s)
+    /// Read a stored recipe. A recipe from a newer build (a process version this build does not
+    /// know) is refused rather than rendered with the wrong math.
+    pub fn from_json(s: &str) -> Result<Self, RecipeError> {
+        let r: Self = serde_json::from_str(s)?;
+        if r.process_version == 0 || r.process_version > CURRENT_PROCESS_VERSION {
+            return Err(RecipeError::UnsupportedVersion(r.process_version));
+        }
+        Ok(r)
     }
 }
 
@@ -128,5 +253,60 @@ mod tests {
         .clamped();
         assert_eq!(r.exposure, 5.0);
         assert_eq!(r.contrast, -100.0);
+    }
+
+    #[test]
+    fn new_panels_roundtrip_and_default_when_missing() {
+        let mut r = EditRecipe {
+            vibrance: 30.0,
+            saturation: -10.0,
+            ..Default::default()
+        };
+        r.hsl[1] = HslBand {
+            hue: -20.0,
+            saturation: 15.0,
+            luminance: 5.0,
+        };
+        r.tone_curve.lights = 25.0;
+        r.tone_curve.point = vec![
+            CurvePoint { x: 0.0, y: 10.0 },
+            CurvePoint { x: 128.0, y: 140.0 },
+            CurvePoint { x: 255.0, y: 250.0 },
+        ];
+        assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
+
+        // A step 1 recipe has none of the new fields and must load with neutral values.
+        let old = EditRecipe::from_json(r#"{"process_version": 1, "exposure": 0.5}"#).unwrap();
+        assert_eq!(old.hsl, [HslBand::default(); 8]);
+        assert_eq!(old.tone_curve, ToneCurve::default());
+        assert_eq!((old.vibrance, old.saturation), (0.0, 0.0));
+    }
+
+    #[test]
+    fn unknown_process_versions_are_refused() {
+        for v in [0, CURRENT_PROCESS_VERSION + 1, 99] {
+            let json = format!(r#"{{"process_version": {v}}}"#);
+            assert!(
+                matches!(EditRecipe::from_json(&json), Err(RecipeError::UnsupportedVersion(x)) if x == v),
+                "{v}"
+            );
+        }
+        assert!(matches!(EditRecipe::from_json("{"), Err(RecipeError::Json(_))));
+    }
+
+    #[test]
+    fn clamps_new_panels() {
+        let mut r = EditRecipe {
+            vibrance: 500.0,
+            ..Default::default()
+        };
+        r.hsl[7].hue = -250.0;
+        r.tone_curve.split_shadows = -10.0;
+        r.tone_curve.point = vec![CurvePoint { x: -5.0, y: 400.0 }];
+        let c = r.clamped();
+        assert_eq!(c.vibrance, 100.0);
+        assert_eq!(c.hsl[7].hue, -100.0);
+        assert_eq!(c.tone_curve.split_shadows, limits::SPLIT.0);
+        assert_eq!(c.tone_curve.point[0], CurvePoint { x: 0.0, y: 255.0 });
     }
 }

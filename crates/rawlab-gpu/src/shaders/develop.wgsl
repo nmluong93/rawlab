@@ -1,5 +1,6 @@
 // Pass 2, on every change: all per-pixel adjustments fused in one shader.
-// Process version 1. Must match rawlab_core::develop::{develop_pixel, tone_v1}.
+// Process version 1. Must match rawlab_core::develop::{develop_pixel, tone_v1, adjust_color}
+// and rawlab_core::curve::apply.
 
 struct DevelopParams {
     wb: vec4<f32>,
@@ -11,6 +12,12 @@ struct DevelopParams {
     tone_a: vec4<f32>,
     // whites, blacks, mip level, unused
     tone_b: vec4<f32>,
+    // vibrance, saturation, curve on (0/1), color stage on (0/1)
+    color: vec4<f32>,
+    // Color mixer per range: hue shift (radians), saturation, luminance, unused
+    hsl: array<vec4<f32>, 8>,
+    // Tone curve table: r, g, b, unused for 256 input levels
+    curve: array<vec4<f32>, 256>,
 };
 
 @group(0) @binding(0) var base: texture_2d<f32>;
@@ -20,6 +27,35 @@ struct DevelopParams {
 const LUMA = vec3<f32>(0.2627002, 0.6779981, 0.0593017);
 const TONE_GAMMA: f32 = 2.2;
 const SHOULDER: f32 = 0.85;
+const CURVE_GAMMA: f32 = 2.2;
+const PI: f32 = 3.14159265358979;
+const HSL_CENTERS = array<f32, 8>(29.0, 56.0, 110.0, 142.0, 195.0, 264.0, 295.0, 328.0);
+const HSL_LUM_STRENGTH: f32 = 0.5;
+const HSL_LUM_CHROMA: f32 = 0.1;
+const VIBRANCE_CHROMA: f32 = 0.25;
+const SKIN_HUE_DEG: f32 = 60.0;
+const SKIN_WIDTH_DEG: f32 = 25.0;
+
+const SRGB_TO_LMS = array<vec3<f32>, 3>(
+    vec3<f32>(0.41222146, 0.53633255, 0.051445995),
+    vec3<f32>(0.2119035, 0.6806995, 0.10739696),
+    vec3<f32>(0.08830246, 0.28171885, 0.6299787),
+);
+const LMS_TO_LAB = array<vec3<f32>, 3>(
+    vec3<f32>(0.21045426, 0.7936178, -0.004072047),
+    vec3<f32>(1.9779985, -2.4285922, 0.4505937),
+    vec3<f32>(0.025904037, 0.78277177, -0.80867577),
+);
+const LAB_TO_LMS = array<vec3<f32>, 3>(
+    vec3<f32>(1.0, 0.39633778, 0.21580376),
+    vec3<f32>(1.0, -0.105561346, -0.06385417),
+    vec3<f32>(1.0, -0.08948418, -1.2914855),
+);
+const LMS_TO_SRGB = array<vec3<f32>, 3>(
+    vec3<f32>(4.0767417, -3.3077116, 0.23096994),
+    vec3<f32>(-1.268438, 2.6097574, -0.34131938),
+    vec3<f32>(-0.0041960863, -0.7034186, 1.7076147),
+);
 
 fn mat_mul(m: array<vec4<f32>, 3>, v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v));
@@ -61,6 +97,95 @@ fn tone_v1(v_in: f32) -> f32 {
     return v;
 }
 
+fn m3(m: array<vec3<f32>, 3>, v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(m[0], v), dot(m[1], v), dot(m[2], v));
+}
+
+fn cbrt(x: f32) -> f32 {
+    return sign(x) * pow(abs(x), 1.0 / 3.0);
+}
+
+fn curve_apply(c: u32, x: f32) -> f32 {
+    if (x <= 0.0) {
+        return P.curve[0][c] + x;
+    }
+    if (x >= 1.0) {
+        return P.curve[255][c] + (x - 1.0);
+    }
+    let f = x * 255.0;
+    let i = min(u32(f), 254u);
+    let t = f - f32(i);
+    return P.curve[i][c] + (P.curve[i + 1u][c] - P.curve[i][c]) * t;
+}
+
+fn sin_cos_small(x: f32) -> vec2<f32> {
+    let x2 = x * x;
+    let s = x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0 * (1.0 - x2 / 72.0 * (1.0 - x2 / 110.0)))));
+    let c = 1.0 - x2 / 2.0 * (1.0 - x2 / 12.0 * (1.0 - x2 / 30.0 * (1.0 - x2 / 56.0 * (1.0 - x2 / 90.0))));
+    return vec2<f32>(s, c);
+}
+
+fn adjust_color(rgb: vec3<f32>) -> vec3<f32> {
+    let lms = m3(SRGB_TO_LMS, rgb);
+    let lab = m3(LMS_TO_LAB, vec3<f32>(cbrt(lms.x), cbrt(lms.y), cbrt(lms.z)));
+    let chroma0 = sqrt(lab.y * lab.y + lab.z * lab.z);
+    var chroma = chroma0;
+    let hue = atan2(lab.z, lab.y);
+    var deg = hue * 180.0 / PI;
+    if (deg < 0.0) {
+        deg += 360.0;
+    }
+
+    // The two color mixer ranges this hue falls between.
+    var h = deg;
+    if (h < HSL_CENTERS[0]) {
+        h += 360.0;
+    }
+    var k = 7u;
+    for (var n = 0u; n < 7u; n++) {
+        if (h < HSL_CENTERS[n + 1u]) {
+            k = n;
+            break;
+        }
+    }
+    var next = HSL_CENTERS[0] + 360.0;
+    if (k < 7u) {
+        next = HSL_CENTERS[k + 1u];
+    }
+    let t = smoothstep(HSL_CENTERS[k], next, h);
+    let bi = P.hsl[k];
+    let bj = P.hsl[(k + 1u) % 8u];
+    let wi = 1.0 - t;
+    let shift = wi * bi.x + t * bj.x;
+    let sat = wi * bi.y + t * bj.y;
+    let lum = wi * bi.z + t * bj.z;
+
+    let gate = smoothstep(0.0, HSL_LUM_CHROMA, chroma);
+    let l = lab.x * (1.0 + HSL_LUM_STRENGTH * lum * gate);
+    chroma *= max(1.0 + sat, 0.0);
+
+    let vibrance = P.color.x;
+    var skin = 1.0;
+    if (vibrance > 0.0) {
+        let d = ((deg - SKIN_HUE_DEG + 540.0) % 360.0) - 180.0;
+        skin = 1.0 - 0.5 * bell(d, 0.0, SKIN_WIDTH_DEG);
+    }
+    chroma *= 1.0 + vibrance * skin * (1.0 - smoothstep(0.0, VIBRANCE_CHROMA, chroma));
+    chroma *= 1.0 + P.color.y;
+
+    // Scale and rotate (a, b) with a series sine and cosine: built-in sin and cos are only
+    // guaranteed to about 5e-4 (2^-11) on GPUs. Must match rawlab_core::develop::sin_cos_small.
+    var scale = 0.0;
+    if (chroma0 > 1e-8) {
+        scale = chroma / chroma0;
+    }
+    let sc = sin_cos_small(shift);
+    let a = lab.y * scale;
+    let b = lab.z * scale;
+    let lms2 = m3(LAB_TO_LMS, vec3<f32>(l, a * sc.y - b * sc.x, a * sc.x + b * sc.y));
+    return m3(LMS_TO_SRGB, lms2 * lms2 * lms2);
+}
+
 fn srgb_encode(x: f32) -> f32 {
     let c = clamp(x, 0.0, 1.0);
     if (c <= 0.0031308) {
@@ -90,6 +215,17 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         toned = vec3<f32>(l2);
     }
 
-    let out = clamp(mat_mul(P.rgb_to_out, toned), vec3<f32>(0.0), vec3<f32>(1.0));
+    if (P.color.z > 0.5) {
+        for (var c = 0u; c < 3u; c++) {
+            let g = curve_apply(c, pow(toned[c], 1.0 / CURVE_GAMMA));
+            toned[c] = pow(max(g, 0.0), CURVE_GAMMA);
+        }
+    }
+
+    var lin = mat_mul(P.rgb_to_out, toned);
+    if (P.color.w > 0.5) {
+        lin = adjust_color(lin);
+    }
+    let out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(srgb_encode(out.x), srgb_encode(out.y), srgb_encode(out.z), 1.0);
 }

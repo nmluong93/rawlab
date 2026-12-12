@@ -89,6 +89,9 @@ struct DevelopUniform {
     orient: [[f32; 4]; 2],
     tone_a: [f32; 4],
     tone_b: [f32; 4],
+    color: [f32; 4],
+    hsl: [[f32; 4]; 8],
+    curve: [[f32; 4]; rawlab_core::curve::LUT_SIZE],
 }
 
 fn rows(m: &[[f32; 3]; 3]) -> [[f32; 4]; 3] {
@@ -105,6 +108,14 @@ impl DevelopUniform {
             orient: [[o[0][0], o[0][1], o[0][2], 0.0], [o[1][0], o[1][1], o[1][2], 0.0]],
             tone_a: [p.exposure_gain, p.contrast, p.highlights, p.shadows],
             tone_b: [p.whites, p.blacks, lod, 0.0],
+            color: [
+                p.vibrance,
+                p.saturation,
+                if p.curve_on { 1.0 } else { 0.0 },
+                if p.color_on { 1.0 } else { 0.0 },
+            ],
+            hsl: p.hsl,
+            curve: p.curve.map(|e| [e[0], e[1], e[2], 0.0]),
         }
     }
 }
