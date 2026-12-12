@@ -38,8 +38,10 @@ fn render_gpu(g: &Gpu, frame: &RawFrame, recipe: &EditRecipe) -> (u32, u32, Vec<
 
 /// Largest per-channel difference between GPU RGBA and CPU RGB output.
 fn max_diff(gpu: &[u8], cpu: &[u8]) -> u8 {
-    gpu.chunks_exact(4)
-        .zip(cpu.chunks_exact(3))
+    gpu.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(cpu.as_chunks::<3>().0)
         .flat_map(|(g, c)| (0..3).map(move |i| g[i].abs_diff(c[i])))
         .max()
         .unwrap_or(0)
@@ -57,7 +59,7 @@ fn assert_matches_cpu(frame: &RawFrame, recipe: &EditRecipe) {
 fn mean_rgb(px: &[u8]) -> [f32; 3] {
     let n = (px.len() / 4) as f32;
     let mut s = [0f32; 3];
-    for p in px.chunks_exact(4) {
+    for p in px.as_chunks::<4>().0 {
         for i in 0..3 {
             s[i] += p[i] as f32;
         }
