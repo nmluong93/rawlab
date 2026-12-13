@@ -77,6 +77,8 @@ impl Catalog {
             std::fs::create_dir_all(dir)?;
         }
         let conn = Connection::open(path)?;
+        // First, so the pragmas below wait for a busy catalog instead of failing at once.
+        conn.busy_timeout(Duration::from_secs(5))?;
         check_version(&conn)?;
         // WAL lets readers and one writer work at once; the UI reads while import writes.
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;

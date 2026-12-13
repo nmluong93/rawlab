@@ -40,8 +40,24 @@ impl RawlabApp {
         let ticket = self.handoffs;
         self.pending_saves.insert(id, (ticket, recipe.clone()));
         self.jobs.spawn(ctx, move || {
-            Job::RecipeSaved(id, ticket, save_with_retries(&path, id, &recipe))
+            Job::RecipeSaved(id, ticket, save_with_retries(&path, id, &recipe, 5))
         });
+    }
+
+    /// On quit there is no worker to hand off to: if the catalog was busy, try once more
+    /// before the window closes, and log a final failure.
+    pub(super) fn save_before_quit(&mut self) {
+        self.save_recipe();
+        let (Some(path), Some(photo)) = (self.catalog_path.clone(), &mut self.photo) else {
+            return;
+        };
+        let Some(id) = photo.id.filter(|_| photo.autosave.dirty()) else {
+            return;
+        };
+        match save_with_retries(&path, id, photo.state.recipe(), 2) {
+            Ok(_) => photo.autosave.mark_saved(photo.autosave.revision()),
+            Err(e) => log::error!("edits for {} were not saved: {e}", photo.path.display()),
+        }
     }
 
     /// The edits handed to a save worker that has not reported yet, if any.
@@ -103,10 +119,9 @@ impl RawlabApp {
 
 /// Save `recipe` on a worker's own connection, retrying while the catalog stays busy (each try
 /// already waits out the catalog's busy timeout). Returns whether the photo counts as edited.
-fn save_with_retries(path: &Path, id: PhotoId, recipe: &EditRecipe) -> Result<bool, String> {
-    const ATTEMPTS: usize = 5;
+fn save_with_retries(path: &Path, id: PhotoId, recipe: &EditRecipe, attempts: usize) -> Result<bool, String> {
     let mut last = String::new();
-    for attempt in 0..ATTEMPTS {
+    for attempt in 0..attempts {
         if attempt > 0 {
             std::thread::sleep(AUTOSAVE_RETRY);
         }
