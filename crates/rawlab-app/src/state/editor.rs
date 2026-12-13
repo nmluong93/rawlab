@@ -1,7 +1,7 @@
 //! The photo's recipe and its undo history. Every change goes through [`EditorState::apply`],
 //! which records undo steps (memento: whole recipe snapshots) and bumps the revision.
 
-use rawlab_core::{CurvePoint, EditRecipe, ToneCurve, WhiteBalance};
+use rawlab_core::{CurvePoint, EditRecipe, LensCorrection, ProfileLens, ToneCurve, WhiteBalance};
 
 use super::slider::{CurveChannel, Slider};
 
@@ -122,6 +122,36 @@ impl EditorState {
     pub fn reset_hsl(&mut self) {
         let mut next = self.recipe.clone();
         next.hsl = EditRecipe::default().hsl;
+        self.apply(next, true);
+    }
+
+    /// Enable Profile Corrections on or off.
+    pub fn set_lens_profile(&mut self, on: bool) {
+        let mut next = self.recipe.clone();
+        next.lens.profile = on;
+        self.apply(next, true);
+    }
+
+    /// Remove Chromatic Aberration on or off.
+    pub fn set_remove_ca(&mut self, on: bool) {
+        let mut next = self.recipe.clone();
+        next.lens.remove_ca = on;
+        self.apply(next, true);
+    }
+
+    /// Pick a lens profile by hand (`None` goes back to the automatic one). Picking a profile
+    /// also turns profile corrections on, as choosing a lens in Lightroom does.
+    pub fn set_profile_lens(&mut self, lens: Option<ProfileLens>) {
+        let mut next = self.recipe.clone();
+        next.lens.profile |= lens.is_some();
+        next.lens.profile_lens = lens;
+        self.apply(next, true);
+    }
+
+    /// Reset the whole Lens Corrections panel.
+    pub fn reset_lens(&mut self) {
+        let mut next = self.recipe.clone();
+        next.lens = LensCorrection::default();
         self.apply(next, true);
     }
 

@@ -20,6 +20,7 @@ fn frame(w: u32, h: u32, data: Vec<u16>) -> RawFrame {
         // Camera primaries equal to Rec.2020, so camera RGB is already the working space.
         xyz_to_cam: color::invert3(&color::REC2020_TO_XYZ).expect("invertible"),
         orientation: Orientation::Normal,
+        lens: Default::default(),
         data,
     }
 }

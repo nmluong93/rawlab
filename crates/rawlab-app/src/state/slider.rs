@@ -2,7 +2,7 @@
 //! which recipe field each one edits.
 
 use rawlab_core::recipe::{HSL_BANDS, limits};
-use rawlab_core::{CurvePoint, EditRecipe, ToneCurve};
+use rawlab_core::{CurvePoint, EditRecipe, LensCorrection, ToneCurve};
 
 /// A parametric tone curve control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +100,19 @@ pub enum Slider {
     Curve(CurveParam),
     /// Color mixer: range index into `HSL_BANDS`, and the property.
     Hsl(usize, HslChannel),
+    Lens(LensParam),
+}
+
+/// A Lens Corrections slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LensParam {
+    /// Profile tab amounts, 0..200.
+    ProfileDistortion,
+    ProfileVignetting,
+    /// Manual tab.
+    Distortion,
+    Vignetting,
+    Midpoint,
 }
 
 impl Slider {
@@ -145,6 +158,19 @@ impl Slider {
         Slider::Curve(CurveParam::SplitHighlights),
     ];
 
+    /// Amounts of the lens profile, in Lightroom's order.
+    pub const LENS_PROFILE: [Slider; 2] = [
+        Slider::Lens(LensParam::ProfileDistortion),
+        Slider::Lens(LensParam::ProfileVignetting),
+    ];
+
+    /// Manual lens corrections.
+    pub const LENS_MANUAL: [Slider; 3] = [
+        Slider::Lens(LensParam::Distortion),
+        Slider::Lens(LensParam::Vignetting),
+        Slider::Lens(LensParam::Midpoint),
+    ];
+
     /// The color mixer sliders for one property, one per color range.
     pub fn hsl(channel: HslChannel) -> [Slider; 8] {
         std::array::from_fn(|i| Slider::Hsl(i, channel))
@@ -160,6 +186,8 @@ impl Slider {
         for ch in HslChannel::ALL {
             v.extend(Self::hsl(ch));
         }
+        v.extend(Self::LENS_PROFILE);
+        v.extend(Self::LENS_MANUAL);
         v
     }
 
@@ -188,6 +216,11 @@ impl Slider {
                 CurveParam::SplitHighlights => "Highlight split",
             },
             Slider::Hsl(i, _) => HSL_BANDS[i],
+            Slider::Lens(p) => match p {
+                LensParam::ProfileDistortion | LensParam::Distortion => "Distortion",
+                LensParam::ProfileVignetting | LensParam::Vignetting => "Vignetting",
+                LensParam::Midpoint => "Midpoint",
+            },
         }
     }
 
@@ -199,6 +232,8 @@ impl Slider {
             Slider::Curve(
                 CurveParam::SplitShadows | CurveParam::SplitMidtones | CurveParam::SplitHighlights,
             ) => limits::SPLIT,
+            Slider::Lens(LensParam::ProfileDistortion | LensParam::ProfileVignetting) => limits::LENS_AMOUNT,
+            Slider::Lens(LensParam::Midpoint) => limits::MIDPOINT,
             _ => limits::TONE,
         }
     }
@@ -206,6 +241,13 @@ impl Slider {
     /// Value after a reset (double-click). White balance resets to As Shot separately.
     pub(super) fn default_value(self) -> f32 {
         let d = ToneCurve::default();
+        if let Slider::Lens(_) = self {
+            let defaults = EditRecipe {
+                lens: LensCorrection::default(),
+                ..Default::default()
+            };
+            return *self.field(&defaults).expect("lens sliders map to a field");
+        }
         match self {
             Slider::Curve(CurveParam::SplitShadows) => d.split_shadows,
             Slider::Curve(CurveParam::SplitMidtones) => d.split_midtones,
@@ -255,6 +297,13 @@ macro_rules! slider_field {
                 HslChannel::Hue => &$($m)? $r.hsl[i].hue,
                 HslChannel::Saturation => &$($m)? $r.hsl[i].saturation,
                 HslChannel::Luminance => &$($m)? $r.hsl[i].luminance,
+            }),
+            Slider::Lens(p) => Some(match p {
+                LensParam::ProfileDistortion => &$($m)? $r.lens.profile_distortion,
+                LensParam::ProfileVignetting => &$($m)? $r.lens.profile_vignetting,
+                LensParam::Distortion => &$($m)? $r.lens.distortion,
+                LensParam::Vignetting => &$($m)? $r.lens.vignetting,
+                LensParam::Midpoint => &$($m)? $r.lens.vignette_midpoint,
             }),
         }
     };

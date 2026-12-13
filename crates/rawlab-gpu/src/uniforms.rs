@@ -1,6 +1,7 @@
 //! Uniform buffers shared with the WGSL shaders. Their layout must match the shader structs
 //! field for field (std140-style 16-byte rows).
 
+use rawlab_core::develop::LENS_TABLE;
 use rawlab_core::{DevelopParams, Orientation};
 
 #[repr(C)]
@@ -26,13 +27,20 @@ pub(crate) struct DevelopUniform {
     color: [f32; 4],
     local: [f32; 4],
     hsl: [[f32; 4]; 8],
+    lens_info: [f32; 4],
+    lens_remap: [[f32; 4]; LENS_TABLE],
+    lens_vignette: [[f32; 4]; LENS_TABLE / 4],
     curve: [[f32; 4]; rawlab_core::curve::LUT_SIZE],
 }
 
 /// Size of `struct DevelopParams` in `shaders/develop.wgsl`, in 16-byte rows: wb 1, cam_to_rgb 3,
-/// rgb_to_out 3, orient 2, tone_a 1, tone_b 1, color 1, local 1, hsl 8, curve LUT_SIZE. Change this
-/// together with both structs; a mismatch otherwise shows up only as wrong colors.
-const DEVELOP_UNIFORM_ROWS: usize = 1 + 3 + 3 + 2 + 1 + 1 + 1 + 1 + 8 + rawlab_core::curve::LUT_SIZE;
+/// rgb_to_out 3, orient 2, tone_a 1, tone_b 1, color 1, local 1, hsl 8, lens_info 1, lens_remap
+/// LENS_TABLE, lens_vignette LENS_TABLE / 4, curve LUT_SIZE. Change this together with both
+/// structs; a mismatch otherwise shows up only as wrong colors.
+const DEVELOP_UNIFORM_ROWS: usize =
+    1 + 3 + 3 + 2 + 1 + 1 + 1 + 1 + 8 + 1 + LENS_TABLE + LENS_TABLE / 4 + rawlab_core::curve::LUT_SIZE;
+/// The shader indexes the lens tables with these sizes.
+const _: () = assert!(LENS_TABLE == 64);
 const _: () = assert!(std::mem::size_of::<DevelopUniform>() == 16 * DEVELOP_UNIFORM_ROWS);
 
 fn rows(m: &[[f32; 3]; 3]) -> [[f32; 4]; 3] {
@@ -57,6 +65,14 @@ impl DevelopUniform {
             ],
             local: [p.texture, p.clarity, p.dehaze, if p.local_on { 1.0 } else { 0.0 }],
             hsl: p.hsl,
+            lens_info: [
+                p.lens.aspect[0],
+                p.lens.aspect[1],
+                if p.lens.on { 1.0 } else { 0.0 },
+                if p.lens.ca_on { 1.0 } else { 0.0 },
+            ],
+            lens_remap: p.lens.remap,
+            lens_vignette: std::array::from_fn(|i| std::array::from_fn(|k| p.lens.vignette[4 * i + k])),
             curve: p.curve.map(|e| [e[0], e[1], e[2], 0.0]),
         }
     }

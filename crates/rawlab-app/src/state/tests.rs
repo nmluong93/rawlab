@@ -1,7 +1,7 @@
 //! Unit tests for the editor state and UI logic.
 
 use super::editor::MAX_UNDO;
-use super::slider::CurveParam;
+use super::slider::{CurveParam, LensParam};
 use super::*;
 use rawlab_core::export::{JpegSettings, Resize};
 use rawlab_core::recipe::limits;
@@ -145,7 +145,7 @@ fn export_path_never_overwrites() {
 #[test]
 fn slider_lists_cover_every_control_once() {
     let all = Slider::every();
-    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24);
+    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 2 + 3);
     for (i, a) in all.iter().enumerate() {
         assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
     }
@@ -378,4 +378,92 @@ fn undo_steps_for_drag(start_on_point: bool) -> usize {
 fn one_curve_drag_is_one_undo_step() {
     assert_eq!(undo_steps_for_drag(false), 1, "drag that adds a point");
     assert_eq!(undo_steps_for_drag(true), 1, "drag on an existing point");
+}
+
+fn kit_lens() -> rawlab_core::ProfileLens {
+    rawlab_core::ProfileLens {
+        maker: "Sony".into(),
+        model: "FE 28-70mm f/3.5-5.6 OSS".into(),
+    }
+}
+
+#[test]
+fn lens_toggles_and_profile_choice_are_undoable() {
+    let mut s = state();
+    s.set_remove_ca(true);
+    assert!(s.recipe().lens.remove_ca);
+    s.set_profile_lens(Some(kit_lens()));
+    assert!(
+        s.recipe().lens.profile,
+        "picking a lens turns profile corrections on"
+    );
+    assert_eq!(s.recipe().lens.profile_lens, Some(kit_lens()));
+    s.set_lens_profile(false);
+    assert!(!s.recipe().lens.profile);
+    s.undo();
+    assert!(s.recipe().lens.profile);
+    s.undo();
+    assert_eq!(s.recipe().lens.profile_lens, None);
+    s.set(Slider::Lens(LensParam::Distortion), 40.0, true);
+    s.reset_lens();
+    assert_eq!(s.recipe().lens, rawlab_core::LensCorrection::default());
+}
+
+#[test]
+fn lens_sliders_reset_to_their_own_defaults() {
+    let mut s = state();
+    for (sl, default) in [
+        (Slider::Lens(LensParam::ProfileDistortion), 100.0),
+        (Slider::Lens(LensParam::ProfileVignetting), 100.0),
+        (Slider::Lens(LensParam::Midpoint), 50.0),
+        (Slider::Lens(LensParam::Vignetting), 0.0),
+    ] {
+        s.set(sl, 10.0, true);
+        s.reset(sl);
+        assert_eq!(s.value(sl), default, "{sl:?}");
+    }
+    assert_eq!(
+        Slider::Lens(LensParam::ProfileDistortion).range(),
+        limits::LENS_AMOUNT
+    );
+}
+
+#[test]
+fn lens_summary_explains_the_profile_in_use() {
+    use rawlab_core::{LensCorrection, PhotoLens};
+    // A manual lens: nothing in the file.
+    let manual = PhotoLens {
+        lens_model: Some("----".into()),
+        ..Default::default()
+    };
+    let none = lens_summary(&manual, &LensCorrection::default());
+    assert!(!none.available);
+    assert!(none.text.contains("Pick the lens"), "{}", none.text);
+    assert_eq!(picker_maker(&manual, &LensCorrection::default()), None);
+
+    let chosen = LensCorrection {
+        profile_lens: Some(kit_lens()),
+        ..Default::default()
+    };
+    let s = lens_summary(&manual, &chosen);
+    assert!(
+        s.available && s.text.contains("FE 28-70mm") && s.text.contains("by hand"),
+        "{}",
+        s.text
+    );
+    assert!(s.attribution.is_some_and(|a| a.contains("lensfun")));
+    assert_eq!(picker_maker(&manual, &chosen).as_deref(), Some("Sony"));
+
+    // The camera's own data needs no credit line.
+    let sony = PhotoLens {
+        embedded: rawlab_core::LensProfile::from_sony(&[2, 0, -100], None, None),
+        lens_model: Some("FE 50mm F1.8".into()),
+        ..Default::default()
+    };
+    let s = lens_summary(&sony, &LensCorrection::default());
+    assert!(
+        s.available && s.attribution.is_none() && s.text.contains("FE 50mm F1.8"),
+        "{}",
+        s.text
+    );
 }

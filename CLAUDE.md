@@ -40,9 +40,12 @@ A change that breaks a budget needs a benchmark result in its PR and a reason.
 ```
 crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
-    src/develop/  params (recipe -> numbers, per process version), demosaic, local_adjust
-                  (texture, clarity, dehaze), tone, color_adjust, pixel (one pixel + CPU
-                  render), tests; src/local.rs builds their guide images
+    src/develop/  params (recipe -> numbers, per process version), demosaic, lens (distortion,
+                  CA and vignetting tables), local_adjust (texture, clarity, dehaze), tone,
+                  color_adjust, pixel (one pixel + CPU render), tests; src/local.rs builds
+                  their guide images
+    src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
+                  data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
     src/          engine (public facade), image (per-photo upload), guides (local-control
                   guide images), pipelines (shaders, develop pass, preview pacing),

@@ -1,8 +1,12 @@
-//! The Develop panel: white balance, tone, presence, tone curve and color mixer.
+//! The Develop panel: white balance, tone, presence, tone curve, color mixer and lens
+//! corrections.
+
+use rawlab_core::PhotoLens;
 
 use crate::state::{CurveChannel, EditorState, HslChannel, Slider};
 
 use super::curve_editor::curve_editor;
+use super::lens_panel::lens_section;
 use super::slider_row::slider_row;
 
 /// Which tabs are open in the Develop panel, and a curve point being dragged.
@@ -10,6 +14,8 @@ pub struct PanelState {
     curve_channel: CurveChannel,
     hsl_channel: HslChannel,
     curve_drag: Option<usize>,
+    /// Maker chosen in the lens profile picker.
+    lens_maker: Option<String>,
 }
 
 impl Default for PanelState {
@@ -18,6 +24,7 @@ impl Default for PanelState {
             curve_channel: CurveChannel::Rgb,
             hsl_channel: HslChannel::Hue,
             curve_drag: None,
+            lens_maker: None,
         }
     }
 }
@@ -30,15 +37,22 @@ pub struct PanelResponse {
     pub prepare_guides: bool,
 }
 
+impl PanelState {
+    /// Forget choices tied to the previous photo.
+    pub fn photo_changed(&mut self) {
+        self.lens_maker = None;
+    }
+}
+
 pub fn develop_panel(
     ui: &mut egui::Ui,
-    state: Option<&mut EditorState>,
+    photo: Option<(&mut EditorState, &PhotoLens)>,
     panel: &mut PanelState,
 ) -> PanelResponse {
     let mut response = PanelResponse::default();
     ui.heading("Develop");
     ui.add_space(4.0);
-    let Some(st) = state else {
+    let Some((st, lens)) = photo else {
         ui.label("No photo open.");
         return response;
     };
@@ -111,6 +125,8 @@ pub fn develop_panel(
                 slider_row(ui, st, s);
             }
         });
+    lens_section(ui, st, lens, &mut panel.lens_maker);
+
     ui.separator();
     ui.horizontal(|ui| {
         if ui.add_enabled(st.can_undo(), egui::Button::new("Undo")).clicked() {

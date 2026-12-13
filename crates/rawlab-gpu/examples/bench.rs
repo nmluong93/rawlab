@@ -59,8 +59,9 @@ fn main() -> anyhow::Result<()> {
     let mut times = Vec::with_capacity(SLIDER_STEPS);
     let mut resolve_times = Vec::with_capacity(SLIDER_STEPS);
     for i in 0..SLIDER_STEPS {
-        // Worst case: every stage on (local detail, tone, curve, color mixer, vibrance). Resolving
-        // the recipe (which bakes the curve) is timed too, since the app does it per change.
+        // Worst case: every stage on (local detail, tone, curve, color mixer, vibrance, lens
+        // corrections with a lensfun profile). Resolving the recipe (which bakes the curve and
+        // the lens tables) is timed too, since the app does it per change.
         let t = Instant::now();
         let mut recipe = EditRecipe {
             exposure: (i as f32 / SLIDER_STEPS as f32) * 2.0 - 1.0,
@@ -69,6 +70,16 @@ fn main() -> anyhow::Result<()> {
             texture: 20.0,
             clarity: 30.0,
             dehaze: 15.0,
+            lens: rawlab_core::LensCorrection {
+                profile: true,
+                profile_lens: Some(rawlab_core::ProfileLens {
+                    maker: "Sony".into(),
+                    model: "FE 28-70mm f/3.5-5.6 OSS".into(),
+                }),
+                remove_ca: true,
+                vignetting: 10.0,
+                ..Default::default()
+            },
             ..Default::default()
         };
         recipe.hsl[1].saturation = -15.0;
@@ -130,8 +141,8 @@ fn main() -> anyhow::Result<()> {
         if p95 <= BUDGET_MS { "PASS" } else { "OVER BUDGET" }
     );
     println!(
-        "  of which recipe resolve (bakes the 256-entry curve, CPU) median {resolve_median:.0} us; \
-         the 4 KB uniform upload is part of the preview time"
+        "  of which recipe resolve (bakes the 256-entry curve and lens tables, CPU) median \
+         {resolve_median:.0} us; the 6 KB uniform upload is part of the preview time"
     );
     println!(
         "export render     {:.0} ms (full size, with readback)",

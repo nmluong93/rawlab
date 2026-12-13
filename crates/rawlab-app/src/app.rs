@@ -84,7 +84,7 @@ impl RawlabApp {
         self.jobs.spawn(ctx, move || {
             let t = Instant::now();
             let result = rawlab_core::decode_file(&path)
-                .map(|f| (f, t.elapsed()))
+                .map(|f| (Box::new(f), t.elapsed()))
                 .map_err(|e| e.to_string());
             Job::Decoded(path, result)
         });
@@ -174,12 +174,13 @@ impl RawlabApp {
                         );
                         self.photo = Some(Photo {
                             path,
-                            frame: frame.into_metadata(),
+                            frame: (*frame).into_metadata(),
                             image: Arc::new(image),
                             state: EditorState::new(temp, tint),
                             decode_time,
                         });
                         self.rendered = None;
+                        self.panel.photo_changed();
                     }
                     Err(e) => self.status = format!("Could not load {}: {e}", file_name(&path)),
                 },
@@ -336,8 +337,11 @@ impl eframe::App for RawlabApp {
             .default_size(320.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    panel_response =
-                        develop_panel(ui, self.photo.as_mut().map(|p| &mut p.state), &mut self.panel);
+                    panel_response = develop_panel(
+                        ui,
+                        self.photo.as_mut().map(|p| (&mut p.state, &p.frame.lens)),
+                        &mut self.panel,
+                    );
                 });
             });
         // Once per photo; the engine does nothing when the guides already exist.

@@ -9,7 +9,7 @@ use rawlab_core::RawFrame;
 
 /// The result of one piece of background work.
 pub enum Job {
-    Decoded(PathBuf, Result<(RawFrame, Duration), String>),
+    Decoded(PathBuf, Result<(Box<RawFrame>, Duration), String>),
     /// The written file, and the encoder quality used when a size limit lowered it.
     Exported(Result<(PathBuf, Option<u8>), String>),
 }
