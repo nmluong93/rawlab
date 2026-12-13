@@ -141,7 +141,7 @@ fn export_path_never_overwrites() {
 #[test]
 fn slider_lists_cover_every_control_once() {
     let all = Slider::every();
-    assert_eq!(all.len(), 8 + 2 + 4 + 3 + 24);
+    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24);
     for (i, a) in all.iter().enumerate() {
         assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
     }
@@ -150,6 +150,9 @@ fn slider_lists_cover_every_control_once() {
 #[test]
 fn presence_and_mixer_sliders_map_to_the_recipe() {
     let mut s = state();
+    s.set(Slider::Texture, 12.0, true);
+    s.set(Slider::Clarity, -35.0, true);
+    s.set(Slider::Dehaze, 60.0, true);
     s.set(Slider::Vibrance, 40.0, true);
     s.set(Slider::Saturation, -20.0, true);
     s.set(Slider::Hsl(1, HslChannel::Hue), 15.0, true);
@@ -158,6 +161,7 @@ fn presence_and_mixer_sliders_map_to_the_recipe() {
     s.set(Slider::Curve(CurveParam::SplitMidtones), 60.0, true);
     let r = s.recipe();
     assert_eq!((r.vibrance, r.saturation), (40.0, -20.0));
+    assert_eq!((r.texture, r.clarity, r.dehaze), (12.0, -35.0, 60.0));
     assert_eq!(r.hsl[1].hue, 15.0);
     assert_eq!(r.hsl[5].luminance, -30.0);
     assert_eq!(r.hsl[5].hue, 0.0);
@@ -261,4 +265,10 @@ fn curve_display_shows_the_selected_channel() {
     assert!(blue[128] > 170.0);
     assert!((red[128] - 128.0).abs() < 0.5, "red view ignores other curves");
     assert!(rgb[160] > 162.0, "RGB view includes the parametric sliders");
+}
+
+#[test]
+fn only_local_sliders_need_guides() {
+    let local: Vec<_> = Slider::every().into_iter().filter(|s| s.needs_guides()).collect();
+    assert_eq!(local, vec![Slider::Texture, Slider::Clarity, Slider::Dehaze]);
 }

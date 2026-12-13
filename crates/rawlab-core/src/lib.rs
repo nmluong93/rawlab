@@ -7,6 +7,7 @@ pub mod curve;
 pub mod decode;
 pub mod develop;
 pub mod export;
+pub mod local;
 pub mod recipe;
 pub mod synthetic;
 

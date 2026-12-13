@@ -2,6 +2,7 @@
 
 use rawlab_core::DevelopParams;
 
+use crate::guides::{CLARITY_GUIDE_FORMAT, Guides, TEXTURE_GUIDE_FORMAT, guide_texture};
 use crate::image::{DevelopBinding, GpuImage};
 use crate::uniforms::DevelopUniform;
 use crate::{BASE_FORMAT, OUTPUT_FORMAT};
@@ -75,13 +76,36 @@ pub(crate) struct Pipelines {
     pub(crate) develop: wgpu::RenderPipeline,
     pub(crate) linear_sampler: wgpu::Sampler,
     pub(crate) trilinear_sampler: wgpu::Sampler,
+    pub(crate) extract_clarity: wgpu::RenderPipeline,
+    pub(crate) extract_texture: wgpu::RenderPipeline,
+    pub(crate) blur_clarity: wgpu::RenderPipeline,
+    pub(crate) blur_texture: wgpu::RenderPipeline,
+    /// 1x1 stand-ins bound while a photo's guides are not built yet. The develop shader only
+    /// reads the guides when Texture, Clarity or Dehaze is set, so their contents never matter.
+    pub(crate) placeholder_guides: Guides,
+    /// Preview submissions the GPU may not have finished yet, oldest first. See
+    /// [`MAX_PREVIEWS_IN_FLIGHT`].
+    previews_in_flight: std::sync::Mutex<std::collections::VecDeque<wgpu::SubmissionIndex>>,
 }
+/// Most preview renders queued on the GPU at once. A new preview first waits for older ones,
+/// like a display that shows at most this many frames ahead. Without a limit, a caller that
+/// renders previews in a loop can queue hundreds of thousands of command buffers. On macOS CI
+/// (Apple paravirtual GPU) that flood made the GPU stop executing this process's work: exports
+/// read back all zeros, first too early and then for good (issue 8). Metal reports such
+/// command buffers as failed, and wgpu 30 treats them as completed without an error.
+pub(crate) const MAX_PREVIEWS_IN_FLIGHT: usize = 2;
 
 impl Pipelines {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let demosaic = shader(device, "demosaic", include_str!("shaders/demosaic.wgsl"));
         let downsample = shader(device, "downsample", include_str!("shaders/downsample.wgsl"));
         let develop = shader(device, "develop", include_str!("shaders/develop.wgsl"));
+        let extract = shader(
+            device,
+            "guide extract",
+            include_str!("shaders/guide_extract.wgsl"),
+        );
+        let blur = shader(device, "guide blur", include_str!("shaders/guide_blur.wgsl"));
         let sampler = |label, mip| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some(label),
@@ -99,6 +123,15 @@ impl Pipelines {
             develop: fullscreen_pipeline(device, "develop", &develop, OUTPUT_FORMAT),
             linear_sampler: sampler("linear", wgpu::MipmapFilterMode::Nearest),
             trilinear_sampler: sampler("trilinear", wgpu::MipmapFilterMode::Linear),
+            extract_clarity: fullscreen_pipeline(device, "extract clarity", &extract, CLARITY_GUIDE_FORMAT),
+            extract_texture: fullscreen_pipeline(device, "extract texture", &extract, TEXTURE_GUIDE_FORMAT),
+            blur_clarity: fullscreen_pipeline(device, "blur clarity", &blur, CLARITY_GUIDE_FORMAT),
+            blur_texture: fullscreen_pipeline(device, "blur texture", &blur, TEXTURE_GUIDE_FORMAT),
+            placeholder_guides: Guides {
+                clarity: guide_texture(device, "placeholder clarity guide", (1, 1), CLARITY_GUIDE_FORMAT),
+                texture: guide_texture(device, "placeholder texture guide", (1, 1), TEXTURE_GUIDE_FORMAT),
+            },
+            previews_in_flight: Default::default(),
         }
     }
 
@@ -115,8 +148,27 @@ impl Pipelines {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("develop"),
         });
-        self.encode_render(queue, &mut encoder, image, &image.preview_binding, params, target);
-        queue.submit([encoder.finish()])
+        let binding = image.preview_binding(device, queue, self, params);
+        self.encode_render(queue, &mut encoder, image, binding, params, target);
+        let mut in_flight = self.previews_in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        // Wait for the oldest previews before queuing another, so at most
+        // MAX_PREVIEWS_IN_FLIGHT are pending.
+        while in_flight.len() >= MAX_PREVIEWS_IN_FLIGHT {
+            let oldest = in_flight.pop_front().expect("non-empty");
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: Some(oldest),
+                timeout: None,
+            });
+        }
+        let index = queue.submit([encoder.finish()]);
+        in_flight.push_back(index.clone());
+        index
+    }
+
+    /// Number of preview renders that may still be running on the GPU (tests).
+    #[cfg(test)]
+    pub(crate) fn previews_in_flight(&self) -> usize {
+        self.previews_in_flight.lock().map(|q| q.len()).unwrap_or(0)
     }
 
     /// Develop parameters for rendering `image` into `target`. The target's size picks the mip

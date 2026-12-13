@@ -2,7 +2,8 @@
 
 use crate::state::{EditorState, Slider};
 
-pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) {
+/// Draw one slider. Returns true while the pointer is over it.
+pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> bool {
     let (lo, hi) = s.range();
     let mut v = st.value(s);
     ui.horizontal(|ui| {
@@ -22,5 +23,7 @@ pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) {
         if resp.double_clicked() {
             st.reset(s);
         }
-    });
+        resp.hovered()
+    })
+    .inner
 }

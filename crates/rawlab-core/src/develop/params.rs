@@ -6,6 +6,7 @@ use crate::decode::RawFrame;
 use crate::recipe::{EditRecipe, ProcessVersion, WhiteBalance};
 
 use super::color_adjust::{HSL_CENTERS_DEG, HSL_HUE_REACH};
+use super::local_adjust::{CLARITY_STRENGTH, TEXTURE_STRENGTH};
 
 /// Recipe values resolved into the numbers the pipeline uses directly.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,6 +34,12 @@ pub struct DevelopParams {
     /// Vibrance and saturation, -1..1.
     pub vibrance: f32,
     pub saturation: f32,
+    /// Texture and Clarity: how strongly local detail (in stops) is scaled; Dehaze -1..1.
+    pub texture: f32,
+    pub clarity: f32,
+    pub dehaze: f32,
+    /// True when Texture, Clarity or Dehaze is set, so the guides are read.
+    pub local_on: bool,
     /// True when any color mixer, vibrance or saturation value is set. When false the Oklab
     /// stage is skipped, so photos without these edits render exactly as before.
     pub color_on: bool,
@@ -74,6 +81,10 @@ impl DevelopParams {
             },
             curve_on,
             hsl: hsl_params(&r),
+            texture: r.texture / 100.0 * TEXTURE_STRENGTH,
+            clarity: r.clarity / 100.0 * CLARITY_STRENGTH,
+            dehaze: r.dehaze / 100.0,
+            local_on: r.texture != 0.0 || r.clarity != 0.0 || r.dehaze != 0.0,
             vibrance: r.vibrance / 100.0,
             saturation: r.saturation / 100.0,
             color_on: r.vibrance != 0.0

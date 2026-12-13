@@ -92,6 +92,9 @@ pub enum Slider {
     Shadows,
     Whites,
     Blacks,
+    Texture,
+    Clarity,
+    Dehaze,
     Vibrance,
     Saturation,
     Curve(CurveParam),
@@ -100,6 +103,12 @@ pub enum Slider {
 }
 
 impl Slider {
+    /// Whether the slider needs the Texture, Clarity and Dehaze guides, which are built on the
+    /// GPU the first time they are used.
+    pub fn needs_guides(self) -> bool {
+        matches!(self, Slider::Texture | Slider::Clarity | Slider::Dehaze)
+    }
+
     /// The Basic panel: white balance and tone.
     pub const BASIC: [Slider; 8] = [
         Slider::Temperature,
@@ -112,8 +121,14 @@ impl Slider {
         Slider::Blacks,
     ];
 
-    /// The Presence section of the Basic panel.
-    pub const PRESENCE: [Slider; 2] = [Slider::Vibrance, Slider::Saturation];
+    /// The Presence section of the Basic panel, in Lightroom's order.
+    pub const PRESENCE: [Slider; 5] = [
+        Slider::Texture,
+        Slider::Clarity,
+        Slider::Dehaze,
+        Slider::Vibrance,
+        Slider::Saturation,
+    ];
 
     /// Tone curve region sliders, in Lightroom's order.
     pub const CURVE_REGIONS: [Slider; 4] = [
@@ -158,6 +173,9 @@ impl Slider {
             Slider::Shadows => "Shadows",
             Slider::Whites => "Whites",
             Slider::Blacks => "Blacks",
+            Slider::Texture => "Texture",
+            Slider::Clarity => "Clarity",
+            Slider::Dehaze => "Dehaze",
             Slider::Vibrance => "Vibrance",
             Slider::Saturation => "Saturation",
             Slider::Curve(p) => match p {
@@ -219,6 +237,9 @@ macro_rules! slider_field {
             Slider::Shadows => Some(&$($m)? $r.shadows),
             Slider::Whites => Some(&$($m)? $r.whites),
             Slider::Blacks => Some(&$($m)? $r.blacks),
+            Slider::Texture => Some(&$($m)? $r.texture),
+            Slider::Clarity => Some(&$($m)? $r.clarity),
+            Slider::Dehaze => Some(&$($m)? $r.dehaze),
             Slider::Vibrance => Some(&$($m)? $r.vibrance),
             Slider::Saturation => Some(&$($m)? $r.saturation),
             Slider::Curve(p) => Some(match p {

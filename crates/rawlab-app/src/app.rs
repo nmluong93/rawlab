@@ -11,7 +11,7 @@ use rawlab_gpu::{Engine, GpuImage};
 
 use crate::jobs::{Job, Jobs};
 use crate::state::{EditorState, default_export_path, open_dialog_extensions, preview_size};
-use crate::ui::{PanelState, develop_panel};
+use crate::ui::{PanelResponse, PanelState, develop_panel};
 
 struct Photo {
     path: PathBuf,
@@ -279,14 +279,22 @@ impl eframe::App for RawlabApp {
                 }
             });
         });
+        let mut panel_response = PanelResponse::default();
         egui::Panel::right("develop")
             .resizable(true)
             .default_size(320.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    develop_panel(ui, self.photo.as_mut().map(|p| &mut p.state), &mut self.panel)
+                    panel_response =
+                        develop_panel(ui, self.photo.as_mut().map(|p| &mut p.state), &mut self.panel);
                 });
             });
+        // Once per photo; the engine does nothing when the guides already exist.
+        if panel_response.prepare_guides
+            && let Some(photo) = &self.photo
+        {
+            self.engine.prepare_guides(&photo.image);
+        }
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
     }
 }

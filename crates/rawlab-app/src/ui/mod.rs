@@ -5,4 +5,4 @@ mod curve_editor;
 mod develop_panel;
 mod slider_row;
 
-pub use develop_panel::{PanelState, develop_panel};
+pub use develop_panel::{PanelResponse, PanelState, develop_panel};

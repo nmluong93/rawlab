@@ -22,12 +22,25 @@ impl Default for PanelState {
     }
 }
 
-pub fn develop_panel(ui: &mut egui::Ui, state: Option<&mut EditorState>, panel: &mut PanelState) {
+/// What the panel asks the shell to do after drawing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PanelResponse {
+    /// The pointer reached a Texture, Clarity or Dehaze slider: build their guides now, so the
+    /// first drag does not pay for them.
+    pub prepare_guides: bool,
+}
+
+pub fn develop_panel(
+    ui: &mut egui::Ui,
+    state: Option<&mut EditorState>,
+    panel: &mut PanelState,
+) -> PanelResponse {
+    let mut response = PanelResponse::default();
     ui.heading("Develop");
     ui.add_space(4.0);
     let Some(st) = state else {
         ui.label("No photo open.");
-        return;
+        return response;
     };
 
     ui.horizontal(|ui| {
@@ -47,7 +60,7 @@ pub fn develop_panel(ui: &mut egui::Ui, state: Option<&mut EditorState>, panel: 
     ui.separator();
     ui.label("Presence");
     for s in Slider::PRESENCE {
-        slider_row(ui, st, s);
+        response.prepare_guides |= slider_row(ui, st, s) && s.needs_guides();
     }
 
     ui.separator();
@@ -114,4 +127,5 @@ pub fn develop_panel(ui: &mut egui::Ui, state: Option<&mut EditorState>, panel: 
     ui.collapsing("Edit recipe (JSON)", |ui| {
         ui.monospace(st.recipe().to_json());
     });
+    response
 }

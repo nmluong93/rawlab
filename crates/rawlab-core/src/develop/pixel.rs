@@ -7,21 +7,33 @@ use crate::curve;
 use crate::decode::RawFrame;
 use crate::recipe::EditRecipe;
 
+use crate::local::{self, LocalSample};
+
 use super::color_adjust::adjust_color;
 use super::demosaic::demosaic_bilinear;
+use super::local_adjust::apply_local;
 use super::params::DevelopParams;
 use super::tone::{TONE_GAMMA, tone_v1};
 
 /// Develop one demosaiced camera-RGB pixel (normalized 0..1, before white balance) into
 /// linear sRGB 0..1.
 pub fn develop_pixel(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
+    develop_pixel_local(cam, LocalSample::default(), p)
+}
+
+/// [`develop_pixel`] with the guide values for this pixel, used when Texture, Clarity or
+/// Dehaze is set.
+pub fn develop_pixel_local(cam: [f32; 3], ls: LocalSample, p: &DevelopParams) -> [f32; 3] {
     // White balance, then clip so saturated highlights stay neutral instead of turning pink.
     let wb = [
         (cam[0] * p.wb[0]).min(1.0),
         (cam[1] * p.wb[1]).min(1.0),
         (cam[2] * p.wb[2]).min(1.0),
     ];
-    let rgb = color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0) * p.exposure_gain);
+    let mut rgb = color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0) * p.exposure_gain);
+    if p.local_on {
+        rgb = apply_local(rgb, cam, ls, p);
+    }
 
     let l =
         rgb[0] * color::REC2020_LUMA[0] + rgb[1] * color::REC2020_LUMA[1] + rgb[2] * color::REC2020_LUMA[2];
@@ -61,6 +73,9 @@ pub struct Rgb8Image {
 pub fn render_cpu(frame: &RawFrame, recipe: &EditRecipe) -> Rgb8Image {
     let p = DevelopParams::resolve(frame, recipe);
     let cam = demosaic_bilinear(frame);
+    let guides = p
+        .local_on
+        .then(|| local::build_guides(&cam, frame.width, frame.height, frame.as_shot_wb));
     let (sw, sh) = (frame.width, frame.height);
     let (dw, dh) = frame.display_size();
     let m = frame.orientation.display_to_source();
@@ -77,7 +92,11 @@ pub fn render_cpu(frame: &RawFrame, recipe: &EditRecipe) -> Rgb8Image {
                 let sv = m[1][0] * u + m[1][1] * v + m[1][2];
                 let sx = ((su * sw as f32) as u32).min(sw - 1);
                 let sy = ((sv * sh as f32) as u32).min(sh - 1);
-                let out = develop_pixel(cam[(sy * sw + sx) as usize], &p);
+                let ls = guides
+                    .as_ref()
+                    .map(|(c, t)| local::sample_guides(c, t, su, sv))
+                    .unwrap_or_default();
+                let out = develop_pixel_local(cam[(sy * sw + sx) as usize], ls, &p);
                 let i = (dx * 3) as usize;
                 for c in 0..3 {
                     row[i + c] = (color::srgb_encode(out[c]) * 255.0 + 0.5) as u8;

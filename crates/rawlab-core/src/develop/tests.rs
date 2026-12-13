@@ -3,6 +3,7 @@
 use super::*;
 use crate::color;
 use crate::decode::Orientation;
+use crate::local::LocalSample;
 use crate::recipe::{EditRecipe, HslBand};
 use crate::synthetic::flat_frame;
 
@@ -256,4 +257,133 @@ fn tone_curve_applies_in_develop() {
         (lifted[0] - lifted[2]).abs() < 1e-4,
         "master curve keeps greys grey"
     );
+}
+
+#[test]
+fn clarity_and_texture_scale_local_detail() {
+    let cam = [0.3, 0.3, 0.3];
+    // This pixel is half a stop brighter than its blurred surroundings.
+    let lp = 0.3f32.log2();
+    let ls = LocalSample {
+        clarity_base: lp - 0.5,
+        texture_base: lp - 0.5,
+        haze: 0.0,
+    };
+    let base = develop_pixel_local(cam, ls, &params(EditRecipe::default()));
+    let more = |r: EditRecipe| develop_pixel_local(cam, ls, &params(r))[1];
+    assert!(
+        more(EditRecipe {
+            clarity: 100.0,
+            ..Default::default()
+        }) > base[1] + 0.02
+    );
+    assert!(
+        more(EditRecipe {
+            clarity: -100.0,
+            ..Default::default()
+        }) < base[1] - 0.02
+    );
+    assert!(
+        more(EditRecipe {
+            texture: 100.0,
+            ..Default::default()
+        }) > base[1] + 0.02
+    );
+    // A pixel that matches its surroundings is left alone.
+    let flat = LocalSample {
+        clarity_base: lp,
+        texture_base: lp,
+        haze: 0.0,
+    };
+    let c = develop_pixel_local(
+        cam,
+        flat,
+        &params(EditRecipe {
+            clarity: 100.0,
+            texture: 100.0,
+            ..Default::default()
+        }),
+    );
+    assert!((c[1] - develop_pixel(cam, &params(EditRecipe::default()))[1]).abs() < 1e-5);
+}
+
+#[test]
+fn dehaze_removes_and_adds_haze() {
+    let cam = [0.5, 0.55, 0.6];
+    let hazy = LocalSample {
+        clarity_base: 0.0,
+        texture_base: 0.0,
+        haze: 0.45,
+    };
+    let p0 = params(EditRecipe::default());
+    let rgb = [0.5, 0.55, 0.6];
+    let base = apply_local(rgb, cam, hazy, &DevelopParams { local_on: true, ..p0 });
+    let clear = apply_local(
+        rgb,
+        cam,
+        hazy,
+        &params(EditRecipe {
+            dehaze: 100.0,
+            ..Default::default()
+        }),
+    );
+    let more = apply_local(
+        rgb,
+        cam,
+        hazy,
+        &params(EditRecipe {
+            dehaze: -100.0,
+            ..Default::default()
+        }),
+    );
+    let spread = |c: [f32; 3]| c[2] - c[0];
+    assert!(clear[1] < base[1], "dehaze darkens the haze veil");
+    assert!(
+        spread(clear) > spread(base) * 1.2,
+        "and brings back color contrast"
+    );
+    assert!(spread(more) < spread(base), "negative dehaze washes colors out");
+    // No haze, nothing to remove.
+    let clean = LocalSample { haze: 0.0, ..hazy };
+    let c = apply_local(
+        rgb,
+        cam,
+        clean,
+        &params(EditRecipe {
+            dehaze: 100.0,
+            ..Default::default()
+        }),
+    );
+    assert!((c[1] - rgb[1]).abs() < 1e-6);
+}
+
+#[test]
+fn local_controls_off_render_like_before() {
+    let p = params(EditRecipe::default());
+    assert!(!p.local_on);
+    let ls = LocalSample {
+        clarity_base: -3.0,
+        texture_base: 1.0,
+        haze: 0.9,
+    };
+    assert_eq!(
+        develop_pixel_local([0.2, 0.3, 0.4], ls, &p),
+        develop_pixel([0.2, 0.3, 0.4], &p)
+    );
+}
+
+#[test]
+fn clarity_adds_contrast_to_a_cpu_render() {
+    // A gradient frame: Clarity raises local contrast, so neighbouring pixels differ more.
+    let f = crate::synthetic::gradient_frame(64, 48);
+    let base = render_cpu(&f, &EditRecipe::default());
+    let clar = render_cpu(
+        &f,
+        &EditRecipe {
+            clarity: 100.0,
+            ..Default::default()
+        },
+    );
+    assert_eq!(base.pixels.len(), clar.pixels.len());
+    assert_ne!(base.pixels, clar.pixels);
 }

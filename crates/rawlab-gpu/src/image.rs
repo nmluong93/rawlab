@@ -3,22 +3,30 @@
 use rawlab_core::{Orientation, RawFrame};
 use wgpu::util::DeviceExt;
 
+use crate::guides::{Guides, LocalTextures};
 use crate::pipelines::{Pipelines, run_pass};
 use crate::uniforms::{DemosaicUniform, DevelopUniform};
 use crate::{BASE_FORMAT, GpuError};
 
 /// A photo living on the GPU: demosaiced linear camera RGB with a full mip chain.
 pub struct GpuImage {
-    width: u32,
-    height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
     pub(crate) orientation: Orientation,
     pub(crate) mip_levels: u32,
+    /// Demosaiced linear camera RGB with its mip chain.
     pub(crate) base: wgpu::Texture,
-    /// Uniform buffer and bind group for preview renders, reused for every slider change.
+    /// As-shot white balance, needed to build the guides.
+    pub(crate) as_shot_wb: [f32; 3],
+    /// Preview binding with placeholder guides, for recipes without Texture, Clarity or Dehaze.
+    /// Reused for every slider change.
     pub(crate) preview_binding: DevelopBinding,
+    /// The real guides and their preview binding, built the first time a recipe uses Texture,
+    /// Clarity or Dehaze. Photos that never use them pay no open time or memory for them.
+    pub(crate) local: std::sync::OnceLock<LocalTextures>,
 }
 
-/// A develop uniform buffer and the bind group that reads it with an image's base texture.
+/// A develop uniform buffer and the bind group that reads it with an image's textures.
 /// Updated in place with `queue.write_buffer`, so a render allocates nothing on the GPU.
 pub(crate) struct DevelopBinding {
     pub(crate) uniform: wgpu::Buffer,
@@ -26,14 +34,19 @@ pub(crate) struct DevelopBinding {
 }
 
 impl DevelopBinding {
-    fn new(device: &wgpu::Device, pipelines: &Pipelines, base: &wgpu::Texture) -> Self {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        base: &wgpu::Texture,
+        guides: &Guides,
+    ) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("develop params"),
             size: std::mem::size_of::<DevelopUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self::from_buffer(device, pipelines, base, uniform)
+        Self::from_buffer(device, pipelines, base, guides, uniform)
     }
 
     /// A binding whose buffer already holds `contents`, with no staged write to wait for.
@@ -41,6 +54,7 @@ impl DevelopBinding {
         device: &wgpu::Device,
         pipelines: &Pipelines,
         base: &wgpu::Texture,
+        guides: &Guides,
         contents: &DevelopUniform,
     ) -> Self {
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -48,16 +62,19 @@ impl DevelopBinding {
             contents: bytemuck::bytes_of(contents),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        Self::from_buffer(device, pipelines, base, uniform)
+        Self::from_buffer(device, pipelines, base, guides, uniform)
     }
 
     fn from_buffer(
         device: &wgpu::Device,
         pipelines: &Pipelines,
         base: &wgpu::Texture,
+        guides: &Guides,
         uniform: wgpu::Buffer,
     ) -> Self {
         let base_view = base.create_view(&Default::default());
+        let clarity_view = guides.clarity.create_view(&Default::default());
+        let texture_view = guides.texture.create_view(&Default::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("develop"),
             layout: &pipelines.develop.get_bind_group_layout(0),
@@ -73,6 +90,14 @@ impl DevelopBinding {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&clarity_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&texture_view),
                 },
             ],
         });
@@ -197,7 +222,7 @@ impl GpuImage {
         queue.submit([encoder.finish()]);
         // The raw texture is dropped here; wgpu keeps it alive until the GPU is done with it.
 
-        let preview_binding = DevelopBinding::new(device, pipelines, &base);
+        let preview_binding = DevelopBinding::new(device, pipelines, &base, &pipelines.placeholder_guides);
 
         Ok(Self {
             width: w,
@@ -205,7 +230,9 @@ impl GpuImage {
             orientation: frame.orientation,
             mip_levels,
             base,
+            as_shot_wb: frame.as_shot_wb,
             preview_binding,
+            local: std::sync::OnceLock::new(),
         })
     }
 
@@ -220,6 +247,12 @@ impl GpuImage {
 
     /// GPU memory held by this image, in bytes (half-float RGBA plus mips).
     pub fn gpu_bytes(&self) -> u64 {
-        (self.width as u64 * self.height as u64 * 8) * 4 / 3
+        let size = |t: &wgpu::Texture, bytes: u64| t.width() as u64 * t.height() as u64 * bytes;
+        // Base with its mip chain (a third more), then the two guides once they are built.
+        let guides = self
+            .local
+            .get()
+            .map_or(0, |l| size(&l.guides.clarity, 8) + size(&l.guides.texture, 4));
+        size(&self.base, 8) * 4 / 3 + guides
     }
 }

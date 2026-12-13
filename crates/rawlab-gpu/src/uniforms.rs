@@ -21,14 +21,15 @@ pub(crate) struct DevelopUniform {
     tone_a: [f32; 4],
     tone_b: [f32; 4],
     color: [f32; 4],
+    local: [f32; 4],
     hsl: [[f32; 4]; 8],
     curve: [[f32; 4]; rawlab_core::curve::LUT_SIZE],
 }
 
 /// Size of `struct DevelopParams` in `shaders/develop.wgsl`, in 16-byte rows: wb 1, cam_to_rgb 3,
-/// rgb_to_out 3, orient 2, tone_a 1, tone_b 1, color 1, hsl 8, curve LUT_SIZE. Change this
+/// rgb_to_out 3, orient 2, tone_a 1, tone_b 1, color 1, local 1, hsl 8, curve LUT_SIZE. Change this
 /// together with both structs; a mismatch otherwise shows up only as wrong colors.
-const DEVELOP_UNIFORM_ROWS: usize = 1 + 3 + 3 + 2 + 1 + 1 + 1 + 8 + rawlab_core::curve::LUT_SIZE;
+const DEVELOP_UNIFORM_ROWS: usize = 1 + 3 + 3 + 2 + 1 + 1 + 1 + 1 + 8 + rawlab_core::curve::LUT_SIZE;
 const _: () = assert!(std::mem::size_of::<DevelopUniform>() == 16 * DEVELOP_UNIFORM_ROWS);
 
 fn rows(m: &[[f32; 3]; 3]) -> [[f32; 4]; 3] {
@@ -51,8 +52,25 @@ impl DevelopUniform {
                 if p.curve_on { 1.0 } else { 0.0 },
                 if p.color_on { 1.0 } else { 0.0 },
             ],
+            local: [p.texture, p.clarity, p.dehaze, if p.local_on { 1.0 } else { 0.0 }],
             hsl: p.hsl,
             curve: p.curve.map(|e| [e[0], e[1], e[2], 0.0]),
         }
     }
+}
+
+/// Parameters of the guide extract pass (`shaders/guide_extract.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct ExtractUniform {
+    pub(crate) info: [u32; 4],
+    pub(crate) wb: [f32; 4],
+}
+
+/// Parameters of the separable guide blur pass (`shaders/guide_blur.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct BlurUniform {
+    pub(crate) info: [i32; 4],
+    pub(crate) weights: [[f32; 4]; 16],
 }

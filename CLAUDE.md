@@ -40,11 +40,13 @@ A change that breaks a budget needs a benchmark result in its PR and a reason.
 ```
 crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
-    src/develop/  params (recipe -> numbers, per process version), demosaic, tone,
-                  color_adjust, pixel (one pixel + CPU render), tests
+    src/develop/  params (recipe -> numbers, per process version), demosaic, local_adjust
+                  (texture, clarity, dehaze), tone, color_adjust, pixel (one pixel + CPU
+                  render), tests; src/local.rs builds their guide images
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
-    src/          engine (public facade), image (per-photo upload), pipelines (shaders,
-                  develop pass), readback (export), uniforms (WGSL layouts), device
+    src/          engine (public facade), image (per-photo upload), guides (local-control
+                  guide images), pipelines (shaders, develop pass, preview pacing),
+                  readback (export), uniforms (WGSL layouts), device
   rawlab-app    egui / eframe UI only
     src/          app (window shell), jobs (background work), state/ (testable logic:
                   slider, editor, curve_edit, files), ui/ (panels and widgets)
