@@ -7,13 +7,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rawlab_core::export::{
-    JpegSettings, PixelLayout, Resize, lightroom_quality_to_encoder, output_size, write_jpeg_with_settings,
+    JpegSettings, MEGAPIXELS_RANGE, PERCENTAGE_RANGE, PixelLayout, Resize, export_size,
+    lightroom_quality_to_encoder, write_jpeg_with_settings,
 };
 use rawlab_core::{DevelopParams, RawFrame, as_shot_temp_tint};
 use rawlab_gpu::{Engine, GpuImage};
 
 use crate::state::{
-    EditorState, ResizeKind, Slider, default_export_path, export_summary, preview_size, set_resize,
+    EditorState, ResizeKind, Slider, default_export_path, export_status, export_summary, preview_size,
+    set_resize,
 };
 
 /// File extensions offered in the Open dialog.
@@ -117,8 +119,15 @@ impl RawlabApp {
         let image = photo.image.clone();
         let engine = self.engine.clone();
         let settings = self.export_settings;
-        let size = output_size(image.display_size(), settings.resize, settings.dont_enlarge);
-        self.exporting = Some(format!("Exporting {}...", file_name(&target)));
+        // Check the size before the render, so an impossible size fails at once.
+        let size = match export_size(image.display_size(), &settings) {
+            Ok(size) => size,
+            Err(e) => {
+                self.status = format!("Export failed: {e}");
+                return;
+            }
+        };
+        self.exporting = Some(export_status(&file_name(&target), &settings));
         let tx = self.jobs.0.clone();
         let ctx = ctx.clone();
         // The render waits for the GPU and reads back every pixel, so it runs on the worker
@@ -210,13 +219,13 @@ impl RawlabApp {
                         Resize::Megapixels(mp) => {
                             ui.add(
                                 egui::DragValue::new(mp)
-                                    .range(0.1..=200.0)
+                                    .range(MEGAPIXELS_RANGE)
                                     .speed(0.1)
                                     .suffix(" MP"),
                             );
                         }
                         Resize::Percentage(p) => {
-                            ui.add(egui::DragValue::new(p).range(1.0..=400.0).suffix(" %"));
+                            ui.add(egui::DragValue::new(p).range(PERCENTAGE_RANGE).suffix(" %"));
                         }
                     }
                     if s.resize != Resize::None {

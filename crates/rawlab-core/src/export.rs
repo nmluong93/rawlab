@@ -85,8 +85,24 @@ pub fn lightroom_quality_to_encoder(quality: u8) -> u8 {
     LEVEL_TO_ENCODER[lightroom_quality_level(quality) as usize]
 }
 
+/// Allowed "Megapixels" values. [`output_size`] clamps to this range, and the dialog uses it.
+pub const MEGAPIXELS_RANGE: std::ops::RangeInclusive<f32> = 0.1..=200.0;
+/// Allowed "Percentage" values. [`output_size`] clamps to this range, and the dialog uses it.
+pub const PERCENTAGE_RANGE: std::ops::RangeInclusive<f32> = 1.0..=400.0;
+
+/// Clamp `v` into `range`. NaN (only possible from a hand-edited settings file) becomes the
+/// range's start, so a bad value gives a small file rather than a surprise full-size one.
+fn clamp_to(v: f32, range: &std::ops::RangeInclusive<f32>) -> f64 {
+    if v.is_nan() {
+        *range.start() as f64
+    } else {
+        v.clamp(*range.start(), *range.end()) as f64
+    }
+}
+
 /// Output size for `resize`, from the full display size `src`. Keeps the aspect ratio and never
-/// returns 0. With `dont_enlarge`, never larger than `src`.
+/// returns 0. With `dont_enlarge`, never larger than `src`. Megapixels and percentage are
+/// clamped to [`MEGAPIXELS_RANGE`] and [`PERCENTAGE_RANGE`].
 pub fn output_size(src: (u32, u32), resize: Resize, dont_enlarge: bool) -> (u32, u32) {
     let (w, h) = (src.0.max(1) as f64, src.1.max(1) as f64);
     let (long, short) = (w.max(h), w.min(h));
@@ -99,8 +115,8 @@ pub fn output_size(src: (u32, u32), resize: Resize, dont_enlarge: bool) -> (u32,
         }
         Resize::LongEdge(n) => n as f64 / long,
         Resize::ShortEdge(n) => n as f64 / short,
-        Resize::Megapixels(mp) => (mp.max(0.0) as f64 * 1e6 / (w * h)).sqrt(),
-        Resize::Percentage(p) => p.max(0.0) as f64 / 100.0,
+        Resize::Megapixels(mp) => (clamp_to(mp, &MEGAPIXELS_RANGE) * 1e6 / (w * h)).sqrt(),
+        Resize::Percentage(p) => clamp_to(p, &PERCENTAGE_RANGE) / 100.0,
     };
     let scale = if dont_enlarge { scale.min(1.0) } else { scale };
     let scale = if scale.is_finite() && scale > 0.0 {
@@ -112,6 +128,17 @@ pub fn output_size(src: (u32, u32), resize: Resize, dont_enlarge: bool) -> (u32,
         ((w * scale).round() as u32).max(1),
         ((h * scale).round() as u32).max(1),
     )
+}
+
+/// The size `settings` will export at, from the full display size `src`, or `TooLarge` when it
+/// does not fit in a JPEG. Call it before rendering, so an impossible size fails at once
+/// instead of after a full render.
+pub fn export_size(src: (u32, u32), settings: &JpegSettings) -> Result<(u32, u32), ExportError> {
+    let (w, h) = output_size(src, settings.resize, settings.dont_enlarge);
+    if w > u16::MAX as u32 || h > u16::MAX as u32 {
+        return Err(ExportError::TooLarge(w, h));
+    }
+    Ok((w, h))
 }
 
 /// Encode 8-bit sRGB pixels to JPEG bytes in memory, at encoder quality `quality` (1..100).
@@ -319,12 +346,51 @@ mod tests {
         let src = (1200, 800);
         assert_eq!(output_size(src, Resize::LongEdge(3000), true), (1200, 800));
         assert_eq!(output_size(src, Resize::LongEdge(2400), false), (2400, 1600));
-        assert_eq!(
-            output_size(src, Resize::Percentage(0.0), false),
-            (1200, 800),
-            "nonsense falls back"
-        );
         assert_eq!(output_size(src, Resize::LongEdge(1), true), (1, 1));
+    }
+
+    #[test]
+    fn megapixels_and_percentage_are_clamped_to_the_dialog_ranges() {
+        let src = (1200, 800);
+        let pct = |p| output_size(src, Resize::Percentage(p), false);
+        assert_eq!(pct(0.0), (12, 8), "below the range acts as 1%");
+        assert_eq!(pct(-50.0), (12, 8));
+        assert_eq!(
+            pct(f32::NAN),
+            (12, 8),
+            "NaN gives the smallest size, not full size"
+        );
+        assert_eq!(pct(10_000.0), (4800, 3200), "above the range acts as 400%");
+        let mp = |m| output_size((6000, 4000), Resize::Megapixels(m), false);
+        let (w, h) = mp(0.0);
+        assert!(
+            (w * h).abs_diff(100_000) < 1_000,
+            "below the range acts as 0.1 MP: {w}x{h}"
+        );
+        assert_eq!(mp(f32::NAN), (w, h));
+        let (w, h) = mp(1e9);
+        assert!(
+            (w * h).abs_diff(200_000_000) < 100_000,
+            "above the range acts as 200 MP"
+        );
+    }
+
+    #[test]
+    fn export_size_rejects_sizes_a_jpeg_cannot_hold_before_any_render() {
+        let big = JpegSettings {
+            resize: Resize::Percentage(400.0),
+            dont_enlarge: false,
+            ..Default::default()
+        };
+        assert!(matches!(
+            export_size((20_000, 10_000), &big),
+            Err(ExportError::TooLarge(80_000, 40_000))
+        ));
+        assert_eq!(export_size((6000, 4000), &big).unwrap(), (24_000, 16_000));
+        assert_eq!(
+            export_size((6000, 4000), &JpegSettings::default()).unwrap(),
+            (6000, 4000)
+        );
     }
 
     /// A noisy test image: JPEG size depends strongly on quality.

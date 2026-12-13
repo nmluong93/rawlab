@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rawlab_core::export::{JpegSettings, Resize, output_size};
+use rawlab_core::export::{JpegSettings, Resize, export_size, output_size};
 use rawlab_core::recipe::limits;
 use rawlab_core::{EditRecipe, WhiteBalance};
 
@@ -304,7 +304,20 @@ pub fn export_summary(settings: &JpegSettings, full_size: (u32, u32)) -> String 
         .limit_kb
         .map(|kb| format!(", at most {kb} KB"))
         .unwrap_or_default();
-    format!("{w} x {h} px, quality {}{limit}", settings.quality)
+    let too_large = if export_size(full_size, settings).is_err() {
+        " (too large for JPEG, max 65535 px)"
+    } else {
+        ""
+    };
+    format!("{w} x {h} px, quality {}{limit}{too_large}", settings.quality)
+}
+
+/// Toolbar text while an export runs. A size limit can take several encodes, so it says so.
+pub fn export_status(file: &str, settings: &JpegSettings) -> String {
+    match settings.limit_kb {
+        Some(kb) => format!("Exporting {file}, finding the best quality under {kb} KB..."),
+        None => format!("Exporting {file}..."),
+    }
 }
 
 /// Default export location: next to the RAW, same name, `.jpg`, never overwriting a file.
@@ -477,6 +490,24 @@ mod tests {
         assert_eq!(
             export_summary(&s, (6000, 4000)),
             "2048 x 1365 px, quality 80, at most 500 KB"
+        );
+        s.resize = Resize::Percentage(400.0);
+        s.dont_enlarge = false;
+        s.limit_kb = None;
+        assert_eq!(
+            export_summary(&s, (20000, 10000)),
+            "80000 x 40000 px, quality 80 (too large for JPEG, max 65535 px)"
+        );
+    }
+
+    #[test]
+    fn export_status_mentions_the_size_limit_search() {
+        let mut s = JpegSettings::default();
+        assert_eq!(export_status("a.jpg", &s), "Exporting a.jpg...");
+        s.limit_kb = Some(500);
+        assert_eq!(
+            export_status("a.jpg", &s),
+            "Exporting a.jpg, finding the best quality under 500 KB..."
         );
     }
 }
