@@ -668,3 +668,36 @@ fn readback_experiment() {
     }
     println!("EXPERIMENT adapter: {}", g.h.adapter_name);
 }
+
+/// Experiment for issue 8: the original unpaced test, run through the real export path
+/// without the retry, reporting how many exports came back unfinished.
+#[test]
+#[ignore]
+fn readback_experiment_original() {
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(64, 40);
+    let img = std::sync::Arc::new(GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap());
+    let export_params = DevelopParams::resolve(&frame, &EditRecipe { exposure: 1.0, ..Default::default() });
+    let preview_params =
+        DevelopParams::resolve(&frame, &EditRecipe { exposure: -2.0, contrast: 60.0, ..Default::default() });
+    let preview = create_output_texture(&g.h.device, 32, 20);
+    std::thread::scope(|s| {
+        let exporter = s.spawn(|| {
+            (0..20)
+                .map(|_| {
+                    g.p.render_rgba_once(&g.h.device, &g.h.queue, &img, &export_params, img.display_size())
+                        .unwrap()
+                        .2
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut previews = 0;
+        while !exporter.is_finished() {
+            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+            previews += 1;
+        }
+        let out = exporter.join().unwrap();
+        let bad: Vec<usize> = (0..out.len()).filter(|&i| !readback_is_complete(&out[i])).collect();
+        println!("EXPERIMENT original: previews={previews} unfinished exports={bad:?}");
+    });
+}
