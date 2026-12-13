@@ -106,12 +106,18 @@ pub fn grid_columns(width: f32, cell_width: f32) -> usize {
 /// saved once, at its end, short enough that a crash loses almost nothing.
 pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
 
+/// How long to wait before retrying a save that failed (for example while an import holds the
+/// catalog's write lock).
+pub const AUTOSAVE_RETRY: Duration = Duration::from_secs(5);
+
 /// Tracks the open photo's recipe revision against the one last saved to the catalog.
 #[derive(Debug, Clone, Copy)]
 pub struct Autosave {
     saved: u64,
     seen: u64,
     changed_at: Instant,
+    /// After a failed save, no retry before this time.
+    retry_at: Option<Instant>,
 }
 
 impl Autosave {
@@ -121,6 +127,7 @@ impl Autosave {
             saved: revision,
             seen: revision,
             changed_at: now,
+            retry_at: None,
         }
     }
 
@@ -140,8 +147,11 @@ impl Autosave {
     /// Time left until a save is due: `Some(ZERO)` means save now, `None` that nothing is
     /// waiting.
     pub fn due_in(&self, now: Instant) -> Option<Duration> {
-        self.dirty()
-            .then(|| AUTOSAVE_DELAY.saturating_sub(now.saturating_duration_since(self.changed_at)))
+        let wait = |until: Instant| until.saturating_duration_since(now);
+        self.dirty().then(|| {
+            let settle = wait(self.changed_at + AUTOSAVE_DELAY);
+            self.retry_at.map_or(settle, |r| settle.max(wait(r)))
+        })
     }
 
     /// The revision last observed (what a save now would store).
@@ -151,6 +161,15 @@ impl Autosave {
 
     pub fn mark_saved(&mut self, revision: u64) {
         self.saved = revision;
+        self.retry_at = None;
+    }
+
+    /// A save failed: the edits stay unsaved and the next try waits [`AUTOSAVE_RETRY`]. Returns
+    /// true for the first failure in a row, so the error is reported once, not every retry.
+    pub fn mark_failed(&mut self, now: Instant) -> bool {
+        let first = self.retry_at.is_none();
+        self.retry_at = Some(now + AUTOSAVE_RETRY);
+        first
     }
 }
 
