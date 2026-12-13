@@ -318,9 +318,14 @@ impl RawlabApp {
                 self.library.set_edited(id, *recipe != EditRecipe::default());
             }
             Err(e) => {
-                // Mark it saved anyway so a broken catalog is reported once, not every frame.
-                photo.autosave.mark_saved(photo.autosave.revision());
-                self.status = format!("Could not save edits for {}: {e}", file_name(&photo.path));
+                // Keep the edits unsaved and retry later (the catalog may be busy with an
+                // import); report the first failure of a run only.
+                if photo.autosave.mark_failed(Instant::now()) {
+                    self.status = format!(
+                        "Could not save edits for {}: {e}. Retrying.",
+                        file_name(&photo.path)
+                    );
+                }
             }
         }
     }

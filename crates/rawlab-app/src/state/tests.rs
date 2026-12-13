@@ -477,6 +477,7 @@ mod library {
     use rawlab_core::catalog::ImportReport;
     use rawlab_core::{CatalogPhoto, EditRecipe, PhotoId};
 
+    use super::super::library::AUTOSAVE_RETRY;
     use super::super::*;
 
     fn photo(id: i64, name: &str) -> CatalogPhoto {
@@ -579,6 +580,26 @@ mod library {
         // Undo back to the saved revision is not a change.
         a.observe(2, t0 + Duration::from_secs(6));
         assert!(!a.dirty());
+    }
+
+    #[test]
+    fn failed_save_stays_dirty_and_retries_later() {
+        let t0 = Instant::now();
+        let mut a = Autosave::new(0, t0);
+        a.observe(1, t0);
+        let t1 = t0 + Duration::from_secs(1);
+        assert_eq!(a.due_in(t1), Some(Duration::ZERO));
+        assert!(a.mark_failed(t1));
+        assert!(a.dirty());
+        assert_eq!(a.due_in(t1), Some(AUTOSAVE_RETRY));
+        assert_eq!(a.due_in(t1 + AUTOSAVE_RETRY), Some(Duration::ZERO));
+        // A second failure in a row is not reported again.
+        assert!(!a.mark_failed(t1 + AUTOSAVE_RETRY));
+        a.mark_saved(1);
+        assert!(!a.dirty());
+        // The next failure after a success is reported.
+        a.observe(2, t1);
+        assert!(a.mark_failed(t1));
     }
 
     #[test]
