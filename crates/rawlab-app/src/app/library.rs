@@ -90,7 +90,9 @@ impl RawlabApp {
             return;
         };
         if self.importing.is_some() {
-            self.status = "An import is already running; try again when it finishes.".into();
+            // One import at a time; this one starts when the running one finishes.
+            self.queued_import = Some((inputs, open_first));
+            self.status = "Waiting for the running import to finish...".into();
             return;
         }
         self.importing = Some("Importing...".into());
@@ -113,6 +115,9 @@ impl RawlabApp {
         result: Result<ImportReport, String>,
         ctx: &egui::Context,
     ) {
+        if let Some((inputs, open)) = self.queued_import.take() {
+            self.import(inputs, open, ctx);
+        }
         let report = match result {
             Ok(report) => report,
             Err(e) => {
