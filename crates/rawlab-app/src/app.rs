@@ -240,8 +240,14 @@ impl RawlabApp {
         }
         ui.separator();
         ui.label("Presence");
+        let mut about_to_use_guides = false;
         for s in Slider::PRESENCE {
-            slider_row(ui, st, s);
+            about_to_use_guides |= slider_row(ui, st, s) && s.needs_guides();
+        }
+        // Build the Texture, Clarity and Dehaze guides as soon as the pointer reaches one of
+        // their sliders, so the first drag does not pay for them. Once per photo.
+        if about_to_use_guides {
+            self.engine.prepare_guides(&photo.image);
         }
 
         ui.separator();
@@ -361,7 +367,8 @@ impl RawlabApp {
     }
 }
 
-fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) {
+/// Draw one slider. Returns true while the pointer is over it.
+fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> bool {
     let (lo, hi) = s.range();
     let mut v = st.value(s);
     ui.horizontal(|ui| {
@@ -381,7 +388,9 @@ fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) {
         if resp.double_clicked() {
             st.reset(s);
         }
-    });
+        resp.hovered()
+    })
+    .inner
 }
 
 /// Whether a curve drag's move starts a new undo step: only the first move of a drag on an

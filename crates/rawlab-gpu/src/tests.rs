@@ -47,6 +47,35 @@ fn max_diff(gpu: &[u8], cpu: &[u8]) -> u8 {
         .unwrap_or(0)
 }
 
+/// Where and how GPU RGBA differs from CPU RGB, for failure messages of flaky tests.
+fn describe_mismatch(gpu: &[u8], cpu: &[u8], width: usize) -> String {
+    let px: Vec<_> = gpu
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(cpu.as_chunks::<3>().0)
+        .collect();
+    let bad: Vec<usize> = (0..px.len())
+        .filter(|&i| (0..3).any(|c| px[i].0[c].abs_diff(px[i].1[c]) > 2))
+        .collect();
+    let zero = gpu.iter().all(|&b| b == 0);
+    let (first, last) = (
+        bad.first().copied().unwrap_or(0),
+        bad.last().copied().unwrap_or(0),
+    );
+    format!(
+        "{} of {} pixels differ (rows {}..={}); first at ({}, {}): gpu {:?} cpu {:?}; all zero: {zero}",
+        bad.len(),
+        px.len(),
+        first / width,
+        last / width,
+        first % width,
+        first / width,
+        px.get(first).map(|p| *p.0),
+        px.get(first).map(|p| *p.1),
+    )
+}
+
 fn assert_matches_cpu(frame: &RawFrame, recipe: &EditRecipe) {
     let Some(g) = gpu() else { return };
     let (w, h, gpu_px) = render_gpu(g, frame, recipe);
@@ -362,23 +391,19 @@ fn export_ignores_previews_rendered_at_the_same_time() {
                 })
                 .collect::<Vec<_>>()
         });
-        // Like the app, which renders at most one preview per displayed frame, each preview is
-        // finished before the next starts. Submitting previews in a tight loop with no wait
-        // queues hundreds of command buffers; on macOS CI's virtual GPU that made the export
-        // read back all zeros, every attempt, while the flood lasted.
+        // Previews in a tight loop with no waiting: the engine itself must keep the GPU queue
+        // short (MAX_PREVIEWS_IN_FLIGHT), or the export reads back zeros (issue 8).
         while !exporter.is_finished() {
-            let done =
-                g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
-            g.h.device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: Some(done),
-                    timeout: None,
-                })
-                .unwrap();
+            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+            assert!(g.p.previews_in_flight() <= MAX_PREVIEWS_IN_FLIGHT);
         }
-        for px in exporter.join().unwrap() {
-            let d = max_diff(&px, &expected);
-            assert!(d <= 2, "export picked up preview settings: differs by {d}/255");
+        for (n, px) in exporter.join().unwrap().iter().enumerate() {
+            let d = max_diff(px, &expected);
+            assert!(
+                d <= 2,
+                "export {n} picked up preview settings: differs by {d}/255. {}",
+                describe_mismatch(px, &expected, 64)
+            );
         }
     });
 }
@@ -477,6 +502,268 @@ fn all_new_controls_together_match_cpu() {
 }
 
 #[test]
+fn clarity_texture_and_dehaze_match_cpu() {
+    let frame = gradient_frame(96, 64);
+    for (texture, clarity, dehaze) in [
+        (0.0, 100.0, 0.0),
+        (0.0, -100.0, 0.0),
+        (100.0, 0.0, 0.0),
+        (-60.0, 0.0, 0.0),
+        (0.0, 0.0, 80.0),
+        (0.0, 0.0, -70.0),
+        (40.0, 55.0, 30.0),
+    ] {
+        assert_matches_cpu(
+            &frame,
+            &EditRecipe {
+                texture,
+                clarity,
+                dehaze,
+                ..Default::default()
+            },
+        );
+    }
+}
+
+#[test]
+fn local_controls_follow_orientation() {
+    // The guides stay in sensor orientation; the develop pass must sample them with the same
+    // source coordinates as the base image.
+    let mut frame = gradient_frame(72, 40);
+    for o in [
+        Orientation::Rotate90,
+        Orientation::Rotate180,
+        Orientation::Rotate270,
+    ] {
+        frame.orientation = o;
+        assert_matches_cpu(
+            &frame,
+            &EditRecipe {
+                clarity: 80.0,
+                dehaze: 40.0,
+                ..Default::default()
+            },
+        );
+    }
+}
+
+#[test]
+fn guides_are_built_at_the_planned_size() {
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(2100, 30);
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let (cb, tb) = rawlab_core::local::guide_blocks(2100, 30);
+    assert_eq!((cb, tb), (4, 1));
+    let t = &img.local_textures(&g.h.device, &g.h.queue, &g.p).guides;
+    assert_eq!((t.clarity.width(), t.clarity.height()), (525, 8));
+    assert_eq!((t.texture.width(), t.texture.height()), (2100, 30));
+    assert!(img.gpu_bytes() > 2100 * 30 * 8 * 4 / 3 + 525 * 8 * 8);
+}
+
+#[test]
+fn guides_are_built_only_when_a_recipe_needs_them() {
+    // Opening a photo must not pay for Texture, Clarity and Dehaze until one is used.
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(64, 40);
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let base_only = img.gpu_bytes();
+    let target = create_output_texture(&g.h.device, 64, 40);
+
+    let plain = EditRecipe {
+        exposure: 0.5,
+        contrast: 30.0,
+        ..Default::default()
+    };
+    g.p.render(
+        &g.h.device,
+        &g.h.queue,
+        &img,
+        &DevelopParams::resolve(&frame, &plain),
+        &target,
+    );
+    let (_, _, px) =
+        g.p.render_full_rgba(
+            &g.h.device,
+            &g.h.queue,
+            &img,
+            &DevelopParams::resolve(&frame, &plain),
+        )
+        .unwrap();
+    assert!(!img.has_guides(), "no guides for a recipe without local controls");
+    assert_eq!(img.gpu_bytes(), base_only);
+    assert!(max_diff(&px, &render_cpu(&frame, &plain).pixels) <= 2);
+
+    let local = EditRecipe {
+        clarity: 50.0,
+        ..plain.clone()
+    };
+    g.p.render(
+        &g.h.device,
+        &g.h.queue,
+        &img,
+        &DevelopParams::resolve(&frame, &local),
+        &target,
+    );
+    assert!(img.has_guides(), "first use builds the guides");
+    assert!(img.gpu_bytes() > base_only);
+    let (_, _, px) =
+        g.p.render_full_rgba(
+            &g.h.device,
+            &g.h.queue,
+            &img,
+            &DevelopParams::resolve(&frame, &local),
+        )
+        .unwrap();
+    assert!(max_diff(&px, &render_cpu(&frame, &local).pixels) <= 2);
+
+    // Back to a plain recipe: still matches, now with the real guides sitting unused.
+    let (_, _, px) =
+        g.p.render_full_rgba(
+            &g.h.device,
+            &g.h.queue,
+            &img,
+            &DevelopParams::resolve(&frame, &plain),
+        )
+        .unwrap();
+    assert!(max_diff(&px, &render_cpu(&frame, &plain).pixels) <= 2);
+}
+
+#[test]
+fn export_builds_guides_while_previews_render() {
+    // The first export with Clarity can be the one that builds the guides, on a worker thread,
+    // while the UI thread keeps rendering plain previews of the same image.
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(64, 40);
+    let img = std::sync::Arc::new(GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap());
+    let export_recipe = EditRecipe {
+        clarity: 60.0,
+        dehaze: 30.0,
+        ..Default::default()
+    };
+    let export_params = DevelopParams::resolve(&frame, &export_recipe);
+    let preview_params = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let expected = render_cpu(&frame, &export_recipe).pixels;
+    let preview = create_output_texture(&g.h.device, 32, 20);
+    std::thread::scope(|s| {
+        let exporter = s.spawn(|| {
+            g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &export_params)
+                .unwrap()
+                .2
+        });
+        // Unpaced on purpose: the engine keeps the GPU queue short (issue 8).
+        while !exporter.is_finished() {
+            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+        }
+        let d = max_diff(&exporter.join().unwrap(), &expected);
+        assert!(d <= 2, "export with freshly built guides differs by {d}/255");
+    });
+}
+
+/// Mean absolute difference (0..255 units, first channel) between a preview rendered at 1/4
+/// size and the full-size export box-downscaled to the same size in linear light.
+fn preview_vs_downscaled_export(g: &Gpu, frame: &RawFrame, recipe: &EditRecipe) -> f32 {
+    const K: u32 = 4;
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, frame).unwrap();
+    let params = DevelopParams::resolve(frame, recipe);
+    let (w, h, full) =
+        g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
+            .unwrap();
+    let (pw, ph) = (w / K, h / K);
+    let tex = create_output_texture(&g.h.device, pw, ph);
+    g.p.render(&g.h.device, &g.h.queue, &img, &params, &tex);
+    let preview = read_texture(g, &tex);
+    let linear = |v: u8| {
+        let c = v as f32 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let mut total = 0.0;
+    for y in 0..ph {
+        for x in 0..pw {
+            let mut acc = 0.0;
+            for dy in 0..K {
+                for dx in 0..K {
+                    acc += linear(full[(((y * K + dy) * w + x * K + dx) * 4) as usize]);
+                }
+            }
+            let down = rawlab_core::color::srgb_encode(acc / (K * K) as f32) * 255.0;
+            total += (down - preview[((y * pw + x) * 4) as usize] as f32).abs();
+        }
+    }
+    total / (pw * ph) as f32
+}
+
+#[test]
+fn preview_of_local_controls_matches_downscaled_export() {
+    // The preview reads the pixel from a mip level while the guides come from full resolution,
+    // so detail finer than a preview pixel drops out of the preview. It drops out of a
+    // downscaled export too: the preview must look like the export viewed at the same size.
+    let Some(g) = gpu() else { return };
+    for period in [8, 32] {
+        let frame = rawlab_core::synthetic::pattern_frame(512, 512, |x, y| {
+            let s = if (x / (period / 2)) % 2 == 0 { 0.06 } else { -0.06 };
+            let v = 0.2 + 0.2 * (y as f32 / 512.0) + s;
+            [v, v * 0.9, v * 1.1]
+        });
+        for (texture, clarity) in [
+            (0.0, 0.0),
+            (100.0, 0.0),
+            (0.0, 100.0),
+            (-100.0, -100.0),
+            (100.0, 100.0),
+        ] {
+            let r = EditRecipe {
+                texture,
+                clarity,
+                ..Default::default()
+            };
+            let d = preview_vs_downscaled_export(g, &frame, &r);
+            assert!(
+                d < 1.5,
+                "period {period}, texture {texture}, clarity {clarity}: differs by {d:.2}/255"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_controls_match_cpu_on_detailed_image_with_large_guide_blocks() {
+    // Wide enough that both guides average blocks (clarity 8 px, texture 2 px), with edges
+    // and fine stripes so there is real local detail for Clarity and Texture to act on.
+    let Some(g) = gpu() else { return };
+    let (w, h) = (4200, 96);
+    assert_eq!(rawlab_core::local::guide_blocks(w, h), (8, 2));
+    let frame = rawlab_core::synthetic::pattern_frame(w, h, |x, y| {
+        let step = if (x / 300) % 2 == 0 { 0.15 } else { 0.35 };
+        let stripe = if (x / 3) % 2 == 0 { 0.04 } else { -0.04 };
+        let v = step + stripe + 0.1 * (y as f32 / h as f32);
+        [v * 1.1, v, v * 0.8]
+    });
+    let base = render_gpu(g, &frame, &EditRecipe::default()).2;
+    for (texture, clarity, dehaze) in [
+        (100.0, 0.0, 0.0),
+        (0.0, 100.0, 0.0),
+        (-100.0, -100.0, 0.0),
+        (50.0, 60.0, 40.0),
+    ] {
+        let r = EditRecipe {
+            texture,
+            clarity,
+            dehaze,
+            ..Default::default()
+        };
+        assert_matches_cpu(&frame, &r);
+        // And the controls really changed the picture, so the match is not trivial.
+        let px = render_gpu(g, &frame, &r).2;
+        let changed = px.iter().zip(&base).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+        assert!(changed > px.len() / 20, "{r:?} changed only {changed} values");
+    }
+}
+
+#[test]
 fn unfinished_readback_is_retried_then_reported() {
     // Needs no GPU: the retry logic around the export readback.
     let good = vec![10, 20, 30, 255, 40, 50, 60, 255];
@@ -534,4 +821,39 @@ fn develop_output_is_opaque() {
     };
     let (_, _, px) = render_gpu(g, &frame, &recipe);
     assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+}
+
+#[test]
+fn prepare_guides_builds_them_ahead_of_the_first_local_render() {
+    let Some(e) = engine() else { return };
+    let frame = gradient_frame(64, 40);
+    let img = e.load(&frame).unwrap();
+    assert!(!img.has_guides());
+    e.prepare_guides(&img);
+    assert!(img.has_guides());
+    e.prepare_guides(&img); // a second call is free and changes nothing
+    let r = EditRecipe {
+        texture: 40.0,
+        ..Default::default()
+    };
+    let (_, _, px) = e
+        .render_full_rgba(&img, &DevelopParams::resolve(&frame, &r))
+        .unwrap();
+    assert!(max_diff(&px, &render_cpu(&frame, &r).pixels) <= 2);
+}
+
+#[test]
+fn preview_renders_never_queue_more_than_the_limit() {
+    let Some(g) = gpu() else { return };
+    // A private pipeline set, so other tests' previews do not share the counter.
+    let p = Pipelines::new(&g.h.device);
+    let frame = gradient_frame(64, 40);
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &p, &frame).unwrap();
+    let params = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let target = create_output_texture(&g.h.device, 64, 40);
+    for _ in 0..200 {
+        p.render(&g.h.device, &g.h.queue, &img, &params, &target);
+        assert!(p.previews_in_flight() <= MAX_PREVIEWS_IN_FLIGHT);
+    }
+    assert_eq!(p.previews_in_flight(), MAX_PREVIEWS_IN_FLIGHT);
 }

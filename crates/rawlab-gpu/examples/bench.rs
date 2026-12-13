@@ -33,6 +33,7 @@ fn main() -> anyhow::Result<()> {
     let image = engine.load(&frame)?;
     engine.wait_idle();
     let upload = t.elapsed();
+    let opened_bytes = image.gpu_bytes();
 
     // Simulate dragging the exposure slider: one render per step, each waited on.
     let (dw, dh) = image.display_size();
@@ -41,16 +42,33 @@ fn main() -> anyhow::Result<()> {
         .min(1.0);
     let size = ((dw as f32 * scale) as u32, (dh as f32 * scale) as u32);
     let mut target = None;
+    // The first render with Texture, Clarity or Dehaze builds their guides (once per photo).
+    let t = Instant::now();
+    let first_local = EditRecipe {
+        clarity: 30.0,
+        ..Default::default()
+    };
+    engine.render_preview(
+        &image,
+        &DevelopParams::resolve(&frame, &first_local),
+        &mut target,
+        size,
+    );
+    engine.wait_idle();
+    let first_local = t.elapsed();
     let mut times = Vec::with_capacity(SLIDER_STEPS);
     let mut resolve_times = Vec::with_capacity(SLIDER_STEPS);
     for i in 0..SLIDER_STEPS {
-        // Worst case: every per-pixel stage on (tone, curve, color mixer, vibrance). Resolving
+        // Worst case: every stage on (local detail, tone, curve, color mixer, vibrance). Resolving
         // the recipe (which bakes the curve) is timed too, since the app does it per change.
         let t = Instant::now();
         let mut recipe = EditRecipe {
             exposure: (i as f32 / SLIDER_STEPS as f32) * 2.0 - 1.0,
             shadows: 20.0,
             vibrance: 25.0,
+            texture: 20.0,
+            clarity: 30.0,
+            dehaze: 15.0,
             ..Default::default()
         };
         recipe.hsl[1].saturation = -15.0;
@@ -96,6 +114,11 @@ fn main() -> anyhow::Result<()> {
     println!(
         "upload + demosaic {:.0} ms (GPU image {} MB)",
         ms(upload),
+        opened_bytes / 1_000_000
+    );
+    println!(
+        "first Clarity use {:.0} ms (builds guides; GPU image now {} MB)",
+        ms(first_local),
         image.gpu_bytes() / 1_000_000
     );
     println!(
