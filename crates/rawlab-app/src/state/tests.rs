@@ -531,6 +531,15 @@ mod library {
     }
 
     #[test]
+    fn photo_removed_while_opening_is_not_shown() {
+        let mut l = library();
+        assert!(l.can_show(Some(PhotoId(2))));
+        assert!(l.can_show(None));
+        l.set_photos(vec![photo(1, "a.arw")], |_| true);
+        assert!(!l.can_show(Some(PhotoId(2))));
+    }
+
+    #[test]
     fn neighbor_steps_and_stops_at_the_ends() {
         let l = library();
         assert_eq!(l.neighbor(None, 1), Some(PhotoId(1)));
