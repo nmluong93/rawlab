@@ -951,6 +951,12 @@ impl Engine {
             .render_full_rgba(&self.device, &self.queue, image, params)
     }
 
+    /// Build `image`'s Texture, Clarity and Dehaze guides now if they are not built yet, without
+    /// waiting for the GPU. The app calls this when the pointer reaches one of those sliders.
+    pub fn prepare_guides(&self, image: &GpuImage) {
+        image.local_textures(&self.device, &self.queue, &self.pipelines);
+    }
+
     /// Wait until all submitted GPU work has finished (benchmarks and tests).
     pub fn wait_idle(&self) {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());

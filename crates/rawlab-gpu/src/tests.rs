@@ -840,3 +840,22 @@ fn develop_output_is_opaque() {
     let (_, _, px) = render_gpu(g, &frame, &recipe);
     assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 }
+
+#[test]
+fn prepare_guides_builds_them_ahead_of_the_first_local_render() {
+    let Some(e) = engine() else { return };
+    let frame = gradient_frame(64, 40);
+    let img = e.load(&frame).unwrap();
+    assert!(!img.has_guides());
+    e.prepare_guides(&img);
+    assert!(img.has_guides());
+    e.prepare_guides(&img); // a second call is free and changes nothing
+    let r = EditRecipe {
+        texture: 40.0,
+        ..Default::default()
+    };
+    let (_, _, px) = e
+        .render_full_rgba(&img, &DevelopParams::resolve(&frame, &r))
+        .unwrap();
+    assert!(max_diff(&px, &render_cpu(&frame, &r).pixels) <= 2);
+}

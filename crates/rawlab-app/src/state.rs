@@ -104,6 +104,12 @@ pub enum Slider {
 }
 
 impl Slider {
+    /// Whether the slider needs the Texture, Clarity and Dehaze guides, which are built on the
+    /// GPU the first time they are used.
+    pub fn needs_guides(self) -> bool {
+        matches!(self, Slider::Texture | Slider::Clarity | Slider::Dehaze)
+    }
+
     /// The Basic panel: white balance and tone.
     pub const BASIC: [Slider; 8] = [
         Slider::Temperature,
@@ -808,5 +814,11 @@ mod tests {
         assert!(blue[128] > 170.0);
         assert!((red[128] - 128.0).abs() < 0.5, "red view ignores other curves");
         assert!(rgb[160] > 162.0, "RGB view includes the parametric sliders");
+    }
+
+    #[test]
+    fn only_local_sliders_need_guides() {
+        let local: Vec<_> = Slider::every().into_iter().filter(|s| s.needs_guides()).collect();
+        assert_eq!(local, vec![Slider::Texture, Slider::Clarity, Slider::Dehaze]);
     }
 }
