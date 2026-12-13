@@ -296,11 +296,18 @@ fn preview_thumbnail_turns_and_scales() {
         height: 1000,
         rgb: vec![0; 1600 * 1000 * 3],
     };
-    let upright = preview_thumbnail(&preview, Orientation::Normal, 320);
+    let upright = preview_thumbnail(preview.clone(), Orientation::Normal, 320);
     assert_eq!((upright.width, upright.height), (320, 200));
-    let turned = preview_thumbnail(&preview, Orientation::Rotate270, 320);
+    let turned = preview_thumbnail(preview, Orientation::Rotate270, 320);
     assert_eq!((turned.width, turned.height), (200, 320));
     assert_eq!(turned.rgb.len(), 200 * 320 * 3);
+    // A preview whose pixels do not match its size gives an empty image, not a panic.
+    let broken = PreviewImage {
+        width: 10,
+        height: 10,
+        rgb: vec![0; 5],
+    };
+    assert_eq!(preview_thumbnail(broken, Orientation::Normal, 320).width, 0);
 }
 
 #[test]

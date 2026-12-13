@@ -44,9 +44,9 @@ pub struct RawlabApp {
     pub(super) thumbs: ThumbCache<egui::TextureHandle>,
     /// A photo waiting for the user to confirm its removal from the catalog.
     pub(super) confirm_remove: Option<rawlab_core::PhotoId>,
-    /// An import asked for while another was running (files or folders, and whether to open
-    /// the first photo); it starts when the running one finishes.
-    pub(super) queued_import: Option<(Vec<PathBuf>, bool)>,
+    /// Imports asked for while another was running (files or folders, and whether to open the
+    /// first photo), started in order as each one finishes.
+    pub(super) queued_imports: std::collections::VecDeque<(Vec<PathBuf>, bool)>,
 }
 
 impl RawlabApp {
@@ -77,7 +77,7 @@ impl RawlabApp {
             library: LibraryState::default(),
             thumbs: ThumbCache::new(THUMB_CACHE_CAPACITY),
             confirm_remove: None,
-            queued_import: None,
+            queued_imports: Default::default(),
         };
         app.open_catalog();
         if let Some(path) = initial_file {
