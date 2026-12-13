@@ -402,3 +402,48 @@ fn oversized_export_is_an_error() {
         Err(GpuError::TooLarge(..))
     ));
 }
+
+#[test]
+fn unfinished_readback_is_retried_then_reported() {
+    // Needs no GPU: the retry logic around the export readback.
+    let good = vec![10, 20, 30, 255, 40, 50, 60, 255];
+    let unfinished = vec![0u8; 8];
+    assert!(readback_is_complete(&good));
+    assert!(!readback_is_complete(&unfinished));
+    assert!(!readback_is_complete(&[1, 2, 3, 255, 1, 2, 3, 254]));
+
+    let mut calls = 0;
+    let r = retry_incomplete(|| {
+        calls += 1;
+        Ok((
+            2,
+            1,
+            if calls < 3 {
+                unfinished.clone()
+            } else {
+                good.clone()
+            },
+        ))
+    });
+    assert_eq!(r.unwrap().2, good, "a later complete attempt is used");
+    assert_eq!(calls, 3);
+
+    let mut calls = 0;
+    let r = retry_incomplete(|| {
+        calls += 1;
+        Ok((2, 1, unfinished.clone()))
+    });
+    assert!(
+        matches!(r, Err(GpuError::Readback(_))),
+        "never writes an unfinished image"
+    );
+    assert_eq!(calls, EXPORT_ATTEMPTS);
+
+    let mut calls = 0;
+    let r = retry_incomplete(|| {
+        calls += 1;
+        Err(GpuError::Readback("lost".into()))
+    });
+    assert!(r.is_err());
+    assert_eq!(calls, 1, "real errors are not retried");
+}

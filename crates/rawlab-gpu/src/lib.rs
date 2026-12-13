@@ -278,6 +278,17 @@ impl Pipelines {
         params: &DevelopParams,
         size: (u32, u32),
     ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        retry_incomplete(|| self.render_rgba_once(device, queue, image, params, size))
+    }
+
+    fn render_rgba_once(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &GpuImage,
+        params: &DevelopParams,
+        size: (u32, u32),
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
         let (w, h) = (size.0.max(1), size.1.max(1));
         let max = device.limits().max_texture_dimension_2d;
         if w > max || h > max {
@@ -343,6 +354,33 @@ impl Pipelines {
         readback.unmap();
         Ok((w, h, out))
     }
+}
+
+/// Times an export render is tried before an incomplete readback becomes an error.
+const EXPORT_ATTEMPTS: usize = 3;
+
+/// The develop shader writes alpha 1 to every pixel, so a readback with any other alpha did
+/// not get the finished render. On macOS CI's virtual GPU, an export rendered while another
+/// thread kept submitting previews now and then read back all zeros, as if the readback had
+/// been mapped before the GPU wrote it. The cause is outside rawlab (not proven which layer);
+/// this check makes sure such a result is never written to a file.
+fn readback_is_complete(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
+}
+
+/// Run `render` until it returns a complete image, at most [`EXPORT_ATTEMPTS`] times.
+fn retry_incomplete(
+    mut render: impl FnMut() -> Result<(u32, u32, Vec<u8>), GpuError>,
+) -> Result<(u32, u32, Vec<u8>), GpuError> {
+    for _ in 0..EXPORT_ATTEMPTS {
+        let (w, h, px) = render()?;
+        if readback_is_complete(&px) {
+            return Ok((w, h, px));
+        }
+    }
+    Err(GpuError::Readback(format!(
+        "the GPU returned an unfinished image {EXPORT_ATTEMPTS} times"
+    )))
 }
 
 /// Create a texture that [`Pipelines::render`] can draw into and the UI can display.
