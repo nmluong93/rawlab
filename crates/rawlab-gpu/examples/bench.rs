@@ -42,14 +42,28 @@ fn main() -> anyhow::Result<()> {
     let size = ((dw as f32 * scale) as u32, (dh as f32 * scale) as u32);
     let mut target = None;
     let mut times = Vec::with_capacity(SLIDER_STEPS);
+    let mut resolve_times = Vec::with_capacity(SLIDER_STEPS);
     for i in 0..SLIDER_STEPS {
-        let recipe = EditRecipe {
+        // Worst case: every per-pixel stage on (tone, curve, color mixer, vibrance). Resolving
+        // the recipe (which bakes the curve) is timed too, since the app does it per change.
+        let t = Instant::now();
+        let mut recipe = EditRecipe {
             exposure: (i as f32 / SLIDER_STEPS as f32) * 2.0 - 1.0,
             shadows: 20.0,
+            vibrance: 25.0,
             ..Default::default()
         };
+        recipe.hsl[1].saturation = -15.0;
+        recipe.tone_curve.lights = 20.0;
+        recipe.tone_curve.point = vec![
+            rawlab_core::CurvePoint { x: 0.0, y: 0.0 },
+            rawlab_core::CurvePoint { x: 64.0, y: 56.0 },
+            rawlab_core::CurvePoint { x: 192.0, y: 200.0 },
+            rawlab_core::CurvePoint { x: 255.0, y: 255.0 },
+        ];
+        let r = Instant::now();
         let params = DevelopParams::resolve(&frame, &recipe);
-        let t = Instant::now();
+        resolve_times.push(r.elapsed().as_secs_f64() * 1e6);
         engine.render_preview(&image, &params, &mut target, size);
         engine.wait_idle();
         times.push(ms(t.elapsed()));
@@ -57,6 +71,8 @@ fn main() -> anyhow::Result<()> {
     times.sort_by(|a, b| a.total_cmp(b));
     let median = times[times.len() / 2];
     let p95 = times[times.len() * 95 / 100];
+    resolve_times.sort_by(|a, b| a.total_cmp(b));
+    let resolve_median = resolve_times[resolve_times.len() / 2];
 
     let params = DevelopParams::resolve(&frame, &EditRecipe::default());
     let t = Instant::now();
@@ -89,6 +105,10 @@ fn main() -> anyhow::Result<()> {
         median,
         p95,
         if p95 <= BUDGET_MS { "PASS" } else { "OVER BUDGET" }
+    );
+    println!(
+        "  of which recipe resolve (bakes the 256-entry curve, CPU) median {resolve_median:.0} us; \
+         the 4 KB uniform upload is part of the preview time"
     );
     println!(
         "export render     {:.0} ms (full size, with readback)",

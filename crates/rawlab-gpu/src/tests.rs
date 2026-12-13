@@ -402,6 +402,27 @@ fn resized_export_has_the_requested_size_and_same_look() {
 }
 
 #[test]
+fn vibrance_and_saturation_match_cpu() {
+    let frame = gradient_frame(64, 48);
+    for (vibrance, saturation) in [
+        (60.0, 0.0),
+        (-80.0, 0.0),
+        (0.0, 45.0),
+        (0.0, -100.0),
+        (40.0, -30.0),
+    ] {
+        assert_matches_cpu(
+            &frame,
+            &EditRecipe {
+                vibrance,
+                saturation,
+                ..Default::default()
+            },
+        );
+    }
+}
+
+#[test]
 fn oversized_export_is_an_error() {
     let Some(e) = engine() else { return };
     let frame = gradient_frame(16, 16);
@@ -412,6 +433,78 @@ fn oversized_export_is_an_error() {
         e.render_rgba(&img, &params, (too_big, 10)),
         Err(GpuError::TooLarge(..))
     ));
+}
+
+#[test]
+fn color_mixer_matches_cpu() {
+    let frame = gradient_frame(64, 48);
+    // Every range at once, with hue, saturation and luminance pulling different ways.
+    let mut r = EditRecipe::default();
+    for (i, b) in r.hsl.iter_mut().enumerate() {
+        let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+        *b = rawlab_core::HslBand {
+            hue: 70.0 * s,
+            saturation: -50.0 * s,
+            luminance: 40.0 * s,
+        };
+    }
+    assert_matches_cpu(&frame, &r);
+    // A single range at full strength.
+    let mut r = EditRecipe::default();
+    r.hsl[5] = rawlab_core::HslBand {
+        hue: -100.0,
+        saturation: 100.0,
+        luminance: -100.0,
+    };
+    assert_matches_cpu(&frame, &r);
+}
+
+#[test]
+fn tone_curve_matches_cpu() {
+    use rawlab_core::CurvePoint as P;
+    let frame = gradient_frame(64, 48);
+    let mut r = EditRecipe::default();
+    r.tone_curve.point = vec![
+        P { x: 0.0, y: 12.0 },
+        P { x: 70.0, y: 50.0 },
+        P { x: 190.0, y: 215.0 },
+        P { x: 255.0, y: 245.0 },
+    ];
+    r.tone_curve.red = vec![
+        P { x: 0.0, y: 0.0 },
+        P { x: 128.0, y: 140.0 },
+        P { x: 255.0, y: 255.0 },
+    ];
+    r.tone_curve.blue = vec![
+        P { x: 0.0, y: 0.0 },
+        P { x: 128.0, y: 112.0 },
+        P { x: 255.0, y: 255.0 },
+    ];
+    assert_matches_cpu(&frame, &r);
+    let mut r = EditRecipe::default();
+    r.tone_curve.shadows = 60.0;
+    r.tone_curve.darks = -30.0;
+    r.tone_curve.lights = 40.0;
+    r.tone_curve.highlights = -70.0;
+    r.tone_curve.split_midtones = 40.0;
+    assert_matches_cpu(&frame, &r);
+}
+
+#[test]
+fn all_new_controls_together_match_cpu() {
+    let frame = gradient_frame(80, 52);
+    let mut r = EditRecipe {
+        exposure: 0.4,
+        contrast: 25.0,
+        shadows: 30.0,
+        vibrance: 35.0,
+        saturation: 10.0,
+        ..Default::default()
+    };
+    r.hsl[2].hue = -40.0;
+    r.hsl[4].saturation = 60.0;
+    r.tone_curve.lights = 30.0;
+    assert_matches_cpu(&frame, &r);
 }
 
 #[test]
