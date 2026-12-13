@@ -13,6 +13,10 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# CI only reads the code. A read-only token limits what a pull request's code could do with it.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # Line tables keep file:line in panics and backtraces but drop the rest of the debug info.
