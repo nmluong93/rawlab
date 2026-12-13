@@ -15,6 +15,13 @@ concurrency:
   group: claude-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+# Same CARGO_* variables as ci.yml, so the build cache key matches and the review can reuse
+# the Linux cache that CI saves on main instead of building from scratch.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
 jobs:
   review:
     if: github.event.pull_request.draft == false
@@ -47,6 +54,13 @@ jobs:
         if: steps.auth.outputs.has == 'true'
         with:
           components: rustfmt, clippy
+
+      # Restore only: CI on main saves this cache. Without it every review starts a cold build.
+      - uses: Swatinem/rust-cache@v2
+        if: steps.auth.outputs.has == 'true'
+        with:
+          shared-key: ci-${{ runner.os }}
+          save-if: false
 
       - name: Software GPU for GPU tests
         if: steps.auth.outputs.has == 'true'
