@@ -104,6 +104,7 @@ impl RawlabApp {
                 }
                 Job::Thumbnails(thumbs) => self.thumbnails_loaded(thumbs, ctx),
                 Job::ThumbnailRendered(id, result) => self.thumbnail_rendered(id, result),
+                Job::RecipeSaved(id, result) => self.recipe_saved(id, result),
             }
         }
     }

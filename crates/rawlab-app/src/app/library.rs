@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rawlab_core::catalog::{ImportReport, Thumbnail, collect_raw_files, decode_thumbnail, import_files};
-use rawlab_core::{Catalog, EditRecipe, PhotoId};
+use rawlab_core::{Catalog, CatalogError, EditRecipe, PhotoId};
 
 use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
-use crate::state::{Module, default_catalog_path, import_status, open_dialog_extensions};
+use crate::state::{AUTOSAVE_RETRY, Module, default_catalog_path, import_status, open_dialog_extensions};
 use crate::ui::{LibraryAction, confirm_remove, library_grid, photo_info};
 
 impl RawlabApp {
@@ -320,6 +320,36 @@ impl RawlabApp {
         }
     }
 
+    /// If the open photo still has unsaved edits (the catalog was busy), give them to a worker
+    /// that keeps trying, so closing or switching the photo never drops them.
+    pub(super) fn hand_off_unsaved(&mut self, ctx: &egui::Context) {
+        let (Some(path), Some(photo)) = (self.catalog_path.clone(), &mut self.photo) else {
+            return;
+        };
+        let Some(id) = photo.id.filter(|_| photo.autosave.dirty()) else {
+            return;
+        };
+        let recipe = photo.state.recipe().clone();
+        photo.autosave.mark_saved(photo.autosave.revision());
+        self.jobs.spawn(ctx, move || {
+            Job::RecipeSaved(id, save_with_retries(&path, id, &recipe))
+        });
+    }
+
+    pub(super) fn recipe_saved(&mut self, id: PhotoId, result: Result<bool, String>) {
+        match result {
+            Ok(edited) => self.library.set_edited(id, edited),
+            Err(e) => {
+                let name = self
+                    .library
+                    .photo(id)
+                    .map(|p| p.file_name.clone())
+                    .unwrap_or_default();
+                self.status = format!("Edits for {name} could not be saved: {e}");
+            }
+        }
+    }
+
     /// Save the open photo's recipe to the catalog if it changed since the last save.
     pub(super) fn save_recipe(&mut self) {
         let (Some(catalog), Some(photo)) = (&self.catalog, &mut self.photo) else {
@@ -348,4 +378,23 @@ impl RawlabApp {
             }
         }
     }
+}
+
+/// Save `recipe` on a worker's own connection, retrying while the catalog stays busy (each try
+/// already waits out the catalog's busy timeout). Returns whether the photo counts as edited.
+fn save_with_retries(path: &Path, id: PhotoId, recipe: &EditRecipe) -> Result<bool, String> {
+    const ATTEMPTS: usize = 5;
+    let mut last = String::new();
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(AUTOSAVE_RETRY);
+        }
+        match Catalog::open(path).and_then(|c| c.save_recipe(id, recipe)) {
+            Ok(()) => return Ok(*recipe != EditRecipe::default()),
+            // Gone or unreadable is final; only a busy catalog is worth another try.
+            Err(e @ (CatalogError::NotFound(_) | CatalogError::NewerVersion(_))) => return Err(e.to_string()),
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(last)
 }

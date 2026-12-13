@@ -477,7 +477,6 @@ mod library {
     use rawlab_core::catalog::ImportReport;
     use rawlab_core::{CatalogPhoto, EditRecipe, PhotoId};
 
-    use super::super::library::AUTOSAVE_RETRY;
     use super::super::*;
 
     fn photo(id: i64, name: &str) -> CatalogPhoto {

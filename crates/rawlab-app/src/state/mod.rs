@@ -29,7 +29,8 @@ pub use export_dialog::{
 pub use files::{default_export_path, open_dialog_extensions, preview_size};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
-    Autosave, GRID_CELL, LibraryState, Module, default_catalog_path, grid_columns, import_status,
+    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, default_catalog_path, grid_columns,
+    import_status,
 };
 pub use slider::{CurveChannel, HslChannel, Slider};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache};

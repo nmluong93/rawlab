@@ -120,6 +120,9 @@ impl RawlabApp {
     /// background when given the UI context, otherwise (the app is closing) before returning.
     pub(super) fn close_photo(&mut self, background: Option<&egui::Context>) {
         self.save_recipe();
+        if let Some(ctx) = background {
+            self.hand_off_unsaved(ctx);
+        }
         let Some(photo) = &mut self.photo else { return };
         let Some(id) = photo.id else { return };
         if !photo.thumbnail_stale() {
