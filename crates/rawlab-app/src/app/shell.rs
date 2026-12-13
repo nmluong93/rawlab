@@ -46,6 +46,11 @@ pub struct RawlabApp {
     pub(super) confirm_remove: Option<rawlab_core::PhotoId>,
     /// Imports asked for while another was running (files or folders, and whether to open the
     /// first photo), started in order as each one finishes.
+    /// Edits handed to save workers that have not reported yet, by photo, with the hand-off's
+    /// ticket; reopening a photo starts from these rather than the catalog's older copy.
+    pub(super) pending_saves: std::collections::HashMap<rawlab_core::PhotoId, (u64, rawlab_core::EditRecipe)>,
+    /// Number of hand-offs so far (tickets).
+    pub(super) handoffs: u64,
     pub(super) queued_imports: std::collections::VecDeque<(Vec<PathBuf>, bool)>,
 }
 
@@ -78,6 +83,8 @@ impl RawlabApp {
             thumbs: ThumbCache::new(THUMB_CACHE_CAPACITY),
             confirm_remove: None,
             queued_imports: Default::default(),
+            pending_saves: Default::default(),
+            handoffs: 0,
         };
         app.open_catalog();
         if let Some(path) = initial_file {
@@ -104,7 +111,7 @@ impl RawlabApp {
                 }
                 Job::Thumbnails(thumbs) => self.thumbnails_loaded(thumbs, ctx),
                 Job::ThumbnailRendered(id, result) => self.thumbnail_rendered(id, result),
-                Job::RecipeSaved(id, result) => self.recipe_saved(id, result),
+                Job::RecipeSaved(id, ticket, result) => self.recipe_saved(id, ticket, result),
             }
         }
     }

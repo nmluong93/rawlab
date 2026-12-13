@@ -35,12 +35,29 @@ impl RawlabApp {
         };
         let recipe = photo.state.recipe().clone();
         photo.autosave.mark_saved(photo.autosave.revision());
+        // Until the worker reports, reopening the photo uses these edits, not the catalog's.
+        self.handoffs += 1;
+        let ticket = self.handoffs;
+        self.pending_saves.insert(id, (ticket, recipe.clone()));
         self.jobs.spawn(ctx, move || {
-            Job::RecipeSaved(id, save_with_retries(&path, id, &recipe))
+            Job::RecipeSaved(id, ticket, save_with_retries(&path, id, &recipe))
         });
     }
 
-    pub(super) fn recipe_saved(&mut self, id: PhotoId, result: Result<bool, String>) {
+    /// The edits handed to a save worker that has not reported yet, if any.
+    pub(super) fn pending_recipe(&self, id: PhotoId) -> Option<EditRecipe> {
+        self.pending_saves.get(&id).map(|(_, r)| r.clone())
+    }
+
+    pub(super) fn recipe_saved(&mut self, id: PhotoId, ticket: u64, result: Result<bool, String>) {
+        // Only the latest hand-off for a photo clears its pending edits.
+        if self.pending_saves.get(&id).is_some_and(|(t, _)| *t == ticket) {
+            self.pending_saves.remove(&id);
+        }
+        // A photo removed from the catalog meanwhile has nothing left to save.
+        if self.library.photo(id).is_none() {
+            return;
+        }
         match result {
             Ok(edited) => self.library.set_edited(id, edited),
             Err(e) => {
