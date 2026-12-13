@@ -30,7 +30,7 @@ pub fn develop_pixel_local(cam: [f32; 3], ls: LocalSample, p: &DevelopParams) ->
 
 /// [`develop_pixel_local`] with a brightness `gain` from lens vignetting correction. The gain
 /// scales like exposure, after the white balance clip, so clipped highlights stay neutral.
-pub fn develop_pixel_with_gain(cam: [f32; 3], ls: LocalSample, gain: f32, p: &DevelopParams) -> [f32; 3] {
+fn develop_pixel_with_gain(cam: [f32; 3], ls: LocalSample, gain: f32, p: &DevelopParams) -> [f32; 3] {
     // White balance, then clip so saturated highlights stay neutral instead of turning pink.
     let wb = [
         (cam[0] * p.wb[0]).min(1.0),

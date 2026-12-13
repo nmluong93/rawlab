@@ -144,7 +144,7 @@ fn lookup(at: impl Fn(usize) -> f32, r: f32) -> f32 {
 
 /// Where the output pixel whose source position is (`u`, `v`) reads red, green and blue, and
 /// the brightness gain for it.
-pub fn lens_map(p: &LensParams, u: f32, v: f32) -> ([[f32; 2]; 3], f32) {
+pub(super) fn lens_map(p: &LensParams, u: f32, v: f32) -> ([[f32; 2]; 3], f32) {
     let (du, dv) = (u - 0.5, v - 0.5);
     let r = (du * p.aspect[0]).hypot(dv * p.aspect[1]);
     let t: [f32; 4] = std::array::from_fn(|c| lookup(|i| p.remap[i][c], r));
@@ -155,7 +155,7 @@ pub fn lens_map(p: &LensParams, u: f32, v: f32) -> ([[f32; 2]; 3], f32) {
 
 /// Bilinear read of channel `c` of a `w` x `h` image at `uv` (texel centres at (i + 0.5) / size),
 /// clamped at the edges, like the GPU's linear sampler.
-pub fn sample_bilinear(img: &[[f32; 3]], w: u32, h: u32, uv: [f32; 2], c: usize) -> f32 {
+pub(super) fn sample_bilinear(img: &[[f32; 3]], w: u32, h: u32, uv: [f32; 2], c: usize) -> f32 {
     let x = uv[0] * w as f32 - 0.5;
     let y = uv[1] * h as f32 - 0.5;
     let (x0, y0) = (x.floor(), y.floor());

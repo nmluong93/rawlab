@@ -18,10 +18,10 @@ mod tone;
 
 pub use color_adjust::{HSL_CENTERS_DEG, adjust_color, hsl_weights, sin_cos_small};
 pub use demosaic::{demosaic_bilinear, round_to_f16};
-pub use lens::{LENS_TABLE, LensParams, lens_map, sample_bilinear};
+pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;
 pub use params::{DevelopParams, as_shot_temp_tint};
-pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, develop_pixel_with_gain, render_cpu};
+pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu};
 pub use tone::tone_v1;
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {

@@ -13,12 +13,14 @@ use crate::decode::RawFrame;
 
 /// Largest CA scale searched, either way (0.4 %: about 14 pixels at the corner of 24 MP).
 const MAX_SCALE: f32 = 0.004;
+/// Candidate edges are looked for on every `GRID`-th 2x2 tile in each direction.
+const GRID: usize = 4;
 /// Step of the coarse search; the peak is then refined with a parabola.
-const STEP: f32 = 0.000_25;
+const STEP: f32 = 0.000_4;
 /// Edges nearer the centre than this (fraction of the half diagonal) carry little CA.
 const MIN_RADIUS: f32 = 0.3;
 /// Strongest edges used, and the fewest that make an estimate trustworthy.
-const MAX_POINTS: usize = 20_000;
+const MAX_POINTS: usize = 8_000;
 const MIN_POINTS: usize = 300;
 /// Weakest radial green step (normalized sensor units over two pixels) counted as an edge.
 const MIN_EDGE: f32 = 0.02;
@@ -109,14 +111,14 @@ pub fn estimate_lateral_ca(frame: &RawFrame) -> Option<[f32; 2]> {
     let centre = (frame.width as f32 / 2.0, frame.height as f32 / 2.0);
     let half_diag = centre.0.hypot(centre.1);
 
-    // Candidate edges on a sparse grid (every other tile), away from the border.
+    // Candidate edges on a sparse grid of tiles, away from the border.
     let (tw, th) = (frame.width / 2, frame.height / 2);
     let mut edges: Vec<Edge> = (4..th - 4)
         .into_par_iter()
-        .step_by(2)
+        .step_by(GRID)
         .flat_map_iter(|ty| {
             let planes = &planes;
-            (4..tw - 4).step_by(2).filter_map(move |tx| {
+            (4..tw - 4).step_by(GRID).filter_map(move |tx| {
                 let (x, y) = (2.0 * tx as f32 + 1.0, 2.0 * ty as f32 + 1.0);
                 let d = (x - centre.0, y - centre.1);
                 let len = d.0.hypot(d.1);
