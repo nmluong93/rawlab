@@ -1,15 +1,14 @@
 //! The Library module and the catalog behind it: import, the thumbnail grid, opening a photo
-//! with its saved edits, and saving edits as they are made.
+//! with its saved edits, and removing photos.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
-use rawlab_core::catalog::{ImportReport, Thumbnail, collect_raw_files, decode_thumbnail, import_files};
-use rawlab_core::{Catalog, CatalogError, EditRecipe, PhotoId};
+use rawlab_core::catalog::{ImportReport, collect_raw_files, import_files};
+use rawlab_core::{Catalog, EditRecipe, PhotoId};
 
 use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
-use crate::state::{AUTOSAVE_RETRY, Module, default_catalog_path, import_status, open_dialog_extensions};
+use crate::state::{Module, default_catalog_path, import_status, open_dialog_extensions};
 use crate::ui::{LibraryAction, confirm_remove, library_grid, photo_info};
 
 impl RawlabApp {
@@ -255,152 +254,4 @@ impl RawlabApp {
         self.thumbs.invalidate(id);
         self.refresh_library();
     }
-
-    /// Start loading the grid thumbnails that are on screen and not loaded yet: read from the
-    /// catalog here (fast), decode on a worker.
-    fn load_thumbnails(&mut self, wanted: &[PhotoId], ctx: &egui::Context) {
-        let Some(catalog) = &self.catalog else { return };
-        let ids = self.thumbs.start_loading(wanted);
-        if ids.is_empty() {
-            return;
-        }
-        let blobs: Vec<(PhotoId, Option<Vec<u8>>)> = ids
-            .into_iter()
-            .map(|id| (id, catalog.thumbnail(id).ok().flatten()))
-            .collect();
-        self.jobs.spawn(ctx, move || {
-            Job::Thumbnails(
-                blobs
-                    .into_iter()
-                    .map(|(id, jpeg)| (id, jpeg.and_then(|j| decode_thumbnail(&j).ok())))
-                    .collect(),
-            )
-        });
-    }
-
-    pub(super) fn thumbnails_loaded(
-        &mut self,
-        thumbs: Vec<(PhotoId, Option<Thumbnail>)>,
-        ctx: &egui::Context,
-    ) {
-        for (id, thumb) in thumbs {
-            let texture = thumb.map(|t| {
-                let image =
-                    egui::ColorImage::from_rgba_unmultiplied([t.width as usize, t.height as usize], &t.rgba);
-                ctx.load_texture(format!("thumb-{}", id.0), image, egui::TextureOptions::LINEAR)
-            });
-            self.thumbs.finish(id, texture);
-        }
-    }
-
-    /// Store a thumbnail rendered from the developed photo, and reload it in the grid.
-    pub(super) fn thumbnail_rendered(&mut self, id: PhotoId, result: Result<Vec<u8>, String>) {
-        let Some(catalog) = &self.catalog else { return };
-        let stored = result.and_then(|jpeg| catalog.set_thumbnail(id, &jpeg).map_err(|e| e.to_string()));
-        match stored {
-            Ok(()) => {
-                self.library.set_has_thumbnail(id);
-                self.thumbs.invalidate(id);
-            }
-            // The photo may have been removed meanwhile; the grid keeps its old thumbnail.
-            Err(e) => {
-                log::warn!("thumbnail for photo {}: {e}", id.0);
-                // Try again the next time the photo is left.
-                if let Some(photo) = self.photo.as_mut().filter(|p| p.id == Some(id)) {
-                    photo.thumb_revision = None;
-                }
-            }
-        }
-    }
-
-    /// Save the open photo's edits once they have settled, and wake up when the next save is
-    /// due even if nothing else repaints.
-    pub(super) fn autosave(&mut self, ctx: &egui::Context) {
-        let Some(photo) = &mut self.photo else { return };
-        let now = Instant::now();
-        photo.autosave.observe(photo.state.revision(), now);
-        match photo.autosave.due_in(now) {
-            Some(wait) if wait.is_zero() => self.save_recipe(),
-            Some(wait) => ctx.request_repaint_after(wait),
-            None => {}
-        }
-    }
-
-    /// If the open photo still has unsaved edits (the catalog was busy), give them to a worker
-    /// that keeps trying, so closing or switching the photo never drops them.
-    pub(super) fn hand_off_unsaved(&mut self, ctx: &egui::Context) {
-        let (Some(path), Some(photo)) = (self.catalog_path.clone(), &mut self.photo) else {
-            return;
-        };
-        let Some(id) = photo.id.filter(|_| photo.autosave.dirty()) else {
-            return;
-        };
-        let recipe = photo.state.recipe().clone();
-        photo.autosave.mark_saved(photo.autosave.revision());
-        self.jobs.spawn(ctx, move || {
-            Job::RecipeSaved(id, save_with_retries(&path, id, &recipe))
-        });
-    }
-
-    pub(super) fn recipe_saved(&mut self, id: PhotoId, result: Result<bool, String>) {
-        match result {
-            Ok(edited) => self.library.set_edited(id, edited),
-            Err(e) => {
-                let name = self
-                    .library
-                    .photo(id)
-                    .map(|p| p.file_name.clone())
-                    .unwrap_or_default();
-                self.status = format!("Edits for {name} could not be saved: {e}");
-            }
-        }
-    }
-
-    /// Save the open photo's recipe to the catalog if it changed since the last save.
-    pub(super) fn save_recipe(&mut self) {
-        let (Some(catalog), Some(photo)) = (&self.catalog, &mut self.photo) else {
-            return;
-        };
-        let Some(id) = photo.id else { return };
-        photo.autosave.observe(photo.state.revision(), Instant::now());
-        if !photo.autosave.dirty() {
-            return;
-        }
-        let recipe = photo.state.recipe();
-        match catalog.save_recipe(id, recipe) {
-            Ok(()) => {
-                photo.autosave.mark_saved(photo.autosave.revision());
-                self.library.set_edited(id, *recipe != EditRecipe::default());
-            }
-            Err(e) => {
-                // Keep the edits unsaved and retry later (the catalog may be busy with an
-                // import); report the first failure of a run only.
-                if photo.autosave.mark_failed(Instant::now()) {
-                    self.status = format!(
-                        "Could not save edits for {}: {e}. Retrying.",
-                        file_name(&photo.path)
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// Save `recipe` on a worker's own connection, retrying while the catalog stays busy (each try
-/// already waits out the catalog's busy timeout). Returns whether the photo counts as edited.
-fn save_with_retries(path: &Path, id: PhotoId, recipe: &EditRecipe) -> Result<bool, String> {
-    const ATTEMPTS: usize = 5;
-    let mut last = String::new();
-    for attempt in 0..ATTEMPTS {
-        if attempt > 0 {
-            std::thread::sleep(AUTOSAVE_RETRY);
-        }
-        match Catalog::open(path).and_then(|c| c.save_recipe(id, recipe)) {
-            Ok(()) => return Ok(*recipe != EditRecipe::default()),
-            // Gone or unreadable is final; only a busy catalog is worth another try.
-            Err(e @ (CatalogError::NotFound(_) | CatalogError::NewerVersion(_))) => return Err(e.to_string()),
-            Err(e) => last = e.to_string(),
-        }
-    }
-    Err(last)
 }

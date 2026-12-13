@@ -77,20 +77,29 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
 pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawDecoder) -> ImportReport {
     let mut report = ImportReport::default();
     // Look up existing photos first, so re-importing a folder reads only the new files.
-    let known: Vec<Option<PhotoId>> = files.iter().map(|f| catalog.find(f).ok().flatten()).collect();
-    let read: Vec<Option<Result<ReadPhoto, String>>> = files
-        .par_iter()
-        .zip(&known)
-        .map(|(file, known)| known.is_none().then(|| read_photo(file, decoder)))
+    let found: Vec<Found> = files
+        .iter()
+        .map(|f| match catalog.find(f).ok().flatten() {
+            Some(id) => Found::Known(id),
+            None => Found::New,
+        })
         .collect();
-    for ((file, known), read) in files.iter().zip(known).zip(read) {
-        let result = match (known, read) {
-            (Some(id), _) => Ok((id, false)),
-            (None, Some(Ok((photo, thumb)))) => {
+    let found: Vec<Found> = files
+        .par_iter()
+        .zip(found)
+        .map(|(file, found)| match found {
+            Found::New => Found::Read(read_photo(file, decoder)),
+            known => known,
+        })
+        .collect();
+    for (file, found) in files.iter().zip(found) {
+        let result = match found {
+            Found::Known(id) => Ok((id, false)),
+            Found::Read(Ok((photo, thumb))) => {
                 catalog.add(&photo, thumb.as_deref()).map_err(|e| e.to_string())
             }
-            (None, Some(Err(e))) => Err(e),
-            (None, None) => unreachable!("every unknown file is read"),
+            Found::Read(Err(e)) => Err(e),
+            Found::New => Err("the file was not read".into()),
         };
         match result {
             Ok((id, added)) => {
@@ -101,6 +110,13 @@ pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawD
         }
     }
     report
+}
+
+/// One file during import: already in the catalog, not yet read, or read.
+enum Found {
+    Known(PhotoId),
+    New,
+    Read(Result<ReadPhoto, String>),
 }
 
 /// Catalog facts and an encoded thumbnail (JPEG) for one file.

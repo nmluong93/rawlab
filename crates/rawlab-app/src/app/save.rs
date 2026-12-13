@@ -1,0 +1,104 @@
+//! Saving the open photo's edits to the catalog: autosave once edits settle, retry while the
+//! catalog is busy, and hand unsaved edits to a worker when the photo is closed.
+
+use std::path::Path;
+use std::time::Instant;
+
+use rawlab_core::{Catalog, CatalogError, EditRecipe, PhotoId};
+
+use super::{RawlabApp, file_name};
+use crate::jobs::Job;
+use crate::state::AUTOSAVE_RETRY;
+
+impl RawlabApp {
+    /// Save the open photo's edits once they have settled, and wake up when the next save is
+    /// due even if nothing else repaints.
+    pub(super) fn autosave(&mut self, ctx: &egui::Context) {
+        let Some(photo) = &mut self.photo else { return };
+        let now = Instant::now();
+        photo.autosave.observe(photo.state.revision(), now);
+        match photo.autosave.due_in(now) {
+            Some(wait) if wait.is_zero() => self.save_recipe(),
+            Some(wait) => ctx.request_repaint_after(wait),
+            None => {}
+        }
+    }
+
+    /// If the open photo still has unsaved edits (the catalog was busy), give them to a worker
+    /// that keeps trying, so closing or switching the photo never drops them.
+    pub(super) fn hand_off_unsaved(&mut self, ctx: &egui::Context) {
+        let (Some(path), Some(photo)) = (self.catalog_path.clone(), &mut self.photo) else {
+            return;
+        };
+        let Some(id) = photo.id.filter(|_| photo.autosave.dirty()) else {
+            return;
+        };
+        let recipe = photo.state.recipe().clone();
+        photo.autosave.mark_saved(photo.autosave.revision());
+        self.jobs.spawn(ctx, move || {
+            Job::RecipeSaved(id, save_with_retries(&path, id, &recipe))
+        });
+    }
+
+    pub(super) fn recipe_saved(&mut self, id: PhotoId, result: Result<bool, String>) {
+        match result {
+            Ok(edited) => self.library.set_edited(id, edited),
+            Err(e) => {
+                let name = self
+                    .library
+                    .photo(id)
+                    .map(|p| p.file_name.clone())
+                    .unwrap_or_default();
+                self.status = format!("Edits for {name} could not be saved: {e}");
+            }
+        }
+    }
+
+    /// Save the open photo's recipe to the catalog if it changed since the last save.
+    pub(super) fn save_recipe(&mut self) {
+        let (Some(catalog), Some(photo)) = (&self.catalog, &mut self.photo) else {
+            return;
+        };
+        let Some(id) = photo.id else { return };
+        photo.autosave.observe(photo.state.revision(), Instant::now());
+        if !photo.autosave.dirty() {
+            return;
+        }
+        let recipe = photo.state.recipe();
+        match catalog.save_recipe(id, recipe) {
+            Ok(()) => {
+                photo.autosave.mark_saved(photo.autosave.revision());
+                self.library.set_edited(id, *recipe != EditRecipe::default());
+            }
+            Err(e) => {
+                // Keep the edits unsaved and retry later (the catalog may be busy with an
+                // import); report the first failure of a run only.
+                if photo.autosave.mark_failed(Instant::now()) {
+                    self.status = format!(
+                        "Could not save edits for {}: {e}. Retrying.",
+                        file_name(&photo.path)
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Save `recipe` on a worker's own connection, retrying while the catalog stays busy (each try
+/// already waits out the catalog's busy timeout). Returns whether the photo counts as edited.
+fn save_with_retries(path: &Path, id: PhotoId, recipe: &EditRecipe) -> Result<bool, String> {
+    const ATTEMPTS: usize = 5;
+    let mut last = String::new();
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(AUTOSAVE_RETRY);
+        }
+        match Catalog::open(path).and_then(|c| c.save_recipe(id, recipe)) {
+            Ok(()) => return Ok(*recipe != EditRecipe::default()),
+            // Gone or unreadable is final; only a busy catalog is worth another try.
+            Err(e @ (CatalogError::NotFound(_) | CatalogError::NewerVersion(_))) => return Err(e.to_string()),
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(last)
+}
