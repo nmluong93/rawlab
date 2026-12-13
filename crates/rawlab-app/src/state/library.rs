@@ -52,6 +52,12 @@ impl LibraryState {
         self.photos.iter().find(|p| p.id == id)
     }
 
+    /// Whether a photo that finished opening may be shown: one outside the catalog always,
+    /// a catalog photo only while it is still listed (it may have been removed meanwhile).
+    pub fn can_show(&self, id: Option<PhotoId>) -> bool {
+        id.is_none_or(|id| self.photo(id).is_some())
+    }
+
     pub fn is_missing(&self, id: PhotoId) -> bool {
         self.missing.contains(&id)
     }

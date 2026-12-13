@@ -72,6 +72,10 @@ impl RawlabApp {
         ctx: &egui::Context,
     ) {
         let name = file_name(&request.path);
+        if !self.library.can_show(request.id) {
+            self.status = format!("{name} was removed from the catalog while it was opening.");
+            return;
+        }
         let (frame, decode_time) = match result {
             Ok(ok) => ok,
             Err(e) => {

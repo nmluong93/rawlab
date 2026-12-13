@@ -303,7 +303,13 @@ impl RawlabApp {
                 self.thumbs.invalidate(id);
             }
             // The photo may have been removed meanwhile; the grid keeps its old thumbnail.
-            Err(e) => log::warn!("thumbnail for photo {}: {e}", id.0),
+            Err(e) => {
+                log::warn!("thumbnail for photo {}: {e}", id.0);
+                // Try again the next time the photo is left.
+                if let Some(photo) = self.photo.as_mut().filter(|p| p.id == Some(id)) {
+                    photo.thumb_revision = None;
+                }
+            }
         }
     }
 
