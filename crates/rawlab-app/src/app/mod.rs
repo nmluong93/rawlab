@@ -3,11 +3,15 @@
 //!
 //! - `shell`: [`RawlabApp`], the toolbar, status bar, shortcuts and background job results.
 //! - `develop`: the open photo: decoding, the preview, export, thumbnails of edits.
-//! - `library`: the catalog: import, the grid, thumbnails, autosave of edits.
+//! - `library`: the catalog: import, the grid, opening and removing photos.
+//! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
+//! - `save`: autosave of edits, with retries while the catalog is busy.
 
 mod develop;
 mod library;
+mod save;
 mod shell;
+mod thumbnails;
 
 pub use shell::RawlabApp;
 
