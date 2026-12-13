@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::recipe::{EditRecipe, RecipeError};
 
-use super::schema::migrate;
+use super::schema::{check_version, migrate};
 
 /// Why a catalog operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +77,7 @@ impl Catalog {
             std::fs::create_dir_all(dir)?;
         }
         let conn = Connection::open(path)?;
+        check_version(&conn)?;
         // WAL lets readers and one writer work at once; the UI reads while import writes.
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
         // In WAL mode this is still safe against corruption, and commits skip an fsync each.

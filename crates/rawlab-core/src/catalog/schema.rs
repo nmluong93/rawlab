@@ -35,12 +35,19 @@ const MIGRATIONS: &[&str] = &[
 /// The schema version this build writes.
 pub(super) const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 
-/// Bring `conn` up to [`SCHEMA_VERSION`], in one transaction.
-pub(super) fn migrate(conn: &mut Connection) -> Result<(), CatalogError> {
+/// The schema version stored in `conn`, refusing one newer than this build knows. Called
+/// before anything else touches the file, so a refused catalog is left exactly as it was.
+pub(super) fn check_version(conn: &Connection) -> Result<u32, CatalogError> {
     let version: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version > SCHEMA_VERSION {
         return Err(CatalogError::NewerVersion(version));
     }
+    Ok(version)
+}
+
+/// Bring `conn` up to [`SCHEMA_VERSION`], in one transaction.
+pub(super) fn migrate(conn: &mut Connection) -> Result<(), CatalogError> {
+    let version = check_version(conn)?;
     if version == SCHEMA_VERSION {
         return Ok(());
     }

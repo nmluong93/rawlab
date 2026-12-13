@@ -115,9 +115,19 @@ impl RawlabApp {
         result: Result<ImportReport, String>,
         ctx: &egui::Context,
     ) {
+        self.show_import_result(open_first, result, ctx);
+        // The next queued import starts after this one's result is shown.
         if let Some((inputs, open)) = self.queued_imports.pop_front() {
             self.import(inputs, open, ctx);
         }
+    }
+
+    fn show_import_result(
+        &mut self,
+        open_first: bool,
+        result: Result<ImportReport, String>,
+        ctx: &egui::Context,
+    ) {
         let report = match result {
             Ok(report) => report,
             Err(e) => {
