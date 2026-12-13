@@ -10,7 +10,8 @@ use rawlab_core::RawFrame;
 /// The result of one piece of background work.
 pub enum Job {
     Decoded(PathBuf, Result<(RawFrame, Duration), String>),
-    Exported(Result<PathBuf, String>),
+    /// The written file, and the encoder quality used when a size limit lowered it.
+    Exported(Result<(PathBuf, Option<u8>), String>),
 }
 
 /// Spawns background jobs and collects their results.
@@ -50,12 +51,14 @@ mod tests {
     fn spawned_job_result_arrives() {
         let jobs = Jobs::new();
         let ctx = egui::Context::default();
-        jobs.spawn(&ctx, || Job::Exported(Ok(PathBuf::from("out.jpg"))));
+        jobs.spawn(&ctx, || Job::Exported(Ok((PathBuf::from("out.jpg"), None))));
         let job = jobs
             .rx
             .recv_timeout(Duration::from_secs(10))
             .expect("job finished");
-        assert!(matches!(job, Job::Exported(Ok(p)) if p.as_path() == std::path::Path::new("out.jpg")));
+        assert!(
+            matches!(job, Job::Exported(Ok((p, None))) if p.as_path() == std::path::Path::new("out.jpg"))
+        );
         assert!(jobs.finished().next().is_none());
     }
 }

@@ -3,6 +3,7 @@
 use super::editor::MAX_UNDO;
 use super::slider::CurveParam;
 use super::*;
+use rawlab_core::export::{JpegSettings, Resize};
 use rawlab_core::recipe::limits;
 use rawlab_core::{CurvePoint, EditRecipe, ToneCurve, WhiteBalance};
 
@@ -271,4 +272,75 @@ fn curve_display_shows_the_selected_channel() {
 fn only_local_sliders_need_guides() {
     let local: Vec<_> = Slider::every().into_iter().filter(|s| s.needs_guides()).collect();
     assert_eq!(local, vec![Slider::Texture, Slider::Clarity, Slider::Dehaze]);
+}
+
+#[test]
+fn resize_menu_keeps_values_until_the_choice_changes() {
+    let r = Resize::LongEdge(3000);
+    assert_eq!(set_resize(r, Some(ResizeKind::LongEdge)), r);
+    assert_eq!(
+        set_resize(r, Some(ResizeKind::Percentage)),
+        Resize::Percentage(50.0)
+    );
+    assert_eq!(set_resize(r, None), Resize::None);
+    assert_eq!(
+        set_resize(Resize::None, Some(ResizeKind::ShortEdge)),
+        Resize::ShortEdge(1365)
+    );
+    for k in ResizeKind::ALL {
+        assert_eq!(ResizeKind::of(k.default_resize()), Some(k));
+    }
+}
+
+#[test]
+fn export_summary_shows_size_quality_and_limit() {
+    let mut s = JpegSettings {
+        quality: 80,
+        resize: Resize::LongEdge(2048),
+        ..Default::default()
+    };
+    assert_eq!(export_summary(&s, (6000, 4000)), "2048 x 1365 px, quality 80");
+    s.limit_kb = Some(500);
+    assert_eq!(
+        export_summary(&s, (6000, 4000)),
+        "2048 x 1365 px, quality 80, at most 500 KB"
+    );
+    s.resize = Resize::Percentage(400.0);
+    s.dont_enlarge = false;
+    s.limit_kb = None;
+    assert_eq!(
+        export_summary(&s, (20000, 10000)),
+        "80000 x 40000 px, quality 80 (too large for JPEG, max 65535 px)"
+    );
+}
+
+#[test]
+fn export_status_mentions_the_size_limit_search() {
+    let mut s = JpegSettings::default();
+    assert_eq!(export_status("a.jpg", &s), "Exporting a.jpg...");
+    s.limit_kb = Some(500);
+    assert_eq!(
+        export_status("a.jpg", &s),
+        "Exporting a.jpg, finding the best quality under 500 KB..."
+    );
+}
+
+#[test]
+fn export_window_closes_only_when_the_export_starts() {
+    assert!(!dialog_stays_open(true, true), "started: close");
+    assert!(
+        dialog_stays_open(true, false),
+        "save dialog cancelled or size error: stay"
+    );
+    assert!(!dialog_stays_open(false, false), "already closed stays closed");
+}
+
+#[test]
+fn second_export_waits_for_the_first() {
+    assert!(can_start_export(true, false));
+    assert!(!can_start_export(true, true), "a running export blocks another");
+    assert!(
+        !can_start_export(false, false),
+        "nothing to export without a photo"
+    );
 }

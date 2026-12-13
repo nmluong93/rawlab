@@ -5,13 +5,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rawlab_core::export::{PixelLayout, write_jpeg};
+use rawlab_core::export::{
+    JpegSettings, PixelLayout, export_size, lightroom_quality_to_encoder, write_jpeg_with_settings,
+};
 use rawlab_core::{DevelopParams, RawFrame, as_shot_temp_tint};
 use rawlab_gpu::{Engine, GpuImage};
 
 use crate::jobs::{Job, Jobs};
-use crate::state::{EditorState, default_export_path, open_dialog_extensions, preview_size};
-use crate::ui::{PanelResponse, PanelState, develop_panel};
+use crate::state::{
+    EditorState, can_start_export, default_export_path, dialog_stays_open, export_status,
+    open_dialog_extensions, preview_size,
+};
+use crate::ui::{PanelResponse, PanelState, develop_panel, export_dialog};
 
 struct Photo {
     path: PathBuf,
@@ -39,6 +44,9 @@ pub struct RawlabApp {
     opening: Option<String>,
     exporting: Option<String>,
     status: String,
+    /// JPEG export settings, kept for the session.
+    export_settings: JpegSettings,
+    export_dialog: bool,
     /// Develop panel choices that are not part of the recipe.
     panel: PanelState,
 }
@@ -61,6 +69,8 @@ impl RawlabApp {
             opening: None,
             exporting: None,
             status: "Open a RAW file to start (Cmd+O).".into(),
+            export_settings: JpegSettings::default(),
+            export_dialog: false,
             panel: PanelState::default(),
         };
         if let Some(path) = initial_file {
@@ -80,8 +90,22 @@ impl RawlabApp {
         });
     }
 
-    fn export(&mut self, ctx: &egui::Context) {
-        let Some(photo) = &self.photo else { return };
+    /// Ask where to save and start the export. Returns true when the export job started, so the
+    /// settings dialog can stay open after a cancelled save dialog or a size error.
+    fn export(&mut self, ctx: &egui::Context) -> bool {
+        if !can_start_export(self.photo.is_some(), self.exporting.is_some()) {
+            return false;
+        }
+        let Some(photo) = &self.photo else { return false };
+        let settings = self.export_settings;
+        // Check the size first, so an impossible size fails before the save dialog or render.
+        let size = match export_size(photo.image.display_size(), &settings) {
+            Ok(size) => size,
+            Err(e) => {
+                self.status = format!("Export failed: {e}");
+                return false;
+            }
+        };
         let suggested = default_export_path(&photo.path);
         let Some(target) = rfd::FileDialog::new()
             .set_directory(suggested.parent().unwrap_or(Path::new(".")))
@@ -89,25 +113,46 @@ impl RawlabApp {
             .add_filter("JPEG", &["jpg", "jpeg"])
             .save_file()
         else {
-            return;
+            return false;
         };
         let params = DevelopParams::resolve(&photo.frame, photo.state.recipe());
         let image = photo.image.clone();
         let engine = self.engine.clone();
-        self.exporting = Some(format!("Exporting {}...", file_name(&target)));
-        // The full-size render waits for the GPU and reads back every pixel, so it runs on the
-        // worker thread with the JPEG encode. The UI keeps drawing and shows the spinner.
+        self.exporting = Some(export_status(&file_name(&target), &settings));
+        // The render waits for the GPU and reads back every pixel, so it runs on the worker
+        // thread with the JPEG encode. The UI keeps drawing and shows the spinner.
         self.jobs.spawn(ctx, move || {
             let r = engine
-                .render_full_rgba(&image, &params)
+                .render_rgba(&image, &params, size)
                 .map_err(|e| e.to_string())
                 .and_then(|(w, h, px)| {
-                    write_jpeg(&target, w, h, &px, PixelLayout::Rgba8, 92)
-                        .map(|_| target)
+                    write_jpeg_with_settings(&target, w, h, &px, PixelLayout::Rgba8, &settings)
                         .map_err(|e| e.to_string())
+                })
+                .map(|q| {
+                    let lowered = q < lightroom_quality_to_encoder(settings.quality);
+                    (target, lowered.then_some(q))
                 });
             Job::Exported(r)
         });
+        true
+    }
+
+    /// Show the export settings window. Returns true when the user pressed Export.
+    fn show_export_dialog(&mut self, ctx: &egui::Context) -> bool {
+        let Some(photo) = &self.photo else {
+            self.export_dialog = false;
+            return false;
+        };
+        let full = photo.image.display_size();
+        let busy = self.exporting.is_some();
+        export_dialog(
+            ctx,
+            &mut self.export_settings,
+            full,
+            busy,
+            &mut self.export_dialog,
+        )
     }
 
     fn poll_jobs(&mut self) {
@@ -141,7 +186,13 @@ impl RawlabApp {
                 Job::Decoded(path, Err(e)) => {
                     self.status = format!("Could not open {}: {e}", file_name(&path))
                 }
-                Job::Exported(Ok(path)) => self.status = format!("Exported {}", path.display()),
+                Job::Exported(Ok((path, None))) => self.status = format!("Exported {}", path.display()),
+                Job::Exported(Ok((path, Some(q)))) => {
+                    self.status = format!(
+                        "Exported {} (quality lowered to {q} to fit the size limit)",
+                        path.display()
+                    )
+                }
                 Job::Exported(Err(e)) => self.status = format!("Export failed: {e}"),
             }
         }
@@ -162,8 +213,8 @@ impl RawlabApp {
         if open {
             self.pick_and_open(ctx);
         }
-        if export {
-            self.export(ctx);
+        if export && self.photo.is_some() {
+            self.export_dialog = true;
         }
         if let Some(p) = &mut self.photo {
             if redo {
@@ -254,7 +305,7 @@ impl eframe::App for RawlabApp {
                     .add_enabled(self.photo.is_some(), egui::Button::new("Export JPEG..."))
                     .clicked()
                 {
-                    self.export(&ctx);
+                    self.export_dialog = true;
                 }
                 for b in [&self.opening, &self.exporting].into_iter().flatten() {
                     ui.spinner();
@@ -296,5 +347,9 @@ impl eframe::App for RawlabApp {
             self.engine.prepare_guides(&photo.image);
         }
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
+        if self.export_dialog && self.show_export_dialog(&ctx) {
+            let started = self.export(&ctx);
+            self.export_dialog = dialog_stays_open(self.export_dialog, started);
+        }
     }
 }

@@ -66,6 +66,17 @@ impl Engine {
             .render_full_rgba(&self.device, &self.queue, image, params)
     }
 
+    /// Render at `size` (a resized export) and return tightly packed RGBA8 sRGB pixels.
+    pub fn render_rgba(
+        &self,
+        image: &GpuImage,
+        params: &DevelopParams,
+        size: (u32, u32),
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        self.pipelines
+            .render_rgba(&self.device, &self.queue, image, params, size)
+    }
+
     /// Build `image`'s Texture, Clarity and Dehaze guides now if they are not built yet, without
     /// waiting for the GPU. The app calls this when the pointer reaches one of those sliders.
     pub fn prepare_guides(&self, image: &GpuImage) {
