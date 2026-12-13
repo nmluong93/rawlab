@@ -1,0 +1,117 @@
+//! The Develop panel: white balance, tone, presence, tone curve and color mixer.
+
+use crate::state::{CurveChannel, EditorState, HslChannel, Slider};
+
+use super::curve_editor::curve_editor;
+use super::slider_row::slider_row;
+
+/// Which tabs are open in the Develop panel, and a curve point being dragged.
+pub struct PanelState {
+    curve_channel: CurveChannel,
+    hsl_channel: HslChannel,
+    curve_drag: Option<usize>,
+}
+
+impl Default for PanelState {
+    fn default() -> Self {
+        Self {
+            curve_channel: CurveChannel::Rgb,
+            hsl_channel: HslChannel::Hue,
+            curve_drag: None,
+        }
+    }
+}
+
+pub fn develop_panel(ui: &mut egui::Ui, state: Option<&mut EditorState>, panel: &mut PanelState) {
+    ui.heading("Develop");
+    ui.add_space(4.0);
+    let Some(st) = state else {
+        ui.label("No photo open.");
+        return;
+    };
+
+    ui.horizontal(|ui| {
+        ui.label("White balance:");
+        let label = if st.is_as_shot() { "As Shot" } else { "Custom" };
+        if ui.selectable_label(st.is_as_shot(), label).clicked() {
+            st.set_as_shot();
+        }
+    });
+    for s in Slider::BASIC {
+        if s == Slider::Exposure {
+            ui.separator();
+            ui.label("Tone");
+        }
+        slider_row(ui, st, s);
+    }
+    ui.separator();
+    ui.label("Presence");
+    for s in Slider::PRESENCE {
+        slider_row(ui, st, s);
+    }
+
+    ui.separator();
+    egui::CollapsingHeader::new("Tone Curve")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for ch in CurveChannel::ALL {
+                    if ui
+                        .selectable_label(panel.curve_channel == ch, ch.label())
+                        .clicked()
+                    {
+                        panel.curve_channel = ch;
+                        panel.curve_drag = None;
+                    }
+                }
+                if ui.small_button("Reset").clicked() {
+                    st.reset_curve(panel.curve_channel);
+                }
+            });
+            curve_editor(ui, st, panel.curve_channel, &mut panel.curve_drag);
+            ui.small("Click to add a point, drag to move it, double-click to remove it.");
+            ui.label("Region");
+            for s in Slider::CURVE_REGIONS {
+                slider_row(ui, st, s);
+            }
+            egui::CollapsingHeader::new("Split points").show(ui, |ui| {
+                for s in Slider::CURVE_SPLITS {
+                    slider_row(ui, st, s);
+                }
+            });
+        });
+
+    egui::CollapsingHeader::new("Color Mixer")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for ch in HslChannel::ALL {
+                    if ui.selectable_label(panel.hsl_channel == ch, ch.label()).clicked() {
+                        panel.hsl_channel = ch;
+                    }
+                }
+                if ui.small_button("Reset").clicked() {
+                    st.reset_hsl();
+                }
+            });
+            for s in Slider::hsl(panel.hsl_channel) {
+                slider_row(ui, st, s);
+            }
+        });
+    ui.separator();
+    ui.horizontal(|ui| {
+        if ui.add_enabled(st.can_undo(), egui::Button::new("Undo")).clicked() {
+            st.undo();
+        }
+        if ui.add_enabled(st.can_redo(), egui::Button::new("Redo")).clicked() {
+            st.redo();
+        }
+        if ui.button("Reset all").clicked() {
+            st.reset_all();
+        }
+    });
+    ui.add_space(8.0);
+    ui.collapsing("Edit recipe (JSON)", |ui| {
+        ui.monospace(st.recipe().to_json());
+    });
+}
