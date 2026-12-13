@@ -89,6 +89,9 @@ struct DevelopUniform {
     orient: [[f32; 4]; 2],
     tone_a: [f32; 4],
     tone_b: [f32; 4],
+    color: [f32; 4],
+    hsl: [[f32; 4]; 8],
+    curve: [[f32; 4]; rawlab_core::curve::LUT_SIZE],
 }
 
 fn rows(m: &[[f32; 3]; 3]) -> [[f32; 4]; 3] {
@@ -105,6 +108,14 @@ impl DevelopUniform {
             orient: [[o[0][0], o[0][1], o[0][2], 0.0], [o[1][0], o[1][1], o[1][2], 0.0]],
             tone_a: [p.exposure_gain, p.contrast, p.highlights, p.shadows],
             tone_b: [p.whites, p.blacks, lod, 0.0],
+            color: [
+                p.vibrance,
+                p.saturation,
+                if p.curve_on { 1.0 } else { 0.0 },
+                if p.color_on { 1.0 } else { 0.0 },
+            ],
+            hsl: p.hsl,
+            curve: p.curve.map(|e| [e[0], e[1], e[2], 0.0]),
         }
     }
 }
@@ -222,6 +233,15 @@ impl Pipelines {
         queue.submit([encoder.finish()])
     }
 
+    /// Develop parameters for rendering `image` into `target`. The target's size picks the mip
+    /// level to read.
+    fn develop_uniform(image: &GpuImage, params: &DevelopParams, target: &wgpu::Texture) -> DevelopUniform {
+        let (dw, dh) = image.display_size();
+        let scale = (dw as f32 / target.width().max(1) as f32).max(dh as f32 / target.height().max(1) as f32);
+        let lod = scale.max(1.0).log2().min((image.mip_levels - 1) as f32);
+        DevelopUniform::new(params, image.orientation, lod)
+    }
+
     fn encode_render(
         &self,
         queue: &wgpu::Queue,
@@ -231,11 +251,17 @@ impl Pipelines {
         params: &DevelopParams,
         target: &wgpu::Texture,
     ) {
-        let (dw, dh) = image.display_size();
-        let scale = (dw as f32 / target.width().max(1) as f32).max(dh as f32 / target.height().max(1) as f32);
-        let lod = scale.max(1.0).log2().min((image.mip_levels - 1) as f32);
-        let uniform = DevelopUniform::new(params, image.orientation, lod);
+        let uniform = Self::develop_uniform(image, params, target);
         queue.write_buffer(&binding.uniform, 0, bytemuck::bytes_of(&uniform));
+        self.encode_pass(encoder, binding, target);
+    }
+
+    fn encode_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        binding: &DevelopBinding,
+        target: &wgpu::Texture,
+    ) {
         let view = target.create_view(&Default::default());
         run_pass(encoder, "develop", &view, &self.develop, &binding.bind);
     }
@@ -244,6 +270,16 @@ impl Pipelines {
     /// Blocks until the GPU is done, so call it off the UI thread. Safe to run while other
     /// threads render previews of the same image.
     pub fn render_full_rgba(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &GpuImage,
+        params: &DevelopParams,
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        retry_incomplete(|| self.render_full_rgba_once(device, queue, image, params))
+    }
+
+    fn render_full_rgba_once(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -263,11 +299,14 @@ impl Pipelines {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("export"),
         });
-        // Export gets its own uniform buffer. It can run on a worker thread while the UI keeps
-        // rendering previews, and sharing the preview buffer would let a slider change made
-        // between this write and the submit leak into the exported file.
-        let binding = DevelopBinding::new(device, self, &image.base);
-        self.encode_render(queue, &mut encoder, image, &binding, params, &target);
+        // Export gets its own uniform buffer, filled when it is created. It runs on a worker
+        // thread while the UI keeps rendering previews: sharing the preview buffer would let a
+        // slider change leak into the file. Filling it at creation also leaves no staged
+        // `queue.write_buffer` to interleave with the UI thread's submits; on macOS CI an
+        // export rendered next to concurrent previews once came back completely wrong.
+        let uniform = Self::develop_uniform(image, params, &target);
+        let binding = DevelopBinding::with_contents(device, self, &image.base, &uniform);
+        self.encode_pass(&mut encoder, &binding, &target);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -310,6 +349,38 @@ impl Pipelines {
     }
 }
 
+/// Times an export render is tried before an incomplete readback becomes an error.
+const EXPORT_ATTEMPTS: usize = 3;
+
+/// The develop shader writes alpha 1 to every pixel, so a readback with any other alpha did
+/// not get the finished render. If the shader ever writes other alpha values, this check must
+/// change with it; `develop_output_is_opaque` fails first to point here. On macOS CI's virtual GPU, an export rendered while another
+/// thread kept submitting previews now and then read back all zeros, as if the readback had
+/// been mapped before the GPU wrote it. The cause is outside rawlab (not proven which layer);
+/// this check makes sure such a result is never written to a file. Tracked in issue 8.
+fn readback_is_complete(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
+}
+
+/// Run `render` until it returns a complete image, at most [`EXPORT_ATTEMPTS`] times.
+fn retry_incomplete(
+    mut render: impl FnMut() -> Result<(u32, u32, Vec<u8>), GpuError>,
+) -> Result<(u32, u32, Vec<u8>), GpuError> {
+    for attempt in 1..=EXPORT_ATTEMPTS {
+        let (w, h, px) = render()?;
+        if readback_is_complete(&px) {
+            return Ok((w, h, px));
+        }
+        log::warn!(
+            "export readback {attempt} of {EXPORT_ATTEMPTS} came back unfinished ({w}x{h}); \
+             see rawlab issue 8"
+        );
+    }
+    Err(GpuError::Readback(format!(
+        "the GPU returned an unfinished image {EXPORT_ATTEMPTS} times"
+    )))
+}
+
 /// Create a texture that [`Pipelines::render`] can draw into and the UI can display.
 pub fn create_output_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
@@ -350,13 +421,37 @@ struct DevelopBinding {
 
 impl DevelopBinding {
     fn new(device: &wgpu::Device, pipelines: &Pipelines, base: &wgpu::Texture) -> Self {
-        let base_view = base.create_view(&Default::default());
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("develop params"),
             size: std::mem::size_of::<DevelopUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        Self::from_buffer(device, pipelines, base, uniform)
+    }
+
+    /// A binding whose buffer already holds `contents`, with no staged write to wait for.
+    fn with_contents(
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        base: &wgpu::Texture,
+        contents: &DevelopUniform,
+    ) -> Self {
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("develop params (export)"),
+            contents: bytemuck::bytes_of(contents),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        Self::from_buffer(device, pipelines, base, uniform)
+    }
+
+    fn from_buffer(
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        base: &wgpu::Texture,
+        uniform: wgpu::Buffer,
+    ) -> Self {
+        let base_view = base.create_view(&Default::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("develop"),
             layout: &pipelines.develop.get_bind_group_layout(0),

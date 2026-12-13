@@ -2,8 +2,85 @@
 
 use std::path::{Path, PathBuf};
 
-use rawlab_core::recipe::limits;
-use rawlab_core::{EditRecipe, WhiteBalance};
+use rawlab_core::recipe::{HSL_BANDS, limits};
+use rawlab_core::{CurvePoint, EditRecipe, ToneCurve, WhiteBalance};
+
+/// A parametric tone curve control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurveParam {
+    Highlights,
+    Lights,
+    Darks,
+    Shadows,
+    SplitShadows,
+    SplitMidtones,
+    SplitHighlights,
+}
+
+/// Which property of a color mixer range a slider changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HslChannel {
+    Hue,
+    Saturation,
+    Luminance,
+}
+
+impl HslChannel {
+    pub const ALL: [HslChannel; 3] = [HslChannel::Hue, HslChannel::Saturation, HslChannel::Luminance];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HslChannel::Hue => "Hue",
+            HslChannel::Saturation => "Saturation",
+            HslChannel::Luminance => "Luminance",
+        }
+    }
+}
+
+/// Which point curve the curve editor shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurveChannel {
+    Rgb,
+    Red,
+    Green,
+    Blue,
+}
+
+impl CurveChannel {
+    pub const ALL: [CurveChannel; 4] = [
+        CurveChannel::Rgb,
+        CurveChannel::Red,
+        CurveChannel::Green,
+        CurveChannel::Blue,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CurveChannel::Rgb => "RGB",
+            CurveChannel::Red => "Red",
+            CurveChannel::Green => "Green",
+            CurveChannel::Blue => "Blue",
+        }
+    }
+
+    fn points(self, c: &ToneCurve) -> &Vec<CurvePoint> {
+        match self {
+            CurveChannel::Rgb => &c.point,
+            CurveChannel::Red => &c.red,
+            CurveChannel::Green => &c.green,
+            CurveChannel::Blue => &c.blue,
+        }
+    }
+
+    fn points_mut(self, c: &mut ToneCurve) -> &mut Vec<CurvePoint> {
+        match self {
+            CurveChannel::Rgb => &mut c.point,
+            CurveChannel::Red => &mut c.red,
+            CurveChannel::Green => &mut c.green,
+            CurveChannel::Blue => &mut c.blue,
+        }
+    }
+}
 
 /// Every slider in the Develop panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,10 +93,16 @@ pub enum Slider {
     Shadows,
     Whites,
     Blacks,
+    Vibrance,
+    Saturation,
+    Curve(CurveParam),
+    /// Color mixer: range index into `HSL_BANDS`, and the property.
+    Hsl(usize, HslChannel),
 }
 
 impl Slider {
-    pub const ALL: [Slider; 8] = [
+    /// The Basic panel: white balance and tone.
+    pub const BASIC: [Slider; 8] = [
         Slider::Temperature,
         Slider::Tint,
         Slider::Exposure,
@@ -29,6 +112,42 @@ impl Slider {
         Slider::Whites,
         Slider::Blacks,
     ];
+
+    /// The Presence section of the Basic panel.
+    pub const PRESENCE: [Slider; 2] = [Slider::Vibrance, Slider::Saturation];
+
+    /// Tone curve region sliders, in Lightroom's order.
+    pub const CURVE_REGIONS: [Slider; 4] = [
+        Slider::Curve(CurveParam::Highlights),
+        Slider::Curve(CurveParam::Lights),
+        Slider::Curve(CurveParam::Darks),
+        Slider::Curve(CurveParam::Shadows),
+    ];
+
+    /// Tone curve split points.
+    pub const CURVE_SPLITS: [Slider; 3] = [
+        Slider::Curve(CurveParam::SplitShadows),
+        Slider::Curve(CurveParam::SplitMidtones),
+        Slider::Curve(CurveParam::SplitHighlights),
+    ];
+
+    /// The color mixer sliders for one property, one per color range.
+    pub fn hsl(channel: HslChannel) -> [Slider; 8] {
+        std::array::from_fn(|i| Slider::Hsl(i, channel))
+    }
+
+    /// Every slider (used by tests to check each one maps to the recipe).
+    #[cfg(test)]
+    pub fn every() -> Vec<Slider> {
+        let mut v: Vec<Slider> = Self::BASIC.into();
+        v.extend(Self::PRESENCE);
+        v.extend(Self::CURVE_REGIONS);
+        v.extend(Self::CURVE_SPLITS);
+        for ch in HslChannel::ALL {
+            v.extend(Self::hsl(ch));
+        }
+        v
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -40,6 +159,18 @@ impl Slider {
             Slider::Shadows => "Shadows",
             Slider::Whites => "Whites",
             Slider::Blacks => "Blacks",
+            Slider::Vibrance => "Vibrance",
+            Slider::Saturation => "Saturation",
+            Slider::Curve(p) => match p {
+                CurveParam::Highlights => "Highlights",
+                CurveParam::Lights => "Lights",
+                CurveParam::Darks => "Darks",
+                CurveParam::Shadows => "Shadows",
+                CurveParam::SplitShadows => "Shadow split",
+                CurveParam::SplitMidtones => "Midtone split",
+                CurveParam::SplitHighlights => "Highlight split",
+            },
+            Slider::Hsl(i, _) => HSL_BANDS[i],
         }
     }
 
@@ -48,7 +179,21 @@ impl Slider {
             Slider::Temperature => limits::TEMPERATURE,
             Slider::Tint => limits::TINT,
             Slider::Exposure => limits::EXPOSURE,
+            Slider::Curve(
+                CurveParam::SplitShadows | CurveParam::SplitMidtones | CurveParam::SplitHighlights,
+            ) => limits::SPLIT,
             _ => limits::TONE,
+        }
+    }
+
+    /// Value after a reset (double-click). White balance resets to As Shot separately.
+    fn default_value(self) -> f32 {
+        let d = ToneCurve::default();
+        match self {
+            Slider::Curve(CurveParam::SplitShadows) => d.split_shadows,
+            Slider::Curve(CurveParam::SplitMidtones) => d.split_midtones,
+            Slider::Curve(CurveParam::SplitHighlights) => d.split_highlights,
+            _ => 0.0,
         }
     }
 
@@ -87,6 +232,13 @@ impl EditorState {
         }
     }
 
+    /// A state that starts from `recipe` with no undo history (tests replaying UI gestures).
+    #[cfg(test)]
+    pub fn with_recipe_for_test(mut self, recipe: EditRecipe) -> Self {
+        self.recipe = recipe;
+        self
+    }
+
     pub fn recipe(&self) -> &EditRecipe {
         &self.recipe
     }
@@ -110,6 +262,17 @@ impl EditorState {
             Slider::Shadows => r.shadows,
             Slider::Whites => r.whites,
             Slider::Blacks => r.blacks,
+            Slider::Vibrance => r.vibrance,
+            Slider::Saturation => r.saturation,
+            Slider::Curve(p) => curve_value(&r.tone_curve, p),
+            Slider::Hsl(i, ch) => {
+                let b = r.hsl[i];
+                match ch {
+                    HslChannel::Hue => b.hue,
+                    HslChannel::Saturation => b.saturation,
+                    HslChannel::Luminance => b.luminance,
+                }
+            }
         }
     }
 
@@ -135,6 +298,17 @@ impl EditorState {
             Slider::Shadows => r.shadows = v,
             Slider::Whites => r.whites = v,
             Slider::Blacks => r.blacks = v,
+            Slider::Vibrance => r.vibrance = v,
+            Slider::Saturation => r.saturation = v,
+            Slider::Curve(p) => *curve_field(&mut r.tone_curve, p) = v,
+            Slider::Hsl(i, ch) => {
+                let b = &mut r.hsl[i];
+                match ch {
+                    HslChannel::Hue => b.hue = v,
+                    HslChannel::Saturation => b.saturation = v,
+                    HslChannel::Luminance => b.luminance = v,
+                }
+            }
         }
         r
     }
@@ -147,16 +321,38 @@ impl EditorState {
     }
 
     pub fn reset(&mut self, s: Slider) {
+        let next = match s {
+            Slider::Temperature | Slider::Tint => {
+                let mut next = self.recipe.clone();
+                next.white_balance = WhiteBalance::AsShot;
+                next
+            }
+            _ => self.with_value(s, s.default_value()),
+        };
+        self.apply(next, true);
+    }
+
+    pub fn curve_points(&self, ch: CurveChannel) -> &[CurvePoint] {
+        ch.points(&self.recipe.tone_curve)
+    }
+
+    /// Replace one point curve. `begin_edit` as in [`EditorState::set`].
+    pub fn set_curve_points(&mut self, ch: CurveChannel, points: Vec<CurvePoint>, begin_edit: bool) {
         let mut next = self.recipe.clone();
-        match s {
-            Slider::Temperature | Slider::Tint => next.white_balance = WhiteBalance::AsShot,
-            Slider::Exposure => next.exposure = 0.0,
-            Slider::Contrast => next.contrast = 0.0,
-            Slider::Highlights => next.highlights = 0.0,
-            Slider::Shadows => next.shadows = 0.0,
-            Slider::Whites => next.whites = 0.0,
-            Slider::Blacks => next.blacks = 0.0,
-        }
+        *ch.points_mut(&mut next.tone_curve) = points;
+        self.apply(next, begin_edit);
+    }
+
+    /// Reset one point curve to a straight line.
+    pub fn reset_curve(&mut self, ch: CurveChannel) {
+        let linear = ch.points(&ToneCurve::default()).clone();
+        self.set_curve_points(ch, linear, true);
+    }
+
+    /// Reset the whole color mixer.
+    pub fn reset_hsl(&mut self) {
+        let mut next = self.recipe.clone();
+        next.hsl = EditRecipe::default().hsl;
         self.apply(next, true);
     }
 
@@ -206,6 +402,110 @@ impl EditorState {
             self.revision += 1;
         }
     }
+}
+
+fn curve_value(c: &ToneCurve, p: CurveParam) -> f32 {
+    match p {
+        CurveParam::Highlights => c.highlights,
+        CurveParam::Lights => c.lights,
+        CurveParam::Darks => c.darks,
+        CurveParam::Shadows => c.shadows,
+        CurveParam::SplitShadows => c.split_shadows,
+        CurveParam::SplitMidtones => c.split_midtones,
+        CurveParam::SplitHighlights => c.split_highlights,
+    }
+}
+
+fn curve_field(c: &mut ToneCurve, p: CurveParam) -> &mut f32 {
+    match p {
+        CurveParam::Highlights => &mut c.highlights,
+        CurveParam::Lights => &mut c.lights,
+        CurveParam::Darks => &mut c.darks,
+        CurveParam::Shadows => &mut c.shadows,
+        CurveParam::SplitShadows => &mut c.split_shadows,
+        CurveParam::SplitMidtones => &mut c.split_midtones,
+        CurveParam::SplitHighlights => &mut c.split_highlights,
+    }
+}
+
+/// How close (in curve units, 0..255) two points may get on the x axis.
+const MIN_POINT_GAP: f32 = 2.0;
+
+/// Add a point to a curve, keeping the points sorted by x. Returns the new points and the
+/// index of the added point. A click right on top of an existing point selects it instead.
+pub fn add_curve_point(points: &[CurvePoint], x: f32, y: f32) -> (Vec<CurvePoint>, usize) {
+    let (x, y) = (x.clamp(0.0, 255.0), y.clamp(0.0, 255.0));
+    if let Some(i) = points.iter().position(|p| (p.x - x).abs() < MIN_POINT_GAP) {
+        return (points.to_vec(), i);
+    }
+    let i = points.partition_point(|p| p.x < x);
+    let mut v = points.to_vec();
+    v.insert(i, CurvePoint { x, y });
+    (v, i)
+}
+
+/// Move point `i`. Points keep their order: x stays between the neighbours. The first and last
+/// points move only up and down.
+pub fn move_curve_point(points: &[CurvePoint], i: usize, x: f32, y: f32) -> Vec<CurvePoint> {
+    let mut v = points.to_vec();
+    let Some(p) = v.get(i).copied() else { return v };
+    let last = v.len() - 1;
+    let x = if i == 0 || i == last {
+        p.x
+    } else {
+        x.clamp(v[i - 1].x + MIN_POINT_GAP, v[i + 1].x - MIN_POINT_GAP)
+    };
+    v[i] = CurvePoint {
+        x,
+        y: y.clamp(0.0, 255.0),
+    };
+    v
+}
+
+/// Remove point `i`. The first and last points stay.
+pub fn remove_curve_point(points: &[CurvePoint], i: usize) -> Vec<CurvePoint> {
+    let mut v = points.to_vec();
+    if i > 0 && i + 1 < v.len() {
+        v.remove(i);
+    }
+    v
+}
+
+/// The point within `radius` (curve units) of (x, y), nearest first.
+pub fn nearest_curve_point(points: &[CurvePoint], x: f32, y: f32, radius: f32) -> Option<usize> {
+    points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (i, (p.x - x).hypot(p.y - y)))
+        .filter(|(_, d)| *d <= radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// The curve to draw in the editor for one channel, as 256 output values (0..255). The RGB view
+/// includes the parametric sliders, because they shape the same master curve.
+pub fn curve_display(curve: &ToneCurve, ch: CurveChannel) -> Vec<f32> {
+    let mut only = ToneCurve::default();
+    match ch {
+        CurveChannel::Rgb => {
+            only = ToneCurve {
+                red: only.red,
+                green: only.green,
+                blue: only.blue,
+                ..curve.clone()
+            }
+        }
+        _ => *ch.points_mut(&mut only) = ch.points(curve).clone(),
+    }
+    let c = match ch {
+        CurveChannel::Green => 1,
+        CurveChannel::Blue => 2,
+        _ => 0,
+    };
+    rawlab_core::curve::bake(&only)
+        .iter()
+        .map(|e| e[c] * 255.0)
+        .collect()
 }
 
 /// Size in pixels of the preview texture: the image fitted inside the view, never larger than
@@ -269,7 +569,7 @@ mod tests {
 
     #[test]
     fn every_slider_sets_and_resets() {
-        for sl in Slider::ALL {
+        for sl in Slider::every() {
             let mut s = state();
             let (lo, hi) = sl.range();
             let target = lo + (hi - lo) * 0.75;
@@ -361,5 +661,130 @@ mod tests {
         std::fs::write(dir.join("DSC01234.jpg"), b"x").unwrap();
         assert_eq!(default_export_path(&raw), dir.join("DSC01234-1.jpg"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn slider_lists_cover_every_control_once() {
+        let all = Slider::every();
+        assert_eq!(all.len(), 8 + 2 + 4 + 3 + 24);
+        for (i, a) in all.iter().enumerate() {
+            assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
+        }
+    }
+
+    #[test]
+    fn presence_and_mixer_sliders_map_to_the_recipe() {
+        let mut s = state();
+        s.set(Slider::Vibrance, 40.0, true);
+        s.set(Slider::Saturation, -20.0, true);
+        s.set(Slider::Hsl(1, HslChannel::Hue), 15.0, true);
+        s.set(Slider::Hsl(5, HslChannel::Luminance), -30.0, true);
+        s.set(Slider::Curve(CurveParam::Lights), 25.0, true);
+        s.set(Slider::Curve(CurveParam::SplitMidtones), 60.0, true);
+        let r = s.recipe();
+        assert_eq!((r.vibrance, r.saturation), (40.0, -20.0));
+        assert_eq!(r.hsl[1].hue, 15.0);
+        assert_eq!(r.hsl[5].luminance, -30.0);
+        assert_eq!(r.hsl[5].hue, 0.0);
+        assert_eq!(r.tone_curve.lights, 25.0);
+        assert_eq!(r.tone_curve.split_midtones, 60.0);
+        assert_eq!(Slider::Hsl(4, HslChannel::Saturation).label(), "Aqua");
+    }
+
+    #[test]
+    fn split_sliders_reset_to_their_defaults() {
+        let mut s = state();
+        let sl = Slider::Curve(CurveParam::SplitHighlights);
+        s.set(sl, 80.0, true);
+        s.reset(sl);
+        assert_eq!(s.value(sl), 75.0);
+        assert_eq!(sl.range(), limits::SPLIT);
+    }
+
+    #[test]
+    fn reset_color_mixer_clears_every_range() {
+        let mut s = state();
+        s.set(Slider::Hsl(0, HslChannel::Hue), 50.0, true);
+        s.set(Slider::Hsl(7, HslChannel::Saturation), -50.0, true);
+        s.reset_hsl();
+        assert_eq!(s.recipe().hsl, EditRecipe::default().hsl);
+        s.undo();
+        assert_eq!(s.value(Slider::Hsl(7, HslChannel::Saturation)), -50.0);
+    }
+
+    fn pts(v: &[(f32, f32)]) -> Vec<CurvePoint> {
+        v.iter().map(|&(x, y)| CurvePoint { x, y }).collect()
+    }
+
+    #[test]
+    fn curve_points_add_in_order_and_select_existing() {
+        let line = pts(&[(0.0, 0.0), (255.0, 255.0)]);
+        let (v, i) = add_curve_point(&line, 128.0, 150.0);
+        assert_eq!(i, 1);
+        assert_eq!(v, pts(&[(0.0, 0.0), (128.0, 150.0), (255.0, 255.0)]));
+        let (v2, i2) = add_curve_point(&v, 129.0, 20.0);
+        assert_eq!((v2, i2), (v.clone(), 1));
+        let (v3, _) = add_curve_point(&v, 400.0, -9.0);
+        assert_eq!(v3.len(), 3, "x=255 is taken by the end point");
+    }
+
+    #[test]
+    fn curve_points_move_within_neighbours_and_ends_stay_put() {
+        let v = pts(&[(0.0, 0.0), (100.0, 100.0), (200.0, 200.0), (255.0, 255.0)]);
+        let m = move_curve_point(&v, 1, 250.0, 300.0);
+        assert_eq!(m[1], CurvePoint { x: 198.0, y: 255.0 });
+        let m = move_curve_point(&v, 0, 50.0, 30.0);
+        assert_eq!(m[0], CurvePoint { x: 0.0, y: 30.0 });
+        assert_eq!(move_curve_point(&v, 9, 1.0, 1.0), v);
+    }
+
+    #[test]
+    fn curve_end_points_cannot_be_removed() {
+        let v = pts(&[(0.0, 0.0), (100.0, 120.0), (255.0, 255.0)]);
+        assert_eq!(remove_curve_point(&v, 1).len(), 2);
+        assert_eq!(remove_curve_point(&v, 0), v);
+        assert_eq!(remove_curve_point(&v, 2), v);
+    }
+
+    #[test]
+    fn nearest_curve_point_respects_radius() {
+        let v = pts(&[(0.0, 0.0), (100.0, 120.0), (255.0, 255.0)]);
+        assert_eq!(nearest_curve_point(&v, 104.0, 118.0, 8.0), Some(1));
+        assert_eq!(nearest_curve_point(&v, 150.0, 150.0, 8.0), None);
+    }
+
+    #[test]
+    fn curve_edits_are_undoable_and_reset_to_a_line() {
+        let mut s = state();
+        let (v, i) = add_curve_point(s.curve_points(CurveChannel::Red), 128.0, 160.0);
+        s.set_curve_points(CurveChannel::Red, v.clone(), true);
+        s.set_curve_points(CurveChannel::Red, move_curve_point(&v, i, 128.0, 170.0), false);
+        assert_eq!(s.curve_points(CurveChannel::Red)[1].y, 170.0);
+        assert_eq!(s.curve_points(CurveChannel::Rgb).len(), 2);
+        s.undo();
+        assert_eq!(
+            s.curve_points(CurveChannel::Red).len(),
+            2,
+            "one drag is one undo step"
+        );
+        s.redo();
+        s.reset_curve(CurveChannel::Red);
+        assert_eq!(s.recipe().tone_curve, ToneCurve::default());
+    }
+
+    #[test]
+    fn curve_display_shows_the_selected_channel() {
+        let c = ToneCurve {
+            blue: pts(&[(0.0, 0.0), (128.0, 180.0), (255.0, 255.0)]),
+            lights: 50.0,
+            ..Default::default()
+        };
+        let blue = curve_display(&c, CurveChannel::Blue);
+        let red = curve_display(&c, CurveChannel::Red);
+        let rgb = curve_display(&c, CurveChannel::Rgb);
+        assert_eq!(blue.len(), 256);
+        assert!(blue[128] > 170.0);
+        assert!((red[128] - 128.0).abs() < 0.5, "red view ignores other curves");
+        assert!(rgb[160] > 162.0, "RGB view includes the parametric sliders");
     }
 }

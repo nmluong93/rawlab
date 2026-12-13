@@ -354,7 +354,7 @@ fn export_ignores_previews_rendered_at_the_same_time() {
 
     std::thread::scope(|s| {
         let exporter = s.spawn(|| {
-            (0..5)
+            (0..20)
                 .map(|_| {
                     g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &export_params)
                         .unwrap()
@@ -362,12 +362,176 @@ fn export_ignores_previews_rendered_at_the_same_time() {
                 })
                 .collect::<Vec<_>>()
         });
+        // Like the app, which renders at most one preview per displayed frame, each preview is
+        // finished before the next starts. Submitting previews in a tight loop with no wait
+        // queues hundreds of command buffers; on macOS CI's virtual GPU that made the export
+        // read back all zeros, every attempt, while the flood lasted.
         while !exporter.is_finished() {
-            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+            let done =
+                g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+            g.h.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(done),
+                    timeout: None,
+                })
+                .unwrap();
         }
         for px in exporter.join().unwrap() {
             let d = max_diff(&px, &expected);
             assert!(d <= 2, "export picked up preview settings: differs by {d}/255");
         }
     });
+}
+
+#[test]
+fn vibrance_and_saturation_match_cpu() {
+    let frame = gradient_frame(64, 48);
+    for (vibrance, saturation) in [
+        (60.0, 0.0),
+        (-80.0, 0.0),
+        (0.0, 45.0),
+        (0.0, -100.0),
+        (40.0, -30.0),
+    ] {
+        assert_matches_cpu(
+            &frame,
+            &EditRecipe {
+                vibrance,
+                saturation,
+                ..Default::default()
+            },
+        );
+    }
+}
+
+#[test]
+fn color_mixer_matches_cpu() {
+    let frame = gradient_frame(64, 48);
+    // Every range at once, with hue, saturation and luminance pulling different ways.
+    let mut r = EditRecipe::default();
+    for (i, b) in r.hsl.iter_mut().enumerate() {
+        let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+        *b = rawlab_core::HslBand {
+            hue: 70.0 * s,
+            saturation: -50.0 * s,
+            luminance: 40.0 * s,
+        };
+    }
+    assert_matches_cpu(&frame, &r);
+    // A single range at full strength.
+    let mut r = EditRecipe::default();
+    r.hsl[5] = rawlab_core::HslBand {
+        hue: -100.0,
+        saturation: 100.0,
+        luminance: -100.0,
+    };
+    assert_matches_cpu(&frame, &r);
+}
+
+#[test]
+fn tone_curve_matches_cpu() {
+    use rawlab_core::CurvePoint as P;
+    let frame = gradient_frame(64, 48);
+    let mut r = EditRecipe::default();
+    r.tone_curve.point = vec![
+        P { x: 0.0, y: 12.0 },
+        P { x: 70.0, y: 50.0 },
+        P { x: 190.0, y: 215.0 },
+        P { x: 255.0, y: 245.0 },
+    ];
+    r.tone_curve.red = vec![
+        P { x: 0.0, y: 0.0 },
+        P { x: 128.0, y: 140.0 },
+        P { x: 255.0, y: 255.0 },
+    ];
+    r.tone_curve.blue = vec![
+        P { x: 0.0, y: 0.0 },
+        P { x: 128.0, y: 112.0 },
+        P { x: 255.0, y: 255.0 },
+    ];
+    assert_matches_cpu(&frame, &r);
+    let mut r = EditRecipe::default();
+    r.tone_curve.shadows = 60.0;
+    r.tone_curve.darks = -30.0;
+    r.tone_curve.lights = 40.0;
+    r.tone_curve.highlights = -70.0;
+    r.tone_curve.split_midtones = 40.0;
+    assert_matches_cpu(&frame, &r);
+}
+
+#[test]
+fn all_new_controls_together_match_cpu() {
+    let frame = gradient_frame(80, 52);
+    let mut r = EditRecipe {
+        exposure: 0.4,
+        contrast: 25.0,
+        shadows: 30.0,
+        vibrance: 35.0,
+        saturation: 10.0,
+        ..Default::default()
+    };
+    r.hsl[2].hue = -40.0;
+    r.hsl[4].saturation = 60.0;
+    r.tone_curve.lights = 30.0;
+    assert_matches_cpu(&frame, &r);
+}
+
+#[test]
+fn unfinished_readback_is_retried_then_reported() {
+    // Needs no GPU: the retry logic around the export readback.
+    let good = vec![10, 20, 30, 255, 40, 50, 60, 255];
+    let unfinished = vec![0u8; 8];
+    assert!(readback_is_complete(&good));
+    assert!(!readback_is_complete(&unfinished));
+    assert!(!readback_is_complete(&[1, 2, 3, 255, 1, 2, 3, 254]));
+
+    let mut calls = 0;
+    let r = retry_incomplete(|| {
+        calls += 1;
+        Ok((
+            2,
+            1,
+            if calls < 3 {
+                unfinished.clone()
+            } else {
+                good.clone()
+            },
+        ))
+    });
+    assert_eq!(r.unwrap().2, good, "a later complete attempt is used");
+    assert_eq!(calls, 3);
+
+    let mut calls = 0;
+    let r = retry_incomplete(|| {
+        calls += 1;
+        Ok((2, 1, unfinished.clone()))
+    });
+    assert!(
+        matches!(r, Err(GpuError::Readback(_))),
+        "never writes an unfinished image"
+    );
+    assert_eq!(calls, EXPORT_ATTEMPTS);
+
+    let mut calls = 0;
+    let r = retry_incomplete(|| {
+        calls += 1;
+        Err(GpuError::Readback("lost".into()))
+    });
+    assert!(r.is_err());
+    assert_eq!(calls, 1, "real errors are not retried");
+}
+
+#[test]
+fn develop_output_is_opaque() {
+    // The export's unfinished-readback check relies on every rendered pixel having alpha 1.
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(64, 40);
+    let recipe = EditRecipe {
+        exposure: 3.0,
+        contrast: 100.0,
+        shadows: -100.0,
+        ..Default::default()
+    };
+    let (_, _, px) = render_gpu(g, &frame, &recipe);
+    assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 }
