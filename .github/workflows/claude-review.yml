@@ -24,7 +24,13 @@ env:
 
 jobs:
   review:
-    if: github.event.pull_request.draft == false
+    # The repository is public. Only review pull requests opened from a branch of this
+    # repository by its owner or a collaborator. Fork pull requests get no secrets anyway, but
+    # this keeps strangers' PRs from starting a review job at all.
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: CLAUDE_CODE_OAUTH_TOKEN
@@ -78,9 +84,9 @@ jobs:
           # sets that variable to an empty string for Claude Code. To use an API key instead,
           # replace this line with: anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Full output while the reviewer is being set up, so a failure shows its real error.
-          # The repository is private; turn this off once reviews run reliably.
-          show_full_output: true
+          # Off: the repository is public, so run logs are readable by anyone, and full output
+          # would print every tool call and result into them.
+          show_full_output: false
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
