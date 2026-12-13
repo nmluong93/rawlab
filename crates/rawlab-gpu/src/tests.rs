@@ -391,19 +391,11 @@ fn export_ignores_previews_rendered_at_the_same_time() {
                 })
                 .collect::<Vec<_>>()
         });
-        // Like the app, which renders at most one preview per displayed frame, each preview is
-        // finished before the next starts. Submitting previews in a tight loop with no wait
-        // queues hundreds of command buffers; on macOS CI's virtual GPU that made the export
-        // read back all zeros, every attempt, while the flood lasted.
+        // Previews in a tight loop with no waiting: the engine itself must keep the GPU queue
+        // short (MAX_PREVIEWS_IN_FLIGHT), or the export reads back zeros (issue 8).
         while !exporter.is_finished() {
-            let done =
-                g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
-            g.h.device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: Some(done),
-                    timeout: None,
-                })
-                .unwrap();
+            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+            assert!(g.p.previews_in_flight() <= MAX_PREVIEWS_IN_FLIGHT);
         }
         for (n, px) in exporter.join().unwrap().iter().enumerate() {
             let d = max_diff(px, &expected);
@@ -658,19 +650,9 @@ fn export_builds_guides_while_previews_render() {
                 .unwrap()
                 .2
         });
-        // Like the app, which renders at most one preview per displayed frame, each preview is
-        // finished before the next starts. Submitting previews in a tight loop with no wait
-        // queues hundreds of command buffers; on macOS CI's virtual GPU that made the export
-        // read back all zeros, every attempt, while the flood lasted.
+        // Unpaced on purpose: the engine keeps the GPU queue short (issue 8).
         while !exporter.is_finished() {
-            let done =
-                g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
-            g.h.device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: Some(done),
-                    timeout: None,
-                })
-                .unwrap();
+            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
         }
         let d = max_diff(&exporter.join().unwrap(), &expected);
         assert!(d <= 2, "export with freshly built guides differs by {d}/255");
@@ -858,4 +840,20 @@ fn prepare_guides_builds_them_ahead_of_the_first_local_render() {
         .render_full_rgba(&img, &DevelopParams::resolve(&frame, &r))
         .unwrap();
     assert!(max_diff(&px, &render_cpu(&frame, &r).pixels) <= 2);
+}
+
+#[test]
+fn preview_renders_never_queue_more_than_the_limit() {
+    let Some(g) = gpu() else { return };
+    // A private pipeline set, so other tests' previews do not share the counter.
+    let p = Pipelines::new(&g.h.device);
+    let frame = gradient_frame(64, 40);
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &p, &frame).unwrap();
+    let params = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let target = create_output_texture(&g.h.device, 64, 40);
+    for _ in 0..200 {
+        p.render(&g.h.device, &g.h.queue, &img, &params, &target);
+        assert!(p.previews_in_flight() <= MAX_PREVIEWS_IN_FLIGHT);
+    }
+    assert_eq!(p.previews_in_flight(), MAX_PREVIEWS_IN_FLIGHT);
 }
