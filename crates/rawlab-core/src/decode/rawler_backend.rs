@@ -1,0 +1,166 @@
+//! The pure-Rust decoder backed by the `rawler` crate.
+
+use std::path::Path;
+
+use crate::color::Mat3;
+use crate::lens::{PhotoLens, read_sony_profile};
+
+use super::{DecodeError, Orientation, RawDecoder, RawFrame, Samples, SensorImage, build_frame};
+
+/// Pure-Rust decoder backed by the `rawler` crate.
+pub struct RawlerDecoder;
+
+impl RawDecoder for RawlerDecoder {
+    fn name(&self) -> &'static str {
+        "rawler"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &[
+            "arw", "sr2", "srf", "cr2", "cr3", "nef", "raf", "rw2", "orf", "pef", "dng",
+        ]
+    }
+
+    fn decode_file(&self, path: &Path) -> Result<RawFrame, DecodeError> {
+        if !path.exists() {
+            return Err(DecodeError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                path.display().to_string(),
+            )));
+        }
+        let source = rawler::rawsource::RawSource::new(path)?;
+        // A malformed file must give an error, never take the app down: rawler can panic on
+        // some corrupt inputs, so contain that here.
+        let decoded = std::panic::catch_unwind(|| {
+            rawler::decode(&source, &rawler::decoders::RawDecodeParams::default())
+        })
+        .map_err(|_| DecodeError::Corrupt("the decoder failed on this file".into()))?;
+        let img = decoded.map_err(|e| match e {
+            rawler::RawlerError::Unsupported { .. } => DecodeError::Unsupported(e.to_string()),
+            other => DecodeError::Corrupt(other.to_string()),
+        })?;
+        // Lens facts are optional: a file whose metadata cannot be read still opens.
+        let lens =
+            std::panic::catch_unwind(|| lens_from_rawler(&source, &img.clean_make)).unwrap_or_default();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame_from_rawler(img, lens)))
+            .map_err(|_| DecodeError::Corrupt("the decoder failed on this file".into()))?
+    }
+}
+
+/// Lens facts from rawler's EXIF reading, plus Sony's embedded correction data.
+fn lens_from_rawler(source: &rawler::rawsource::RawSource, make: &str) -> PhotoLens {
+    static LOADER: std::sync::OnceLock<rawler::RawLoader> = std::sync::OnceLock::new();
+    let loader = LOADER.get_or_init(rawler::RawLoader::new);
+    let params = rawler::decoders::RawDecodeParams::default();
+    let exif = loader
+        .get_decoder(source)
+        .and_then(|d| d.raw_metadata(source, &params))
+        .map(|m| m.exif)
+        .unwrap_or_default();
+    let positive = |v: Option<f32>| v.filter(|x| x.is_finite() && *x > 0.0);
+    PhotoLens {
+        // Only Sony writes these tags.
+        embedded: make
+            .eq_ignore_ascii_case("sony")
+            .then(|| read_sony_profile(source.buf()))
+            .flatten(),
+        lens_model: exif
+            .lens_model
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty()),
+        focal_mm: positive(exif.focal_length.map(|r| r.as_f32())),
+        f_number: positive(exif.fnumber.map(|r| r.as_f32())),
+        ..Default::default()
+    }
+}
+
+fn frame_from_rawler(img: rawler::RawImage, lens: PhotoLens) -> Result<RawFrame, DecodeError> {
+    use rawler::rawimage::{RawImageData, RawPhotometricInterpretation};
+
+    let cfa = match &img.photometric {
+        RawPhotometricInterpretation::Cfa(cfg) => cfg.cfa.clone(),
+        _ => {
+            return Err(DecodeError::Unsupported(
+                "only Bayer-sensor RAW files are supported in this version".into(),
+            ));
+        }
+    };
+    if img.cpp != 1 || cfa.width != 2 || cfa.height != 2 {
+        return Err(DecodeError::Unsupported(format!(
+            "sensor pattern {} ({}x{}) is not a 2x2 Bayer pattern; X-Trans and similar sensors \
+             arrive with the LibRaw backend",
+            cfa.name, cfa.width, cfa.height
+        )));
+    }
+    let tile = |f: &dyn Fn(usize, usize) -> usize| [f(0, 0), f(1, 0), f(0, 1), f(1, 1)];
+    let cfa_colors = tile(&|x, y| cfa.color_at(y, x)).map(|c| c.min(255) as u8);
+    let bl = img.blacklevel.as_bayer_array();
+    let black = if img.blacklevel.levels.len() == 1 {
+        [bl[0]; 4]
+    } else {
+        bl
+    };
+    let white = img
+        .whitelevel
+        .as_bayer_array()
+        .iter()
+        .cloned()
+        .fold(0.0f32, f32::max);
+    let crop = img
+        .crop_area
+        .or(img.active_area)
+        .map(|r| (r.p.x, r.p.y, r.d.w, r.d.h));
+    let samples = match &img.data {
+        RawImageData::Integer(v) => Samples::Integer(v),
+        RawImageData::Float(v) => Samples::Float(v),
+    };
+    build_frame(SensorImage {
+        make: img.clean_make.clone(),
+        model: img.clean_model.clone(),
+        width: img.width,
+        height: img.height,
+        cfa: cfa_colors,
+        black,
+        white,
+        wb_coeffs: img.wb_coeffs,
+        xyz_to_cam: pick_color_matrix(&img),
+        orientation: map_orientation(img.orientation),
+        crop,
+        lens,
+        samples,
+    })
+}
+
+fn pick_color_matrix(img: &rawler::RawImage) -> Mat3 {
+    use rawler::imgop::xyz::Illuminant;
+    let flat = img
+        .color_matrix
+        .get(&Illuminant::D65)
+        .or_else(|| img.color_matrix.values().next())
+        .filter(|m| m.len() >= 9);
+    if let Some(m) = flat {
+        return [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]];
+    }
+    let m = img.xyz_to_cam;
+    let mat = [m[0], m[1], m[2]];
+    if mat.iter().flatten().any(|v| *v != 0.0) {
+        mat
+    } else {
+        // Unknown camera matrix: treat the camera as sRGB so the image is at least viewable.
+        crate::color::invert3(&crate::color::SRGB_TO_XYZ).unwrap_or(crate::color::IDENTITY)
+    }
+}
+
+fn map_orientation(o: rawler::decoders::Orientation) -> Orientation {
+    use rawler::decoders::Orientation as R;
+    match o {
+        R::HorizontalFlip => Orientation::FlipHorizontal,
+        R::Rotate180 => Orientation::Rotate180,
+        R::VerticalFlip => Orientation::FlipVertical,
+        R::Transpose => Orientation::Transpose,
+        R::Rotate90 => Orientation::Rotate90,
+        R::Transverse => Orientation::Transverse,
+        R::Rotate270 => Orientation::Rotate270,
+        R::Normal | R::Unknown => Orientation::Normal,
+    }
+}

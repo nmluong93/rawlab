@@ -5,7 +5,9 @@
 use std::sync::OnceLock;
 
 use rawlab_core::synthetic::{flat_frame, gradient_frame};
-use rawlab_core::{DevelopParams, EditRecipe, Orientation, RawFrame, WhiteBalance, render_cpu};
+use rawlab_core::{
+    DevelopParams, EditRecipe, LensCorrection, LensProfile, Orientation, RawFrame, WhiteBalance, render_cpu,
+};
 
 use super::*;
 use crate::device::Headless;
@@ -579,6 +581,125 @@ fn local_controls_follow_orientation() {
             },
         );
     }
+}
+
+/// A smooth but detailed frame with Sony-style lens data: barrel distortion, red and blue CA
+/// and a stop of vignetting toward the corners.
+fn lens_frame(w: u32, h: u32) -> RawFrame {
+    let mut f = rawlab_core::synthetic::pattern_frame(w, h, |x, y| {
+        let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+        // Fine enough that a pixel of misplaced red or blue shows clearly.
+        let wave = 0.5 + 0.3 * (u * w as f32 / 5.0).sin() * (v * h as f32 / 7.0).cos();
+        [0.2 + 0.5 * u * wave, 0.15 + 0.6 * wave, 0.1 + 0.5 * v * wave]
+    });
+    f.lens.embedded = LensProfile::from_sony(
+        &[5, 0, -150, -400, -700, -900],
+        Some(&[10, 0, 8000, 16000, 24000, 30000, 0, -8000, -16000, -24000, -30000]),
+        Some(&[5, 0, 3000, 6000, 8192, 9500]),
+    );
+    f.lens.auto_ca = Some([1.012, 0.990]);
+    f
+}
+
+#[test]
+fn lens_corrections_match_cpu() {
+    let frame = lens_frame(160, 112);
+    let lens = |l: LensCorrection| EditRecipe {
+        lens: l,
+        ..Default::default()
+    };
+    for l in [
+        LensCorrection {
+            profile: true,
+            ..Default::default()
+        },
+        LensCorrection {
+            remove_ca: true,
+            ..Default::default()
+        },
+        LensCorrection {
+            profile: true,
+            remove_ca: true,
+            profile_distortion: 200.0,
+            profile_vignetting: 50.0,
+            ..Default::default()
+        },
+        LensCorrection {
+            distortion: 80.0,
+            ..Default::default()
+        },
+        LensCorrection {
+            distortion: -100.0,
+            vignetting: 60.0,
+            vignette_midpoint: 20.0,
+            ..Default::default()
+        },
+        LensCorrection {
+            vignetting: -100.0,
+            ..Default::default()
+        },
+    ] {
+        assert_matches_cpu(&frame, &lens(l));
+    }
+}
+
+#[test]
+fn measured_ca_correction_matches_cpu_without_a_profile() {
+    let mut frame = lens_frame(80, 60);
+    frame.lens.embedded = None;
+    let r = EditRecipe {
+        lens: LensCorrection {
+            remove_ca: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_matches_cpu(&frame, &r);
+}
+
+#[test]
+fn lens_corrections_follow_orientation_and_mix_with_local_controls() {
+    let mut frame = lens_frame(72, 48);
+    for o in [
+        Orientation::Rotate90,
+        Orientation::Rotate180,
+        Orientation::Transverse,
+    ] {
+        frame.orientation = o;
+        let r = EditRecipe {
+            exposure: 0.3,
+            clarity: 60.0,
+            dehaze: 30.0,
+            lens: LensCorrection {
+                profile: true,
+                remove_ca: true,
+                vignetting: 30.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_matches_cpu(&frame, &r);
+    }
+}
+
+#[test]
+fn lens_corrections_change_the_picture() {
+    let Some(g) = gpu() else { return };
+    let frame = lens_frame(96, 64);
+    let base = render_gpu(g, &frame, &EditRecipe::default()).2;
+    let r = EditRecipe {
+        lens: LensCorrection {
+            profile: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let px = render_gpu(g, &frame, &r).2;
+    let changed = px.iter().zip(&base).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+    assert!(changed > px.len() / 10, "only {changed} values changed");
+    // Vignetting correction brightens the corners more than the centre.
+    let at = |px: &[u8], x: usize, y: usize| px[(y * 96 + x) * 4 + 1] as i32;
+    assert!(at(&px, 1, 1) - at(&base, 1, 1) > at(&px, 48, 32) - at(&base, 48, 32));
 }
 
 #[test]

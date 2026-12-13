@@ -1,6 +1,6 @@
 // Pass 2, on every change: all per-pixel adjustments fused in one shader.
-// Process version 1. Must match rawlab_core::develop::{develop_pixel, tone_v1, adjust_color}
-// and rawlab_core::curve::apply.
+// Process version 1. Must match rawlab_core::develop::{develop_pixel, tone_v1, adjust_color,
+// lens_map} and rawlab_core::curve::apply.
 
 struct DevelopParams {
     wb: vec4<f32>,
@@ -18,6 +18,13 @@ struct DevelopParams {
     local: vec4<f32>,
     // Color mixer per range: hue shift (radians), saturation, luminance, unused
     hsl: array<vec4<f32>, 8>,
+    // Lens corrections: aspect x, aspect y (offset from centre in uv -> radius), on (0/1),
+    // chromatic aberration on (0/1: red and blue read from their own positions)
+    lens_info: vec4<f32>,
+    // By output radius 0..1: read radius ratio for r, g, b; manual vignetting gain
+    lens_remap: array<vec4<f32>, 64>,
+    // By source radius 0..1, four entries per row: profile vignetting gain
+    lens_vignette: array<vec4<f32>, 16>,
     // Tone curve table: r, g, b, unused for 256 input levels
     curve: array<vec4<f32>, 256>,
 };
@@ -247,6 +254,31 @@ fn apply_local(rgb_in: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     return rgb;
 }
 
+// Lens table lookups, linear between entries, radius clamped to 0..1.
+// Must match rawlab_core::develop::lens::lookup.
+fn lens_index(r: f32) -> vec2<f32> {
+    let x = clamp(r, 0.0, 1.0) * 63.0;
+    let i = min(floor(x), 62.0);
+    return vec2<f32>(i, x - i);
+}
+
+fn lens_remap(r: f32) -> vec4<f32> {
+    let k = lens_index(r);
+    let i = u32(k.x);
+    return P.lens_remap[i] + (P.lens_remap[i + 1u] - P.lens_remap[i]) * k.y;
+}
+
+fn lens_vignette_at(i: u32) -> f32 {
+    return P.lens_vignette[i / 4u][i % 4u];
+}
+
+fn lens_vignette(r: f32) -> f32 {
+    let k = lens_index(r);
+    let i = u32(k.x);
+    let a = lens_vignette_at(i);
+    return a + (lens_vignette_at(i + 1u) - a) * k.y;
+}
+
 fn srgb_encode(x: f32) -> f32 {
     let c = clamp(x, 0.0, 1.0);
     if (c <= 0.0031308) {
@@ -261,12 +293,31 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         dot(P.orient[0].xyz, vec3<f32>(uv, 1.0)),
         dot(P.orient[1].xyz, vec3<f32>(uv, 1.0)),
     );
-    let cam = textureSampleLevel(base, samp, src_uv, P.tone_b.z).rgb;
+    var cam: vec3<f32>;
+    var gain = 1.0;
+    var guide_uv = src_uv;
+    if (P.lens_info.z > 0.5) {
+        // Lens corrections: read each channel from its corrected position.
+        // Must match rawlab_core::develop::lens_map.
+        let d = src_uv - 0.5;
+        let r = length(d * P.lens_info.xy);
+        let t = lens_remap(r);
+        let uv_g = 0.5 + d * t.y;
+        cam = textureSampleLevel(base, samp, uv_g, P.tone_b.z).rgb;
+        if (P.lens_info.w > 0.5) {
+            cam.x = textureSampleLevel(base, samp, 0.5 + d * t.x, P.tone_b.z).r;
+            cam.z = textureSampleLevel(base, samp, 0.5 + d * t.z, P.tone_b.z).b;
+        }
+        gain = t.w * lens_vignette(r * t.y);
+        guide_uv = uv_g;
+    } else {
+        cam = textureSampleLevel(base, samp, src_uv, P.tone_b.z).rgb;
+    }
 
     let balanced = min(cam * P.wb.xyz, vec3<f32>(1.0));
-    var rgb = max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0)) * P.tone_a.x;
+    var rgb = max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0)) * P.tone_a.x * gain;
     if (P.local.w > 0.5) {
-        rgb = apply_local(rgb, cam, src_uv);
+        rgb = apply_local(rgb, cam, guide_uv);
     }
 
     let l = dot(rgb, LUMA);

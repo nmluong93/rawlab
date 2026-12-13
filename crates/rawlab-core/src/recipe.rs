@@ -108,6 +108,50 @@ pub struct HslBand {
     pub luminance: f32,
 }
 
+/// A lens profile picked by hand from the bundled lensfun list, by maker and model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileLens {
+    pub maker: String,
+    pub model: String,
+}
+
+/// The Lens Corrections panel. Profile amounts are 0..200 (100 applies the profile as
+/// measured), manual sliders -100..+100, the vignette midpoint 0..100.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LensCorrection {
+    /// Enable Profile Corrections: correct distortion and vignetting from a lens profile.
+    pub profile: bool,
+    /// The profile picked by hand; `None` uses the lens data in the file, or the lensfun
+    /// profile matched to the lens named in the file.
+    pub profile_lens: Option<ProfileLens>,
+    pub profile_distortion: f32,
+    pub profile_vignetting: f32,
+    /// Remove Chromatic Aberration: line up red and blue with green (lateral color fringes).
+    pub remove_ca: bool,
+    /// Manual distortion; positive straightens barrel distortion, negative pincushion.
+    pub distortion: f32,
+    /// Manual vignetting; positive brightens the corners, negative darkens them.
+    pub vignetting: f32,
+    /// How far from the corners manual vignetting reaches; lower reaches further in.
+    pub vignette_midpoint: f32,
+}
+
+impl Default for LensCorrection {
+    fn default() -> Self {
+        Self {
+            profile: false,
+            profile_lens: None,
+            profile_distortion: 100.0,
+            profile_vignetting: 100.0,
+            remove_ca: false,
+            distortion: 0.0,
+            vignetting: 0.0,
+            vignette_midpoint: 50.0,
+        }
+    }
+}
+
 /// All Develop settings for one photo. Ranges match the familiar Lightroom sliders so
 /// presets and catalogs map one to one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -138,6 +182,7 @@ pub struct EditRecipe {
     /// Color mixer, one entry per range in [`HSL_BANDS`] order.
     pub hsl: [HslBand; 8],
     pub tone_curve: ToneCurve,
+    pub lens: LensCorrection,
 }
 
 impl Default for EditRecipe {
@@ -158,6 +203,7 @@ impl Default for EditRecipe {
             saturation: 0.0,
             hsl: [HslBand::default(); 8],
             tone_curve: ToneCurve::default(),
+            lens: LensCorrection::default(),
         }
     }
 }
@@ -172,6 +218,10 @@ pub mod limits {
     pub const SPLIT: (f32, f32) = (5.0, 95.0);
     /// Point curve axes.
     pub const CURVE: (f32, f32) = (0.0, 255.0);
+    /// Lens profile amounts (percent of the profile).
+    pub const LENS_AMOUNT: (f32, f32) = (0.0, 200.0);
+    /// Manual vignette midpoint.
+    pub const MIDPOINT: (f32, f32) = (0.0, 100.0);
 }
 
 /// Why a stored recipe cannot be used.
@@ -254,6 +304,21 @@ impl EditRecipe {
                     red: pts(&c.red),
                     green: pts(&c.green),
                     blue: pts(&c.blue),
+                }
+            },
+            lens: {
+                let l = &self.lens;
+                let d = LensCorrection::default();
+                let amount = |v: f32, neutral: f32| clamp_or(v, limits::LENS_AMOUNT, neutral);
+                LensCorrection {
+                    profile: l.profile,
+                    profile_lens: l.profile_lens.clone(),
+                    profile_distortion: amount(l.profile_distortion, d.profile_distortion),
+                    profile_vignetting: amount(l.profile_vignetting, d.profile_vignetting),
+                    remove_ca: l.remove_ca,
+                    distortion: t(l.distortion),
+                    vignetting: t(l.vignetting),
+                    vignette_midpoint: clamp_or(l.vignette_midpoint, limits::MIDPOINT, d.vignette_midpoint),
                 }
             },
         }
@@ -387,6 +452,44 @@ mod tests {
         assert_eq!(c.hsl[7].hue, -100.0);
         assert_eq!(c.tone_curve.split_shadows, limits::SPLIT.0);
         assert_eq!(c.tone_curve.point[0], CurvePoint { x: 0.0, y: 255.0 });
+    }
+
+    #[test]
+    fn lens_corrections_roundtrip_default_and_clamp() {
+        let mut r = EditRecipe {
+            lens: LensCorrection {
+                profile: true,
+                profile_lens: Some(ProfileLens {
+                    maker: "Sony".into(),
+                    model: "FE 28-70mm f/3.5-5.6 OSS".into(),
+                }),
+                profile_distortion: 150.0,
+                profile_vignetting: 0.0,
+                remove_ca: true,
+                distortion: -20.0,
+                vignetting: 35.0,
+                vignette_midpoint: 70.0,
+            },
+            ..Default::default()
+        };
+        assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
+
+        // Recipes from before lens corrections load with everything off.
+        let old = EditRecipe::from_json(r#"{"process_version": 1, "exposure": 0.5}"#).unwrap();
+        assert_eq!(old.lens, LensCorrection::default());
+        assert!(!old.lens.profile && !old.lens.remove_ca);
+        // A partial lens object keeps the other defaults.
+        let partial = EditRecipe::from_json(r#"{"lens": {"profile": true}}"#).unwrap();
+        assert_eq!(partial.lens.profile_distortion, 100.0);
+        assert_eq!(partial.lens.vignette_midpoint, 50.0);
+
+        r.lens.profile_distortion = 500.0;
+        r.lens.distortion = -300.0;
+        r.lens.vignette_midpoint = f32::NAN;
+        let c = r.clamped();
+        assert_eq!(c.lens.profile_distortion, limits::LENS_AMOUNT.1);
+        assert_eq!(c.lens.distortion, -100.0);
+        assert_eq!(c.lens.vignette_midpoint, 50.0);
     }
 
     #[test]

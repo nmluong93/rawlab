@@ -27,6 +27,21 @@ cargo run --release -p rawlab-gpu --example bench -- DSC01234.ARW
 
 Put your own RAW files in `test-images/` (git-ignored) to run the real-file tests.
 
+## Lens corrections
+
+The Lens Corrections panel works like Lightroom's: Enable Profile Corrections (distortion and
+vignetting, with amounts), Remove Chromatic Aberration, a lens profile picker, and Manual
+Distortion, Vignetting and Midpoint sliders. Profiles come from, in order: a lens picked by
+hand, the correction data Sony writes into every ARW, or the lensfun profile matched to the
+lens named in the file. Remove Chromatic Aberration uses the profile's data, or a measurement
+of the red and blue fringes made when the photo opens.
+
+## Licenses
+
+rawlab is MIT licensed. The bundled lens profiles in `crates/rawlab-core/data/lensfun/` are
+converted from the [lensfun](https://github.com/lensfun/lensfun) database and are licensed
+CC BY-SA 3.0; see `crates/rawlab-core/data/lensfun/LICENSE.md`.
+
 ## Layout
 
 | Crate | Role |

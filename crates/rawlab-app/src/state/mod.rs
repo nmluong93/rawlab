@@ -5,11 +5,13 @@
 //! - `curve_edit`: point curve editing.
 //! - `export_dialog`: export dialog choices and messages.
 //! - `files`: export naming, Open dialog formats, preview sizing.
+//! - `lens`: what the Lens Corrections panel says about the profile in use.
 
 mod curve_edit;
 mod editor;
 mod export_dialog;
 mod files;
+mod lens;
 mod slider;
 
 pub use curve_edit::{
@@ -21,6 +23,7 @@ pub use export_dialog::{
     ResizeKind, can_start_export, dialog_stays_open, export_status, export_summary, set_resize,
 };
 pub use files::{default_export_path, open_dialog_extensions, preview_size};
+pub use lens::{lens_summary, picker_maker};
 pub use slider::{CurveChannel, HslChannel, Slider};
 
 #[cfg(test)]
