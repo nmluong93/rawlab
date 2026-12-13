@@ -458,3 +458,18 @@ fn unfinished_readback_is_retried_then_reported() {
     assert!(r.is_err());
     assert_eq!(calls, 1, "real errors are not retried");
 }
+
+#[test]
+fn develop_output_is_opaque() {
+    // The export's unfinished-readback check relies on every rendered pixel having alpha 1.
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(64, 40);
+    let recipe = EditRecipe {
+        exposure: 3.0,
+        contrast: 100.0,
+        shadows: -100.0,
+        ..Default::default()
+    };
+    let (_, _, px) = render_gpu(g, &frame, &recipe);
+    assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+}

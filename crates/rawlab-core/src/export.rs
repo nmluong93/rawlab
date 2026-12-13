@@ -108,13 +108,14 @@ pub fn output_size(src: (u32, u32), resize: Resize, dont_enlarge: bool) -> (u32,
     let (long, short) = (w.max(h), w.min(h));
     let scale = match resize {
         Resize::None => 1.0,
-        Resize::WidthHeight { width, height } => (width as f64 / w).min(height as f64 / h),
+        // Pixel sizes of 0 act as 1, so a bad value gives a tiny file, never a full-size one.
+        Resize::WidthHeight { width, height } => (width.max(1) as f64 / w).min(height.max(1) as f64 / h),
         Resize::Dimensions { long: a, short: b } => {
-            let (a, b) = (a.max(b) as f64, a.min(b) as f64);
+            let (a, b) = (a.max(b).max(1) as f64, a.min(b).max(1) as f64);
             (a / long).min(b / short)
         }
-        Resize::LongEdge(n) => n as f64 / long,
-        Resize::ShortEdge(n) => n as f64 / short,
+        Resize::LongEdge(n) => n.max(1) as f64 / long,
+        Resize::ShortEdge(n) => n.max(1) as f64 / short,
         Resize::Megapixels(mp) => (clamp_to(mp, &MEGAPIXELS_RANGE) * 1e6 / (w * h)).sqrt(),
         Resize::Percentage(p) => clamp_to(p, &PERCENTAGE_RANGE) / 100.0,
     };
@@ -347,6 +348,28 @@ mod tests {
         assert_eq!(output_size(src, Resize::LongEdge(3000), true), (1200, 800));
         assert_eq!(output_size(src, Resize::LongEdge(2400), false), (2400, 1600));
         assert_eq!(output_size(src, Resize::LongEdge(1), true), (1, 1));
+    }
+
+    #[test]
+    fn zero_pixel_sizes_give_the_smallest_image_not_full_size() {
+        let src = (1200, 800);
+        for r in [
+            Resize::LongEdge(0),
+            Resize::ShortEdge(0),
+            Resize::WidthHeight {
+                width: 0,
+                height: 500,
+            },
+            Resize::WidthHeight {
+                width: 500,
+                height: 0,
+            },
+            Resize::Dimensions { long: 0, short: 0 },
+            Resize::Dimensions { long: 900, short: 0 },
+        ] {
+            let (w, h) = output_size(src, r, true);
+            assert!(w <= 2 && h <= 2, "{r:?} gave {w}x{h}");
+        }
     }
 
     #[test]
