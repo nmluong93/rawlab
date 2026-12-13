@@ -54,9 +54,10 @@ crates/
                   readback (export), uniforms (WGSL layouts), device
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; develop: open photo, preview,
-                  export; library: catalog, import, grid; thumbnails; save: autosave), jobs (background
-                  work), state/ (testable logic: slider, editor, curve_edit, export_dialog,
-                  files, library, thumb_cache), ui/ (panels and widgets)
+                  export; library: catalog, import, grid; thumbnails; save: autosave),
+                  jobs (background work), state/ (testable logic: slider, editor,
+                  curve_edit, export_dialog, files, library, thumb_cache), ui/ (panels and
+                  widgets)
 ```
 
 - **Layers depend downward only:** app -> gpu -> core. `rawlab-core` has no GPU or UI deps.

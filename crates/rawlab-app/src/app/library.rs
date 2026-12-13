@@ -172,7 +172,11 @@ impl RawlabApp {
         }
         // A recipe that cannot be read (made by a newer rawlab) is never opened, so it is never
         // saved over.
-        match catalog.recipe(id) {
+        let saved = match self.pending_recipe(id) {
+            Some(recipe) => Ok(recipe),
+            None => catalog.recipe(id),
+        };
+        match saved {
             Ok(recipe) => self.open(
                 OpenRequest {
                     path,
@@ -247,6 +251,7 @@ impl RawlabApp {
         if self.photo.as_ref().is_some_and(|p| p.id == Some(id)) {
             self.photo = None;
         }
+        self.pending_saves.remove(&id);
         match catalog.remove(id) {
             Ok(()) => self.status = "Removed from the catalog; the original file was not touched.".into(),
             Err(e) => self.status = format!("Could not remove the photo: {e}"),
