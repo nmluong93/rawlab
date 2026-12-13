@@ -1,0 +1,176 @@
+//! Library logic: which module is showing, the photo list and selection, where the catalog
+//! lives, grid layout, when edits are saved, and import messages.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rawlab_core::catalog::ImportReport;
+use rawlab_core::{CatalogPhoto, PhotoId};
+
+/// The two modules, as in Lightroom: browse the catalog, or edit one photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Module {
+    #[default]
+    Library,
+    Develop,
+}
+
+/// Catalog file name inside the rawlab folder.
+const CATALOG_FILE: &str = "rawlab-catalog.db";
+
+/// Default catalog location for a user whose home folder is `home`: `~/Pictures/rawlab/`.
+pub fn default_catalog_path(home: &Path) -> PathBuf {
+    home.join("Pictures").join("rawlab").join(CATALOG_FILE)
+}
+
+/// The photos in the catalog, which originals are missing, and the selection.
+#[derive(Debug, Default)]
+pub struct LibraryState {
+    photos: Vec<CatalogPhoto>,
+    missing: HashSet<PhotoId>,
+    selected: Option<PhotoId>,
+}
+
+impl LibraryState {
+    /// Replace the list (after an import or removal). `exists` tells whether an original is
+    /// still on disk; it is asked once per photo here, not on every frame. The selection is kept
+    /// when the photo is still listed.
+    pub fn set_photos(&mut self, photos: Vec<CatalogPhoto>, exists: impl Fn(&Path) -> bool) {
+        self.missing = photos.iter().filter(|p| !exists(&p.path)).map(|p| p.id).collect();
+        self.photos = photos;
+        if self.selected.is_some_and(|id| self.photo(id).is_none()) {
+            self.selected = None;
+        }
+    }
+
+    pub fn photos(&self) -> &[CatalogPhoto] {
+        &self.photos
+    }
+
+    pub fn photo(&self, id: PhotoId) -> Option<&CatalogPhoto> {
+        self.photos.iter().find(|p| p.id == id)
+    }
+
+    pub fn is_missing(&self, id: PhotoId) -> bool {
+        self.missing.contains(&id)
+    }
+
+    pub fn selected(&self) -> Option<PhotoId> {
+        self.selected
+    }
+
+    pub fn select(&mut self, id: Option<PhotoId>) {
+        self.selected = id.filter(|id| self.photo(*id).is_some());
+    }
+
+    /// The photo `step` places after (or before, when negative) `from` in the grid order,
+    /// stopping at the ends. With nothing to start from, the first photo.
+    pub fn neighbor(&self, from: Option<PhotoId>, step: isize) -> Option<PhotoId> {
+        let last = self.photos.len().checked_sub(1)?;
+        let Some(i) = from.and_then(|id| self.photos.iter().position(|p| p.id == id)) else {
+            return self.photos.first().map(|p| p.id);
+        };
+        let j = i.saturating_add_signed(step).min(last);
+        Some(self.photos[j].id)
+    }
+
+    /// Record whether a photo has saved edits (after an autosave), so the grid badge updates
+    /// without reloading the list.
+    pub fn set_edited(&mut self, id: PhotoId, edited: bool) {
+        if let Some(p) = self.photos.iter_mut().find(|p| p.id == id) {
+            p.edited = edited;
+        }
+    }
+
+    /// Record that a photo now has a stored thumbnail.
+    pub fn set_has_thumbnail(&mut self, id: PhotoId) {
+        if let Some(p) = self.photos.iter_mut().find(|p| p.id == id) {
+            p.has_thumbnail = true;
+        }
+    }
+}
+
+/// Grid cell size in points, thumbnail plus the file name below it.
+pub const GRID_CELL: (f32, f32) = (176.0, 196.0);
+
+/// How many grid columns fit in `width` points (at least one).
+pub fn grid_columns(width: f32, cell_width: f32) -> usize {
+    if !(width.is_finite() && cell_width > 0.0) {
+        return 1;
+    }
+    ((width / cell_width).floor() as usize).max(1)
+}
+
+/// How long after the last change the recipe is saved: long enough that a slider drag is
+/// saved once, at its end, short enough that a crash loses almost nothing.
+pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// Tracks the open photo's recipe revision against the one last saved to the catalog.
+#[derive(Debug, Clone, Copy)]
+pub struct Autosave {
+    saved: u64,
+    seen: u64,
+    changed_at: Instant,
+}
+
+impl Autosave {
+    /// For a photo just opened at `revision` (already in the catalog).
+    pub fn new(revision: u64, now: Instant) -> Self {
+        Self {
+            saved: revision,
+            seen: revision,
+            changed_at: now,
+        }
+    }
+
+    /// Note the editor's current revision; a new one restarts the delay.
+    pub fn observe(&mut self, revision: u64, now: Instant) {
+        if revision != self.seen {
+            self.seen = revision;
+            self.changed_at = now;
+        }
+    }
+
+    /// True when there are edits not saved yet.
+    pub fn dirty(&self) -> bool {
+        self.seen != self.saved
+    }
+
+    /// Time left until a save is due: `Some(ZERO)` means save now, `None` that nothing is
+    /// waiting.
+    pub fn due_in(&self, now: Instant) -> Option<Duration> {
+        self.dirty()
+            .then(|| AUTOSAVE_DELAY.saturating_sub(now.saturating_duration_since(self.changed_at)))
+    }
+
+    /// The revision last observed (what a save now would store).
+    pub fn revision(&self) -> u64 {
+        self.seen
+    }
+
+    pub fn mark_saved(&mut self, revision: u64) {
+        self.saved = revision;
+    }
+}
+
+/// Status line after an import.
+pub fn import_status(report: &ImportReport) -> String {
+    let existing = report.photos.len() - report.added;
+    let mut parts = vec![format!(
+        "Imported {} photo{}",
+        report.added,
+        if report.added == 1 { "" } else { "s" }
+    )];
+    if existing > 0 {
+        parts.push(format!("{existing} already in the catalog"));
+    }
+    if let Some((path, why)) = report.failed.first() {
+        let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        parts.push(match report.failed.len() {
+            1 => format!("could not import {name}: {why}"),
+            n => format!("{n} could not be imported (first: {name}: {why})"),
+        });
+    }
+    parts.join(" · ")
+}

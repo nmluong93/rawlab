@@ -20,6 +20,20 @@ pub enum Orientation {
 }
 
 impl Orientation {
+    /// The orientation for an EXIF Orientation tag value (1..8); anything else is upright.
+    pub fn from_exif(v: u16) -> Self {
+        match v {
+            2 => Self::FlipHorizontal,
+            3 => Self::Rotate180,
+            4 => Self::FlipVertical,
+            5 => Self::Transpose,
+            6 => Self::Rotate90,
+            7 => Self::Transverse,
+            8 => Self::Rotate270,
+            _ => Self::Normal,
+        }
+    }
+
     /// True when the displayed image has width and height swapped.
     pub fn swaps_axes(self) -> bool {
         matches!(

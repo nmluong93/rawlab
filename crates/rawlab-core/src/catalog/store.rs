@@ -1,0 +1,254 @@
+//! [`Catalog`]: the SQLite file and every read and write of it.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::recipe::{EditRecipe, RecipeError};
+
+use super::schema::migrate;
+
+/// Why a catalog operation failed.
+#[derive(Debug, thiserror::Error)]
+pub enum CatalogError {
+    #[error("catalog database error: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("could not create the catalog folder: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("this catalog was made by a newer version of rawlab (schema {0}); update rawlab to open it")]
+    NewerVersion(u32),
+    #[error("file paths that are not valid UTF-8 cannot be stored yet: {0}")]
+    NonUtf8Path(String),
+    #[error("thumbnail: {0}")]
+    Thumbnail(String),
+    #[error("the saved edits cannot be read: {0}")]
+    Recipe(#[from] RecipeError),
+    #[error("photo {0} is not in the catalog")]
+    NotFound(i64),
+}
+
+/// A photo's row id in the catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PhotoId(pub i64);
+
+/// One photo as the library lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CatalogPhoto {
+    pub id: PhotoId,
+    /// Absolute path of the original.
+    pub path: PathBuf,
+    pub file_name: String,
+    pub camera: Option<String>,
+    pub lens: Option<String>,
+    /// Capture time as the camera wrote it (`YYYY:MM:DD HH:MM:SS`).
+    pub captured: Option<String>,
+    /// True when the photo has edits saved (a recipe other than the default).
+    pub edited: bool,
+    pub has_thumbnail: bool,
+}
+
+/// What import knows about a photo it adds.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NewPhoto {
+    /// Absolute path of the original; [`super::import_files`] passes it canonicalized, so the
+    /// same file is never added twice under two spellings.
+    pub path: PathBuf,
+    pub file_size: u64,
+    pub camera: Option<String>,
+    pub lens: Option<String>,
+    pub captured: Option<String>,
+}
+
+/// An open catalog. Each thread opens its own (SQLite connections are not shared); the file is
+/// in WAL mode, so a background import and the UI can use it at the same time.
+pub struct Catalog {
+    conn: Connection,
+}
+
+const PHOTO_COLUMNS: &str = "p.id, p.path, p.file_name, p.camera, p.lens, p.captured_at, \
+     p.recipe IS NOT NULL, EXISTS (SELECT 1 FROM thumbnails t WHERE t.photo_id = p.id)";
+
+impl Catalog {
+    /// Open the catalog at `path`, creating it (and its folder) when it does not exist yet, and
+    /// upgrading an older one.
+    pub fn open(path: &Path) -> Result<Self, CatalogError> {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        let conn = Connection::open(path)?;
+        // WAL lets readers and one writer work at once; the UI reads while import writes.
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
+        // In WAL mode this is still safe against corruption, and commits skip an fsync each.
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        Self::setup(conn)
+    }
+
+    /// A catalog that lives in memory only (tests).
+    pub fn open_in_memory() -> Result<Self, CatalogError> {
+        Self::setup(Connection::open_in_memory()?)
+    }
+
+    fn setup(mut conn: Connection) -> Result<Self, CatalogError> {
+        conn.pragma_update(None, "foreign_keys", true)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        migrate(&mut conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Every photo, oldest capture first (photos without a capture time last), then by name.
+    pub fn photos(&self) -> Result<Vec<CatalogPhoto>, CatalogError> {
+        let sql = format!(
+            "SELECT {PHOTO_COLUMNS} FROM photos p \
+             ORDER BY p.captured_at IS NULL, p.captured_at, p.file_name, p.id"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], photo_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// One photo.
+    pub fn photo(&self, id: PhotoId) -> Result<CatalogPhoto, CatalogError> {
+        let sql = format!("SELECT {PHOTO_COLUMNS} FROM photos p WHERE p.id = ?1");
+        self.conn
+            .query_row(&sql, [id.0], photo_from_row)
+            .optional()?
+            .ok_or(CatalogError::NotFound(id.0))
+    }
+
+    /// The photo whose original is at `path` (exactly as stored), if it is in the catalog.
+    pub fn find(&self, path: &Path) -> Result<Option<PhotoId>, CatalogError> {
+        Ok(self
+            .conn
+            .query_row("SELECT id FROM photos WHERE path = ?1", [path_text(path)?], |r| {
+                r.get(0).map(PhotoId)
+            })
+            .optional()?)
+    }
+
+    /// Add a photo with its thumbnail (JPEG bytes). A photo whose path is already in the
+    /// catalog is left as it is. Returns its id and whether it was added now.
+    pub fn add(
+        &mut self,
+        photo: &NewPhoto,
+        thumbnail: Option<&[u8]>,
+    ) -> Result<(PhotoId, bool), CatalogError> {
+        let path = path_text(&photo.path)?;
+        let file_name = photo
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string());
+        let tx = self.conn.transaction()?;
+        let added = tx.execute(
+            "INSERT INTO photos (path, file_name, file_size, camera, lens, captured_at, imported_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (path) DO NOTHING",
+            params![
+                path,
+                file_name,
+                photo.file_size as i64,
+                photo.camera,
+                photo.lens,
+                photo.captured,
+                unix_now()
+            ],
+        )? == 1;
+        let id = PhotoId(tx.query_row("SELECT id FROM photos WHERE path = ?1", [path], |r| r.get(0))?);
+        if added && let Some(jpeg) = thumbnail {
+            tx.execute(
+                "INSERT INTO thumbnails (photo_id, jpeg) VALUES (?1, ?2)",
+                params![id.0, jpeg],
+            )?;
+        }
+        tx.commit()?;
+        Ok((id, added))
+    }
+
+    /// The photo's saved edits; the default recipe when it was never edited. A recipe saved by
+    /// a newer build is an error, so it is never rendered (or saved over) with the wrong math.
+    pub fn recipe(&self, id: PhotoId) -> Result<EditRecipe, CatalogError> {
+        let json: Option<String> = self
+            .conn
+            .query_row("SELECT recipe FROM photos WHERE id = ?1", [id.0], |r| r.get(0))
+            .optional()?
+            .ok_or(CatalogError::NotFound(id.0))?;
+        match json {
+            Some(j) => Ok(EditRecipe::from_json(&j)?),
+            None => Ok(EditRecipe::default()),
+        }
+    }
+
+    /// Save the photo's edits. The default recipe is stored as "not edited".
+    pub fn save_recipe(&self, id: PhotoId, recipe: &EditRecipe) -> Result<(), CatalogError> {
+        let json = (*recipe != EditRecipe::default()).then(|| recipe.to_json());
+        let n = self.conn.execute(
+            "UPDATE photos SET recipe = ?1, edited_at = ?2 WHERE id = ?3",
+            params![json, unix_now(), id.0],
+        )?;
+        if n == 0 {
+            return Err(CatalogError::NotFound(id.0));
+        }
+        Ok(())
+    }
+
+    /// The stored thumbnail (JPEG bytes), if there is one.
+    pub fn thumbnail(&self, id: PhotoId) -> Result<Option<Vec<u8>>, CatalogError> {
+        Ok(self
+            .conn
+            .query_row("SELECT jpeg FROM thumbnails WHERE photo_id = ?1", [id.0], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Replace the photo's thumbnail (JPEG bytes).
+    pub fn set_thumbnail(&self, id: PhotoId, jpeg: &[u8]) -> Result<(), CatalogError> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO thumbnails (photo_id, jpeg) VALUES (?1, ?2)",
+                params![id.0, jpeg],
+            )
+            .map_err(|e| match e {
+                // The photo row is gone (removed meanwhile): the foreign key refuses the insert.
+                rusqlite::Error::SqliteFailure(f, _)
+                    if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+                {
+                    CatalogError::NotFound(id.0)
+                }
+                other => other.into(),
+            })?;
+        Ok(())
+    }
+
+    /// Remove a photo from the catalog, with its edits and thumbnail. The original file is
+    /// not touched.
+    pub fn remove(&self, id: PhotoId) -> Result<(), CatalogError> {
+        self.conn.execute("DELETE FROM photos WHERE id = ?1", [id.0])?;
+        Ok(())
+    }
+}
+
+fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPhoto> {
+    Ok(CatalogPhoto {
+        id: PhotoId(r.get(0)?),
+        path: PathBuf::from(r.get::<_, String>(1)?),
+        file_name: r.get(2)?,
+        camera: r.get(3)?,
+        lens: r.get(4)?,
+        captured: r.get(5)?,
+        edited: r.get(6)?,
+        has_thumbnail: r.get(7)?,
+    })
+}
+
+fn path_text(path: &Path) -> Result<&str, CatalogError> {
+    path.to_str()
+        .ok_or_else(|| CatalogError::NonUtf8Path(path.display().to_string()))
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}

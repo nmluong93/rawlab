@@ -5,7 +5,10 @@ use std::path::Path;
 use crate::color::Mat3;
 use crate::lens::{PhotoLens, lens_name, read_sony_profile};
 
-use super::{DecodeError, Orientation, RawDecoder, RawFrame, Samples, SensorImage, build_frame};
+use super::{
+    DecodeError, Orientation, PhotoSummary, PreviewImage, RawDecoder, RawFrame, Samples, SensorImage,
+    build_frame,
+};
 
 /// Pure-Rust decoder backed by the `rawler` crate.
 pub struct RawlerDecoder;
@@ -45,14 +48,69 @@ impl RawDecoder for RawlerDecoder {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame_from_rawler(img, lens)))
             .map_err(|_| DecodeError::Corrupt("the decoder failed on this file".into()))?
     }
+
+    fn read_summary(&self, path: &Path) -> Result<PhotoSummary, DecodeError> {
+        let source = rawler::rawsource::RawSource::new(path)?;
+        std::panic::catch_unwind(|| summary_from_rawler(&source))
+            .map_err(|_| DecodeError::Corrupt("the decoder failed on this file".into()))?
+    }
+}
+
+/// The shared rawler loader (camera definitions are parsed once).
+fn loader() -> &'static rawler::RawLoader {
+    static LOADER: std::sync::OnceLock<rawler::RawLoader> = std::sync::OnceLock::new();
+    LOADER.get_or_init(rawler::RawLoader::new)
+}
+
+/// Metadata and the embedded preview. Only the file's container is parsed; the sensor data is
+/// not decompressed.
+fn summary_from_rawler(source: &rawler::rawsource::RawSource) -> Result<PhotoSummary, DecodeError> {
+    let params = rawler::decoders::RawDecodeParams::default();
+    let decoder = loader().get_decoder(source).map_err(|e| match e {
+        rawler::RawlerError::Unsupported { .. } => DecodeError::Unsupported(e.to_string()),
+        other => DecodeError::Corrupt(other.to_string()),
+    })?;
+    // Metadata and preview are both optional: a file without them still imports.
+    let meta = decoder.raw_metadata(source, &params).ok();
+    let preview = decoder
+        .preview_image(source, &params)
+        .ok()
+        .flatten()
+        .or_else(|| decoder.thumbnail_image(source, &params).ok().flatten())
+        .map(|img| {
+            let rgb = img.to_rgb8();
+            PreviewImage {
+                width: rgb.width(),
+                height: rgb.height(),
+                rgb: rgb.into_raw(),
+            }
+        })
+        .filter(|p| p.width > 0 && p.height > 0);
+    let text = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let Some(meta) = meta else {
+        return Ok(PhotoSummary {
+            preview,
+            ..Default::default()
+        });
+    };
+    Ok(PhotoSummary {
+        make: meta.make,
+        model: meta.model,
+        lens: text(meta.exif.lens_model),
+        captured: text(meta.exif.date_time_original.or(meta.exif.create_date)),
+        orientation: meta
+            .exif
+            .orientation
+            .map(Orientation::from_exif)
+            .unwrap_or_default(),
+        preview,
+    })
 }
 
 /// Lens facts from rawler's EXIF reading, plus Sony's embedded correction data.
 fn lens_from_rawler(source: &rawler::rawsource::RawSource, make: &str) -> PhotoLens {
-    static LOADER: std::sync::OnceLock<rawler::RawLoader> = std::sync::OnceLock::new();
-    let loader = LOADER.get_or_init(rawler::RawLoader::new);
     let params = rawler::decoders::RawDecodeParams::default();
-    let exif = loader
+    let exif = loader()
         .get_decoder(source)
         .and_then(|d| d.raw_metadata(source, &params))
         .map(|m| m.exif)
