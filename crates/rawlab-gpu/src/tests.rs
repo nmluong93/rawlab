@@ -362,8 +362,19 @@ fn export_ignores_previews_rendered_at_the_same_time() {
                 })
                 .collect::<Vec<_>>()
         });
+        // Like the app, which renders at most one preview per displayed frame, each preview is
+        // finished before the next starts. Submitting previews in a tight loop with no wait
+        // queues hundreds of command buffers; on macOS CI's virtual GPU that made the export
+        // read back all zeros, every attempt, while the flood lasted.
         while !exporter.is_finished() {
-            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+            let done =
+                g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+            g.h.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(done),
+                    timeout: None,
+                })
+                .unwrap();
         }
         for px in exporter.join().unwrap() {
             let d = max_diff(&px, &expected);
