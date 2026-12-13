@@ -15,13 +15,13 @@ jobs:
       - uses: taiki-e/install-action@nextest
       - name: Original test shape, 30 processes, next to the suite
         run: |
-          for i in $(seq 1 10); do
+          for i in $(seq 1 20); do
             cargo nextest run --workspace --run-ignored all --no-fail-fast --success-output immediate -E 'not test(decodes_sony_sample) and not test(readback_experiment) | test(readback_experiment_original)' 2>&1 | grep -E "EXPERIMENT|FAIL|panicked" || true
           done
       - name: Experiment in debug, alone
         run: cargo test -p rawlab-gpu readback_experiment -- --ignored --nocapture 2>&1 | grep EXPERIMENT || true
       - name: Experiment in debug, next to the whole suite in parallel (3 runs)
         run: |
-          for i in 1 2 3; do
+          for i in 1 2 3 4 5 6; do
             cargo nextest run --workspace --run-ignored all --no-fail-fast --success-output immediate 2>&1 | grep -E "EXPERIMENT|FAIL|panicked|differs" || true
           done

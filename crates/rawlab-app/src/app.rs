@@ -122,11 +122,22 @@ impl RawlabApp {
         });
     }
 
-    fn export(&mut self, ctx: &egui::Context) {
+    /// Ask where to save and start the export. Returns true when the export job started, so the
+    /// settings dialog can stay open after a cancelled save dialog or a size error.
+    fn export(&mut self, ctx: &egui::Context) -> bool {
         if !can_start_export(self.photo.is_some(), self.exporting.is_some()) {
-            return;
+            return false;
         }
-        let Some(photo) = &self.photo else { return };
+        let Some(photo) = &self.photo else { return false };
+        let settings = self.export_settings;
+        // Check the size first, so an impossible size fails before the save dialog or render.
+        let size = match export_size(photo.image.display_size(), &settings) {
+            Ok(size) => size,
+            Err(e) => {
+                self.status = format!("Export failed: {e}");
+                return false;
+            }
+        };
         let suggested = default_export_path(&photo.path);
         let Some(target) = rfd::FileDialog::new()
             .set_directory(suggested.parent().unwrap_or(Path::new(".")))
@@ -134,20 +145,11 @@ impl RawlabApp {
             .add_filter("JPEG", &["jpg", "jpeg"])
             .save_file()
         else {
-            return;
+            return false;
         };
         let params = DevelopParams::resolve(&photo.frame, photo.state.recipe());
         let image = photo.image.clone();
         let engine = self.engine.clone();
-        let settings = self.export_settings;
-        // Check the size before the render, so an impossible size fails at once.
-        let size = match export_size(image.display_size(), &settings) {
-            Ok(size) => size,
-            Err(e) => {
-                self.status = format!("Export failed: {e}");
-                return;
-            }
-        };
         self.exporting = Some(export_status(&file_name(&target), &settings));
         let tx = self.jobs.0.clone();
         let ctx = ctx.clone();
@@ -168,6 +170,7 @@ impl RawlabApp {
             let _ = tx.send(Job::Exported(r));
             ctx.request_repaint();
         });
+        true
     }
 
     /// The export settings window. Returns true when the user pressed Export.
@@ -277,7 +280,8 @@ impl RawlabApp {
                     }
                 });
             });
-        self.export_dialog = open && !go && !cancel;
+        // Pressing Export does not close the window yet: it closes once the export starts.
+        self.export_dialog = open && !cancel;
         go
     }
 
@@ -530,6 +534,13 @@ fn px_value(v: &mut u32) -> egui::DragValue<'_> {
     egui::DragValue::new(v).range(1..=65_535).suffix(" px")
 }
 
+/// Whether the export settings window stays open after Export was pressed. It closes only
+/// when the export started; a cancelled save dialog or a size error keeps it, with its settings,
+/// so the user can fix and retry.
+fn dialog_stays_open(open: bool, export_started: bool) -> bool {
+    open && !export_started
+}
+
 /// An export can start when a photo is open and no other export is still running. Two at
 /// once would race on the toolbar status and could both write the same file.
 fn can_start_export(photo_open: bool, exporting: bool) -> bool {
@@ -689,7 +700,8 @@ impl eframe::App for RawlabApp {
             });
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
         if self.export_dialog && self.export_dialog(&ctx) {
-            self.export(&ctx);
+            let started = self.export(&ctx);
+            self.export_dialog = dialog_stays_open(self.export_dialog, started);
         }
     }
 }
@@ -698,6 +710,16 @@ impl eframe::App for RawlabApp {
 mod tests {
     use super::*;
     use crate::state::CurveChannel;
+
+    #[test]
+    fn export_window_closes_only_when_the_export_starts() {
+        assert!(!dialog_stays_open(true, true), "started: close");
+        assert!(
+            dialog_stays_open(true, false),
+            "save dialog cancelled or size error: stay"
+        );
+        assert!(!dialog_stays_open(false, false), "already closed stays closed");
+    }
 
     #[test]
     fn second_export_waits_for_the_first() {

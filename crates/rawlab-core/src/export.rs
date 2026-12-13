@@ -222,8 +222,29 @@ pub fn write_jpeg_with_settings(
         return Err(ExportError::WouldOverwriteRaw(path.display().to_string()));
     }
     let (bytes, q) = encode_with_settings(width, height, pixels, layout, settings)?;
-    std::fs::write(path, bytes)?;
+    write_replacing(path, &bytes)?;
     Ok(q)
+}
+
+/// Write `bytes` to `path` through a temporary file next to it, then rename it into place. If
+/// the write fails part way (a full disk), a file already at `path` is left as it was.
+fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 const RAW_EXTENSIONS: &[&str] = &[
@@ -499,6 +520,48 @@ mod tests {
         write_jpeg_with_settings(&path, 4, 4, &[50u8; 48], PixelLayout::Rgb8, &s).unwrap();
         assert_eq!(&std::fs::read(&path).unwrap()[..2], &[0xFF, 0xD8]);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn writes_replace_the_old_file_and_leave_no_temp_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "rawlab-replace-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("photo.jpg");
+        std::fs::write(&path, b"old").unwrap();
+        write_replacing(&path, b"new contents").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new contents");
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            names,
+            vec![std::ffi::OsString::from("photo.jpg")],
+            "no temp file left"
+        );
+
+        // A failed write (here: the target is a directory, so the rename fails) keeps what was
+        // there and cleans up its temp file.
+        let blocked = dir.join("blocked.jpg");
+        std::fs::create_dir_all(blocked.join("inside")).unwrap();
+        assert!(write_replacing(&blocked, b"x").is_err());
+        assert!(blocked.join("inside").is_dir(), "existing target untouched");
+        let leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
