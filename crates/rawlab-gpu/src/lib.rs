@@ -383,10 +383,11 @@ impl Pipelines {
 const EXPORT_ATTEMPTS: usize = 3;
 
 /// The develop shader writes alpha 1 to every pixel, so a readback with any other alpha did
-/// not get the finished render. On macOS CI's virtual GPU, an export rendered while another
+/// not get the finished render. If the shader ever writes other alpha values, this check must
+/// change with it; `develop_output_is_opaque` fails first to point here. On macOS CI's virtual GPU, an export rendered while another
 /// thread kept submitting previews now and then read back all zeros, as if the readback had
 /// been mapped before the GPU wrote it. The cause is outside rawlab (not proven which layer);
-/// this check makes sure such a result is never written to a file.
+/// this check makes sure such a result is never written to a file. Tracked in issue 8.
 fn readback_is_complete(rgba: &[u8]) -> bool {
     rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
 }
@@ -395,11 +396,15 @@ fn readback_is_complete(rgba: &[u8]) -> bool {
 fn retry_incomplete(
     mut render: impl FnMut() -> Result<(u32, u32, Vec<u8>), GpuError>,
 ) -> Result<(u32, u32, Vec<u8>), GpuError> {
-    for _ in 0..EXPORT_ATTEMPTS {
+    for attempt in 1..=EXPORT_ATTEMPTS {
         let (w, h, px) = render()?;
         if readback_is_complete(&px) {
             return Ok((w, h, px));
         }
+        log::warn!(
+            "export readback {attempt} of {EXPORT_ATTEMPTS} came back unfinished ({w}x{h}); \
+             see rawlab issue 8"
+        );
     }
     Err(GpuError::Readback(format!(
         "the GPU returned an unfinished image {EXPORT_ATTEMPTS} times"
