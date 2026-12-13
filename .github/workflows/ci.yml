@@ -3,10 +3,22 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
+
+# A new push to a pull request cancels the run still going for the old commit. Runs on main are
+# never cancelled, so every merge gets a full result and saves the build cache.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
+  # Line tables keep file:line in panics and backtraces but drop the rest of the debug info.
+  # That roughly halves the target directory, which is what the cache has to download.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   test:
@@ -21,7 +33,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Only main saves the cache. Pull requests restore main's cache but do not upload their
+      # own 1 GB copy, which kept pushing main's cache out of the 10 GB repository limit.
+      # The shared key lets the Claude review workflow reuse the Linux cache (same env above).
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-${{ runner.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Software GPU for GPU tests (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-x11-0
@@ -34,8 +52,9 @@ jobs:
       # state by accident, which plain `cargo test` threads can hide.
       - name: Tests (parallel)
         run: cargo nextest run --workspace --no-fail-fast
-      # Informational only: CI machines are not the M2 target (Linux uses a software GPU), so
-      # the numbers are printed for comparison but cannot fail the build. Budgets are checked
-      # by running the same benchmark on the Mac.
+      # Informational only, and only on macOS: the Linux runner uses a software GPU, so its
+      # numbers say nothing about the M2 target, and the thin-LTO release build cost about
+      # 75 s of the Linux job. Budgets are checked by running the same benchmark on the Mac.
       - name: Benchmark (synthetic 24 MP, informational)
+        if: runner.os == 'macOS'
         run: cargo run --release -p rawlab-gpu --example bench
