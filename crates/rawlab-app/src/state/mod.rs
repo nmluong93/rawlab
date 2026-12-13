@@ -1,0 +1,27 @@
+//! Editor state and UI logic that does not draw anything, so it can be unit tested.
+//!
+//! - `slider`: the Develop controls and the recipe field each one edits.
+//! - `editor`: the recipe being edited and its undo history.
+//! - `curve_edit`: point curve editing.
+//! - `export_dialog`: export dialog choices and messages.
+//! - `files`: export naming, Open dialog formats, preview sizing.
+
+mod curve_edit;
+mod editor;
+mod export_dialog;
+mod files;
+mod slider;
+
+pub use curve_edit::{
+    add_curve_point, curve_display, drag_move_begins_edit, move_curve_point, nearest_curve_point,
+    remove_curve_point,
+};
+pub use editor::EditorState;
+pub use export_dialog::{
+    ResizeKind, can_start_export, dialog_stays_open, export_status, export_summary, set_resize,
+};
+pub use files::{default_export_path, open_dialog_extensions, preview_size};
+pub use slider::{CurveChannel, HslChannel, Slider};
+
+#[cfg(test)]
+mod tests;

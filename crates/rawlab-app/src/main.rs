@@ -1,7 +1,9 @@
 //! rawlab desktop app.
 
 mod app;
+mod jobs;
 mod state;
+mod ui;
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -1,0 +1,381 @@
+//! Unit tests for the editor state and UI logic.
+
+use super::editor::MAX_UNDO;
+use super::slider::CurveParam;
+use super::*;
+use rawlab_core::export::{JpegSettings, Resize};
+use rawlab_core::recipe::limits;
+use rawlab_core::{CurvePoint, EditRecipe, ToneCurve, WhiteBalance};
+
+fn state() -> EditorState {
+    EditorState::new(5200.0, 4.0)
+}
+
+#[test]
+fn as_shot_values_show_until_changed() {
+    let s = state();
+    assert!(s.is_as_shot());
+    assert_eq!(s.value(Slider::Temperature), 5200.0);
+    assert_eq!(s.value(Slider::Tint), 4.0);
+}
+
+#[test]
+fn moving_temperature_keeps_as_shot_tint() {
+    let mut s = state();
+    s.set(Slider::Temperature, 3000.0, true);
+    assert_eq!(
+        s.recipe().white_balance,
+        WhiteBalance::Custom {
+            temperature: 3000.0,
+            tint: 4.0
+        }
+    );
+    s.set_as_shot();
+    assert!(s.is_as_shot());
+}
+
+#[test]
+fn every_slider_sets_and_resets() {
+    for sl in Slider::every() {
+        let mut s = state();
+        let (lo, hi) = sl.range();
+        let target = lo + (hi - lo) * 0.75;
+        s.set(sl, target, true);
+        assert_eq!(s.value(sl), target, "{sl:?}");
+        s.reset(sl);
+        assert_eq!(s.value(sl), state().value(sl), "{sl:?}");
+    }
+}
+
+#[test]
+fn values_are_clamped() {
+    let mut s = state();
+    s.set(Slider::Exposure, 12.0, true);
+    assert_eq!(s.value(Slider::Exposure), 5.0);
+    s.set(Slider::Shadows, -400.0, true);
+    assert_eq!(s.value(Slider::Shadows), -100.0);
+}
+
+#[test]
+fn one_drag_is_one_undo_step() {
+    let mut s = state();
+    s.set(Slider::Exposure, 0.1, true);
+    s.set(Slider::Exposure, 0.5, false);
+    s.set(Slider::Exposure, 1.0, false);
+    s.undo();
+    assert_eq!(s.value(Slider::Exposure), 0.0);
+    s.redo();
+    assert_eq!(s.value(Slider::Exposure), 1.0);
+}
+
+#[test]
+fn new_edit_clears_redo() {
+    let mut s = state();
+    s.set(Slider::Contrast, 10.0, true);
+    s.undo();
+    assert!(s.can_redo());
+    s.set(Slider::Shadows, 5.0, true);
+    assert!(!s.can_redo());
+}
+
+#[test]
+fn reset_all_is_undoable() {
+    let mut s = state();
+    s.set(Slider::Whites, 30.0, true);
+    s.reset_all();
+    assert_eq!(s.recipe(), &EditRecipe::default());
+    s.undo();
+    assert_eq!(s.value(Slider::Whites), 30.0);
+}
+
+#[test]
+fn unchanged_value_does_not_bump_revision() {
+    let mut s = state();
+    s.set(Slider::Blacks, 0.0, true);
+    assert_eq!(s.revision(), 0);
+    assert!(!s.can_undo());
+    s.set(Slider::Blacks, -10.0, true);
+    assert_eq!(s.revision(), 1);
+}
+
+#[test]
+fn undo_history_is_bounded() {
+    let mut s = state();
+    for i in 0..(MAX_UNDO + 50) {
+        s.set(Slider::Exposure, (i % 2) as f32, true);
+    }
+    let mut steps = 0;
+    while s.can_undo() {
+        s.undo();
+        steps += 1;
+    }
+    assert_eq!(steps, MAX_UNDO);
+}
+
+#[test]
+fn preview_fits_view_and_never_upscales() {
+    assert_eq!(preview_size((800.0, 600.0), 2.0, (6000, 4000)), (1600, 1067));
+    assert_eq!(preview_size((800.0, 600.0), 1.0, (400, 300)), (400, 300));
+    assert_eq!(preview_size((100.0, 400.0), 1.0, (4000, 6000)), (100, 150));
+}
+
+#[test]
+fn open_dialog_offers_decodable_formats_in_both_cases() {
+    let exts = open_dialog_extensions();
+    for e in ["arw", "ARW", "sr2", "cr3", "CR3", "nef", "dng", "DNG"] {
+        assert!(exts.iter().any(|x| x == e), "{e}");
+    }
+    assert_eq!(
+        exts.len(),
+        2 * rawlab_core::decode::default_decoder().extensions().len()
+    );
+}
+
+#[test]
+fn export_path_never_overwrites() {
+    let dir = std::env::temp_dir().join(format!("rawlab-export-path-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let raw = dir.join("DSC01234.ARW");
+    assert_eq!(default_export_path(&raw), dir.join("DSC01234.jpg"));
+    std::fs::write(dir.join("DSC01234.jpg"), b"x").unwrap();
+    assert_eq!(default_export_path(&raw), dir.join("DSC01234-1.jpg"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn slider_lists_cover_every_control_once() {
+    let all = Slider::every();
+    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24);
+    for (i, a) in all.iter().enumerate() {
+        assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
+    }
+}
+
+#[test]
+fn presence_and_mixer_sliders_map_to_the_recipe() {
+    let mut s = state();
+    s.set(Slider::Texture, 12.0, true);
+    s.set(Slider::Clarity, -35.0, true);
+    s.set(Slider::Dehaze, 60.0, true);
+    s.set(Slider::Vibrance, 40.0, true);
+    s.set(Slider::Saturation, -20.0, true);
+    s.set(Slider::Hsl(1, HslChannel::Hue), 15.0, true);
+    s.set(Slider::Hsl(5, HslChannel::Luminance), -30.0, true);
+    s.set(Slider::Curve(CurveParam::Lights), 25.0, true);
+    s.set(Slider::Curve(CurveParam::SplitMidtones), 60.0, true);
+    let r = s.recipe();
+    assert_eq!((r.vibrance, r.saturation), (40.0, -20.0));
+    assert_eq!((r.texture, r.clarity, r.dehaze), (12.0, -35.0, 60.0));
+    assert_eq!(r.hsl[1].hue, 15.0);
+    assert_eq!(r.hsl[5].luminance, -30.0);
+    assert_eq!(r.hsl[5].hue, 0.0);
+    assert_eq!(r.tone_curve.lights, 25.0);
+    assert_eq!(r.tone_curve.split_midtones, 60.0);
+    assert_eq!(Slider::Hsl(4, HslChannel::Saturation).label(), "Aqua");
+}
+
+#[test]
+fn split_sliders_reset_to_their_defaults() {
+    let mut s = state();
+    let sl = Slider::Curve(CurveParam::SplitHighlights);
+    s.set(sl, 80.0, true);
+    s.reset(sl);
+    assert_eq!(s.value(sl), 75.0);
+    assert_eq!(sl.range(), limits::SPLIT);
+}
+
+#[test]
+fn reset_color_mixer_clears_every_range() {
+    let mut s = state();
+    s.set(Slider::Hsl(0, HslChannel::Hue), 50.0, true);
+    s.set(Slider::Hsl(7, HslChannel::Saturation), -50.0, true);
+    s.reset_hsl();
+    assert_eq!(s.recipe().hsl, EditRecipe::default().hsl);
+    s.undo();
+    assert_eq!(s.value(Slider::Hsl(7, HslChannel::Saturation)), -50.0);
+}
+
+fn pts(v: &[(f32, f32)]) -> Vec<CurvePoint> {
+    v.iter().map(|&(x, y)| CurvePoint { x, y }).collect()
+}
+
+#[test]
+fn curve_points_add_in_order_and_select_existing() {
+    let line = pts(&[(0.0, 0.0), (255.0, 255.0)]);
+    let (v, i) = add_curve_point(&line, 128.0, 150.0);
+    assert_eq!(i, 1);
+    assert_eq!(v, pts(&[(0.0, 0.0), (128.0, 150.0), (255.0, 255.0)]));
+    let (v2, i2) = add_curve_point(&v, 129.0, 20.0);
+    assert_eq!((v2, i2), (v.clone(), 1));
+    let (v3, _) = add_curve_point(&v, 400.0, -9.0);
+    assert_eq!(v3.len(), 3, "x=255 is taken by the end point");
+}
+
+#[test]
+fn curve_points_move_within_neighbours_and_ends_stay_put() {
+    let v = pts(&[(0.0, 0.0), (100.0, 100.0), (200.0, 200.0), (255.0, 255.0)]);
+    let m = move_curve_point(&v, 1, 250.0, 300.0);
+    assert_eq!(m[1], CurvePoint { x: 198.0, y: 255.0 });
+    let m = move_curve_point(&v, 0, 50.0, 30.0);
+    assert_eq!(m[0], CurvePoint { x: 0.0, y: 30.0 });
+    assert_eq!(move_curve_point(&v, 9, 1.0, 1.0), v);
+}
+
+#[test]
+fn curve_end_points_cannot_be_removed() {
+    let v = pts(&[(0.0, 0.0), (100.0, 120.0), (255.0, 255.0)]);
+    assert_eq!(remove_curve_point(&v, 1).len(), 2);
+    assert_eq!(remove_curve_point(&v, 0), v);
+    assert_eq!(remove_curve_point(&v, 2), v);
+}
+
+#[test]
+fn nearest_curve_point_respects_radius() {
+    let v = pts(&[(0.0, 0.0), (100.0, 120.0), (255.0, 255.0)]);
+    assert_eq!(nearest_curve_point(&v, 104.0, 118.0, 8.0), Some(1));
+    assert_eq!(nearest_curve_point(&v, 150.0, 150.0, 8.0), None);
+}
+
+#[test]
+fn curve_edits_are_undoable_and_reset_to_a_line() {
+    let mut s = state();
+    let (v, i) = add_curve_point(s.curve_points(CurveChannel::Red), 128.0, 160.0);
+    s.set_curve_points(CurveChannel::Red, v.clone(), true);
+    s.set_curve_points(CurveChannel::Red, move_curve_point(&v, i, 128.0, 170.0), false);
+    assert_eq!(s.curve_points(CurveChannel::Red)[1].y, 170.0);
+    assert_eq!(s.curve_points(CurveChannel::Rgb).len(), 2);
+    s.undo();
+    assert_eq!(
+        s.curve_points(CurveChannel::Red).len(),
+        2,
+        "one drag is one undo step"
+    );
+    s.redo();
+    s.reset_curve(CurveChannel::Red);
+    assert_eq!(s.recipe().tone_curve, ToneCurve::default());
+}
+
+#[test]
+fn curve_display_shows_the_selected_channel() {
+    let c = ToneCurve {
+        blue: pts(&[(0.0, 0.0), (128.0, 180.0), (255.0, 255.0)]),
+        lights: 50.0,
+        ..Default::default()
+    };
+    let blue = curve_display(&c, CurveChannel::Blue);
+    let red = curve_display(&c, CurveChannel::Red);
+    let rgb = curve_display(&c, CurveChannel::Rgb);
+    assert_eq!(blue.len(), 256);
+    assert!(blue[128] > 170.0);
+    assert!((red[128] - 128.0).abs() < 0.5, "red view ignores other curves");
+    assert!(rgb[160] > 162.0, "RGB view includes the parametric sliders");
+}
+
+#[test]
+fn only_local_sliders_need_guides() {
+    let local: Vec<_> = Slider::every().into_iter().filter(|s| s.needs_guides()).collect();
+    assert_eq!(local, vec![Slider::Texture, Slider::Clarity, Slider::Dehaze]);
+}
+
+#[test]
+fn resize_menu_keeps_values_until_the_choice_changes() {
+    let r = Resize::LongEdge(3000);
+    assert_eq!(set_resize(r, Some(ResizeKind::LongEdge)), r);
+    assert_eq!(
+        set_resize(r, Some(ResizeKind::Percentage)),
+        Resize::Percentage(50.0)
+    );
+    assert_eq!(set_resize(r, None), Resize::None);
+    assert_eq!(
+        set_resize(Resize::None, Some(ResizeKind::ShortEdge)),
+        Resize::ShortEdge(1365)
+    );
+    for k in ResizeKind::ALL {
+        assert_eq!(ResizeKind::of(k.default_resize()), Some(k));
+    }
+}
+
+#[test]
+fn export_summary_shows_size_quality_and_limit() {
+    let mut s = JpegSettings {
+        quality: 80,
+        resize: Resize::LongEdge(2048),
+        ..Default::default()
+    };
+    assert_eq!(export_summary(&s, (6000, 4000)), "2048 x 1365 px, quality 80");
+    s.limit_kb = Some(500);
+    assert_eq!(
+        export_summary(&s, (6000, 4000)),
+        "2048 x 1365 px, quality 80, at most 500 KB"
+    );
+    s.resize = Resize::Percentage(400.0);
+    s.dont_enlarge = false;
+    s.limit_kb = None;
+    assert_eq!(
+        export_summary(&s, (20000, 10000)),
+        "80000 x 40000 px, quality 80 (too large for JPEG, max 65535 px)"
+    );
+}
+
+#[test]
+fn export_status_mentions_the_size_limit_search() {
+    let mut s = JpegSettings::default();
+    assert_eq!(export_status("a.jpg", &s), "Exporting a.jpg...");
+    s.limit_kb = Some(500);
+    assert_eq!(
+        export_status("a.jpg", &s),
+        "Exporting a.jpg, finding the best quality under 500 KB..."
+    );
+}
+
+#[test]
+fn export_window_closes_only_when_the_export_starts() {
+    assert!(!dialog_stays_open(true, true), "started: close");
+    assert!(
+        dialog_stays_open(true, false),
+        "save dialog cancelled or size error: stay"
+    );
+    assert!(!dialog_stays_open(false, false), "already closed stays closed");
+}
+
+#[test]
+fn second_export_waits_for_the_first() {
+    assert!(can_start_export(true, false));
+    assert!(!can_start_export(true, true), "a running export blocks another");
+    assert!(
+        !can_start_export(false, false),
+        "nothing to export without a photo"
+    );
+}
+
+/// Replays the editor's calls for one drag and counts the undo steps it made.
+fn undo_steps_for_drag(start_on_point: bool) -> usize {
+    let ch = CurveChannel::Rgb;
+    let mut st = EditorState::new(5500.0, 0.0);
+    let (v, i) = add_curve_point(st.curve_points(ch), 100.0, 100.0);
+    let added = !start_on_point;
+    if start_on_point {
+        // The point already exists before the gesture: no history yet.
+        let mut r = st.recipe().clone();
+        r.tone_curve.point = v;
+        st = st.with_recipe_for_test(r);
+    } else {
+        st.set_curve_points(ch, v, true);
+    }
+    for (n, y) in [110.0, 120.0, 130.0].into_iter().enumerate() {
+        let v = move_curve_point(st.curve_points(ch), i, 100.0, y);
+        st.set_curve_points(ch, v, drag_move_begins_edit(n == 0, added));
+    }
+    let mut steps = 0;
+    while st.can_undo() {
+        st.undo();
+        steps += 1;
+    }
+    steps
+}
+
+#[test]
+fn one_curve_drag_is_one_undo_step() {
+    assert_eq!(undo_steps_for_drag(false), 1, "drag that adds a point");
+    assert_eq!(undo_steps_for_drag(true), 1, "drag on an existing point");
+}

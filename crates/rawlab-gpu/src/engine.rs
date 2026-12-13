@@ -1,0 +1,95 @@
+//! [`Engine`]: the one handle the app uses for everything on the GPU.
+
+use rawlab_core::{DevelopParams, RawFrame};
+
+use crate::GpuError;
+use crate::device::Headless;
+use crate::image::GpuImage;
+use crate::pipelines::{Pipelines, create_output_texture};
+
+/// Everything the app needs from the GPU, in one handle: device, queue and compiled pipelines.
+#[derive(Clone)]
+pub struct Engine {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pipelines: std::sync::Arc<Pipelines>,
+}
+
+impl Engine {
+    /// Use a device the UI already created (eframe's), so textures can be shown directly.
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        let pipelines = std::sync::Arc::new(Pipelines::new(&device));
+        Self {
+            device,
+            queue,
+            pipelines,
+        }
+    }
+
+    /// A window-less engine for tools, benchmarks and tests.
+    pub fn headless() -> Result<Self, GpuError> {
+        let h = Headless::new()?;
+        Ok(Self::new(h.device, h.queue))
+    }
+
+    /// Run the once-per-photo GPU passes.
+    pub fn load(&self, frame: &RawFrame) -> Result<GpuImage, GpuError> {
+        GpuImage::upload(&self.device, &self.queue, &self.pipelines, frame)
+    }
+
+    /// Render a preview of `size` pixels into `target`, creating or resizing it when needed.
+    /// Returns true when the texture was (re)created, so the UI must re-register it.
+    pub fn render_preview(
+        &self,
+        image: &GpuImage,
+        params: &DevelopParams,
+        target: &mut Option<wgpu::Texture>,
+        size: (u32, u32),
+    ) -> bool {
+        let recreate = target.as_ref().is_none_or(|t| (t.width(), t.height()) != size);
+        if recreate {
+            *target = Some(create_output_texture(&self.device, size.0, size.1));
+        }
+        let tex = target.as_ref().expect("created above");
+        self.pipelines
+            .render(&self.device, &self.queue, image, params, tex);
+        recreate
+    }
+
+    /// Render at full resolution and return tightly packed RGBA8 sRGB pixels.
+    pub fn render_full_rgba(
+        &self,
+        image: &GpuImage,
+        params: &DevelopParams,
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        self.pipelines
+            .render_full_rgba(&self.device, &self.queue, image, params)
+    }
+
+    /// Render at `size` (a resized export) and return tightly packed RGBA8 sRGB pixels.
+    pub fn render_rgba(
+        &self,
+        image: &GpuImage,
+        params: &DevelopParams,
+        size: (u32, u32),
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        self.pipelines
+            .render_rgba(&self.device, &self.queue, image, params, size)
+    }
+
+    /// Build `image`'s Texture, Clarity and Dehaze guides now if they are not built yet, without
+    /// waiting for the GPU. The app calls this when the pointer reaches one of those sliders.
+    pub fn prepare_guides(&self, image: &GpuImage) {
+        image.local_textures(&self.device, &self.queue, &self.pipelines);
+    }
+
+    /// Call `done` once the GPU has finished all work submitted so far (render timing).
+    pub fn on_work_done(&self, done: impl FnOnce() + Send + 'static) {
+        self.queue.on_submitted_work_done(done);
+    }
+
+    /// Wait until all submitted GPU work has finished (benchmarks and tests).
+    pub fn wait_idle(&self) {
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+    }
+}

@@ -40,8 +40,17 @@ A change that breaks a budget needs a benchmark result in its PR and a reason.
 ```
 crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
+    src/develop/  params (recipe -> numbers, per process version), demosaic, local_adjust
+                  (texture, clarity, dehaze), tone, color_adjust, pixel (one pixel + CPU
+                  render), tests; src/local.rs builds their guide images
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
+    src/          engine (public facade), image (per-photo upload), guides (local-control
+                  guide images), pipelines (shaders, develop pass, preview pacing),
+                  readback (export), uniforms (WGSL layouts), device
   rawlab-app    egui / eframe UI only
+    src/          app (window shell), jobs (background work), state/ (testable logic:
+                  slider, editor, curve_edit, export_dialog, files), ui/ (panels and
+                  widgets)
 ```
 
 - **Layers depend downward only:** app -> gpu -> core. `rawlab-core` has no GPU or UI deps.
@@ -81,6 +90,62 @@ crates/
 - Slider ranges and defaults match Lightroom's where one exists (exposure -5..+5 EV, others
   -100..+100), so imported presets and catalog edits map one to one.
 - Keep dependencies few. Ask before adding a large one.
+
+## Architecture rules and design patterns
+
+Follow these in every change. A PR that breaks one says why in its description.
+
+**Module structure**
+
+- **One concern per module.** A file that mixes concerns, or grows past about 400 lines of
+  non-test code, is split by concern into a folder module (`foo/mod.rs` + one file per concern).
+  `mod.rs` holds only module docs, `mod` lines, `pub use` re-exports and tiny shared helpers.
+- **Module docs.** Every module starts with a `//!` line saying what it owns.
+- **Tests sit beside the code.** Small modules keep `#[cfg(test)] mod tests` inline; a folder
+  module with many tests puts them in its own `tests.rs`.
+- **Smallest visibility.** Default to private, then `pub(super)` / `pub(crate)`. A crate's
+  public API is re-exported from `lib.rs`; `rawlab-gpu` exposes only `Engine`, `GpuImage`,
+  `GpuError`, `required_limits` and `OUTPUT_FORMAT`. Widen it only when another crate needs it.
+- **One source of truth.** Lists and constants used in two places (RAW extensions, slider
+  limits, HSL bands) live once, in the lowest crate that needs them, and are imported.
+
+**Patterns to use (and keep)**
+
+- **Layered architecture:** app -> gpu -> core, never upward. Core has no GPU or UI types.
+- **Strategy behind a trait** for swappable backends: `RawDecoder` (rawler now, LibRaw later).
+  New backends implement the trait; callers never name a backend. What can be opened comes from
+  `RawDecoder::extensions()`; the wider `RAW_EXTENSIONS` list is only the export guard.
+- **Facade:** the app talks to the GPU only through `rawlab_gpu::Engine`. New GPU features
+  are new `Engine` methods, not new public types. The app touches `engine.device` only where
+  egui-wgpu requires it (registering textures).
+- **Functional core, imperative shell:** decisions live in pure functions (`rawlab-app/src/state`,
+  `rawlab-core`); `app.rs` and `ui/` only read input, call them and draw. If a UI change has
+  logic worth testing, it goes into `state/` first.
+- **Memento for undo:** every recipe change goes through `EditorState::apply`, which snapshots
+  the whole recipe. Never mutate the recipe elsewhere.
+- **Parameter object:** `DevelopParams::resolve` turns a recipe into ready-to-use numbers once
+  per change; shaders and the CPU pipeline read only `DevelopParams`, never the recipe.
+- **Versioned dispatch:** develop math branches on `EditRecipe::process()` (`ProcessVersion`
+  enum, matched exhaustively), never on the raw number. A new version adds an enum variant and a
+  new code path; the old path stays. Today the branch is in `DevelopParams::resolve`; the first
+  version that changes per-pixel math must also carry the version in `DevelopParams` and the
+  develop uniform, so the stage modules and the shader can branch on it.
+- **Single mapping table:** a slider maps to its recipe field in one place
+  (`slider_field!` in `state/slider.rs`). Do not add parallel `match` blocks for get and set.
+- **Test oracle:** the CPU pipeline is the specification. Every GPU stage has a CPU twin in
+  `rawlab-core/src/develop/` and a GPU-vs-CPU test.
+- **Message passing for background work:** spawn with `Jobs::spawn` and handle results in
+  `poll_jobs`; no shared mutable state between the UI and workers beyond `Arc` of immutable data.
+- **Uniform layouts are asserted:** a Rust struct that mirrors a WGSL struct gets a
+  compile-time size assertion next to it.
+
+**Adding an adjustment (checklist)**
+
+1. Field in `EditRecipe` (+ `clamped`, + JSON default test).
+2. Resolved value in `develop/params.rs`; math in the matching `develop/` stage module.
+3. Same math in the WGSL shader; uniform struct, its size assertion and a GPU-vs-CPU test.
+4. `Slider` variant, label, range, and one line in `slider_field!`.
+5. Row in the right `ui/` panel.
 
 ## Testing
 

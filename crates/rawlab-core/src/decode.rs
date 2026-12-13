@@ -131,9 +131,26 @@ impl RawFrame {
     }
 }
 
+/// File extensions (lowercase) of every RAW format we know of, decodable or not. The export
+/// guard refuses to write over any of them. What can be opened is [`RawDecoder::extensions`].
+pub const RAW_EXTENSIONS: &[&str] = &[
+    "arw", "srf", "sr2", "cr2", "cr3", "crw", "nef", "nrw", "raf", "rw2", "orf", "pef", "dng", "rwl", "iiq",
+    "3fr", "fff", "mos", "srw", "x3f", "erf", "kdc", "dcr", "mrw",
+];
+
+/// True if the path looks like a RAW original (any letter case). Exports must never write over one.
+pub fn is_raw_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| RAW_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// Anything that can turn a RAW file into a [`RawFrame`].
 pub trait RawDecoder: Send + Sync {
     fn name(&self) -> &'static str;
+    /// File extensions (lowercase) this backend can open, for the Open dialog. Always a subset
+    /// of [`RAW_EXTENSIONS`].
+    fn extensions(&self) -> &'static [&'static str];
     fn decode_file(&self, path: &Path) -> Result<RawFrame, DecodeError>;
 }
 
@@ -153,6 +170,12 @@ pub struct RawlerDecoder;
 impl RawDecoder for RawlerDecoder {
     fn name(&self) -> &'static str {
         "rawler"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &[
+            "arw", "sr2", "srf", "cr2", "cr3", "nef", "raf", "rw2", "orf", "pef", "dng",
+        ]
     }
 
     fn decode_file(&self, path: &Path) -> Result<RawFrame, DecodeError> {
@@ -380,6 +403,18 @@ fn map_orientation(o: rawler::decoders::Orientation) -> Orientation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openable_formats_are_all_guarded_raw_formats() {
+        let exts = default_decoder().extensions();
+        assert!(exts.contains(&"arw"), "Sony first");
+        for e in exts {
+            assert!(
+                RAW_EXTENSIONS.contains(e),
+                "{e} can be opened but is not export-guarded"
+            );
+        }
+    }
 
     #[test]
     fn orientation_maps_corners() {

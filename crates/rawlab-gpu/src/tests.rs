@@ -8,6 +8,9 @@ use rawlab_core::synthetic::{flat_frame, gradient_frame};
 use rawlab_core::{DevelopParams, EditRecipe, Orientation, RawFrame, WhiteBalance, render_cpu};
 
 use super::*;
+use crate::device::Headless;
+use crate::pipelines::{MAX_PREVIEWS_IN_FLIGHT, Pipelines, create_output_texture};
+use crate::readback::{EXPORT_ATTEMPTS, readback_is_complete, retry_incomplete};
 
 struct Gpu {
     h: Headless,

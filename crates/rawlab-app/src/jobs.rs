@@ -1,0 +1,64 @@
+//! Background work. Each job runs on its own thread and reports back over one channel, which
+//! the UI drains once per frame; the UI thread never blocks on decoding or export.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use rawlab_core::RawFrame;
+
+/// The result of one piece of background work.
+pub enum Job {
+    Decoded(PathBuf, Result<(RawFrame, Duration), String>),
+    /// The written file, and the encoder quality used when a size limit lowered it.
+    Exported(Result<(PathBuf, Option<u8>), String>),
+}
+
+/// Spawns background jobs and collects their results.
+pub struct Jobs {
+    tx: Sender<Job>,
+    rx: Receiver<Job>,
+}
+
+impl Jobs {
+    pub fn new() -> Self {
+        let (tx, rx) = channel();
+        Self { tx, rx }
+    }
+
+    /// Run `work` on a new thread. Its result is queued for [`Jobs::finished`] and the UI is
+    /// asked to repaint so it picks the result up.
+    pub fn spawn(&self, ctx: &egui::Context, work: impl FnOnce() -> Job + Send + 'static) {
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Results of jobs that have finished since the last call, without waiting.
+    pub fn finished(&self) -> impl Iterator<Item = Job> + '_ {
+        self.rx.try_iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawned_job_result_arrives() {
+        let jobs = Jobs::new();
+        let ctx = egui::Context::default();
+        jobs.spawn(&ctx, || Job::Exported(Ok((PathBuf::from("out.jpg"), None))));
+        let job = jobs
+            .rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("job finished");
+        assert!(
+            matches!(job, Job::Exported(Ok((p, None))) if p.as_path() == std::path::Path::new("out.jpg"))
+        );
+        assert!(jobs.finished().next().is_none());
+    }
+}

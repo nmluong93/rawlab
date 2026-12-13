@@ -1,0 +1,84 @@
+//! Uniform buffers shared with the WGSL shaders. Their layout must match the shader structs
+//! field for field (std140-style 16-byte rows).
+
+use rawlab_core::{DevelopParams, Orientation};
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct DemosaicUniform {
+    pub(crate) cfa: [u32; 4],
+    pub(crate) black: [f32; 4],
+    pub(crate) info: [f32; 4],
+}
+
+/// `struct DemosaicParams` in `shaders/demosaic.wgsl`: cfa, black, info (3 rows).
+const _: () = assert!(std::mem::size_of::<DemosaicUniform>() == 16 * 3);
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct DevelopUniform {
+    wb: [f32; 4],
+    cam_to_rgb: [[f32; 4]; 3],
+    rgb_to_out: [[f32; 4]; 3],
+    orient: [[f32; 4]; 2],
+    tone_a: [f32; 4],
+    tone_b: [f32; 4],
+    color: [f32; 4],
+    local: [f32; 4],
+    hsl: [[f32; 4]; 8],
+    curve: [[f32; 4]; rawlab_core::curve::LUT_SIZE],
+}
+
+/// Size of `struct DevelopParams` in `shaders/develop.wgsl`, in 16-byte rows: wb 1, cam_to_rgb 3,
+/// rgb_to_out 3, orient 2, tone_a 1, tone_b 1, color 1, local 1, hsl 8, curve LUT_SIZE. Change this
+/// together with both structs; a mismatch otherwise shows up only as wrong colors.
+const DEVELOP_UNIFORM_ROWS: usize = 1 + 3 + 3 + 2 + 1 + 1 + 1 + 1 + 8 + rawlab_core::curve::LUT_SIZE;
+const _: () = assert!(std::mem::size_of::<DevelopUniform>() == 16 * DEVELOP_UNIFORM_ROWS);
+
+fn rows(m: &[[f32; 3]; 3]) -> [[f32; 4]; 3] {
+    m.map(|r| [r[0], r[1], r[2], 0.0])
+}
+
+impl DevelopUniform {
+    pub(crate) fn new(p: &DevelopParams, orientation: Orientation, lod: f32) -> Self {
+        let o = orientation.display_to_source();
+        Self {
+            wb: [p.wb[0], p.wb[1], p.wb[2], 0.0],
+            cam_to_rgb: rows(&p.cam_to_rgb),
+            rgb_to_out: rows(&p.rgb_to_out),
+            orient: [[o[0][0], o[0][1], o[0][2], 0.0], [o[1][0], o[1][1], o[1][2], 0.0]],
+            tone_a: [p.exposure_gain, p.contrast, p.highlights, p.shadows],
+            tone_b: [p.whites, p.blacks, lod, 0.0],
+            color: [
+                p.vibrance,
+                p.saturation,
+                if p.curve_on { 1.0 } else { 0.0 },
+                if p.color_on { 1.0 } else { 0.0 },
+            ],
+            local: [p.texture, p.clarity, p.dehaze, if p.local_on { 1.0 } else { 0.0 }],
+            hsl: p.hsl,
+            curve: p.curve.map(|e| [e[0], e[1], e[2], 0.0]),
+        }
+    }
+}
+
+/// Parameters of the guide extract pass (`shaders/guide_extract.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct ExtractUniform {
+    pub(crate) info: [u32; 4],
+    pub(crate) wb: [f32; 4],
+}
+
+/// Parameters of the separable guide blur pass (`shaders/guide_blur.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct BlurUniform {
+    pub(crate) info: [i32; 4],
+    pub(crate) weights: [[f32; 4]; 16],
+}
+
+/// `struct ExtractParams` in `shaders/guide_extract.wgsl`: info, wb (2 rows).
+const _: () = assert!(std::mem::size_of::<ExtractUniform>() == 16 * 2);
+/// `struct BlurParams` in `shaders/guide_blur.wgsl`: info, 16 rows of weights (17 rows).
+const _: () = assert!(std::mem::size_of::<BlurUniform>() == 16 * 17);
