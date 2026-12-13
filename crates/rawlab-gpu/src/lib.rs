@@ -200,6 +200,9 @@ pub struct Pipelines {
     blur_texture: wgpu::RenderPipeline,
     linear_sampler: wgpu::Sampler,
     trilinear_sampler: wgpu::Sampler,
+    /// 1x1 stand-ins bound while a photo's guides are not built yet. The develop shader only
+    /// reads the guides when Texture, Clarity or Dehaze is set, so their contents never matter.
+    placeholder_guides: Guides,
 }
 
 impl Pipelines {
@@ -234,6 +237,10 @@ impl Pipelines {
             blur_texture: fullscreen_pipeline(device, "blur texture", &blur, TEXTURE_GUIDE_FORMAT),
             linear_sampler: sampler("linear", wgpu::MipmapFilterMode::Nearest),
             trilinear_sampler: sampler("trilinear", wgpu::MipmapFilterMode::Linear),
+            placeholder_guides: Guides {
+                clarity: guide_texture(device, "placeholder clarity guide", (1, 1), CLARITY_GUIDE_FORMAT),
+                texture: guide_texture(device, "placeholder texture guide", (1, 1), TEXTURE_GUIDE_FORMAT),
+            },
         }
     }
 
@@ -250,7 +257,8 @@ impl Pipelines {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("develop"),
         });
-        self.encode_render(queue, &mut encoder, image, &image.preview_binding, params, target);
+        let binding = image.preview_binding(device, queue, self, params);
+        self.encode_render(queue, &mut encoder, image, binding, params, target);
         queue.submit([encoder.finish()])
     }
 
@@ -316,7 +324,8 @@ impl Pipelines {
         // `queue.write_buffer` to interleave with the UI thread's submits; on macOS CI an
         // export rendered next to concurrent previews once came back completely wrong.
         let uniform = Self::develop_uniform(image, params, &target);
-        let binding = DevelopBinding::with_contents(device, self, &image.textures, &uniform);
+        let guides = image.guides_for(device, queue, self, params);
+        let binding = DevelopBinding::with_contents(device, self, &image.base, guides, &uniform);
         self.encode_pass(&mut encoder, &binding, &target);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
@@ -386,17 +395,27 @@ pub struct GpuImage {
     height: u32,
     orientation: Orientation,
     mip_levels: u32,
-    textures: ImageTextures,
-    /// Uniform buffer and bind group for preview renders, reused for every slider change.
+    /// Demosaiced linear camera RGB with its mip chain.
+    base: wgpu::Texture,
+    /// As-shot white balance, needed to build the guides.
+    as_shot_wb: [f32; 3],
+    /// Preview binding with placeholder guides, for recipes without Texture, Clarity or Dehaze.
+    /// Reused for every slider change.
     preview_binding: DevelopBinding,
+    /// The real guides and their preview binding, built the first time a recipe uses Texture,
+    /// Clarity or Dehaze. Photos that never use them pay no open time or memory for them.
+    local: std::sync::OnceLock<LocalTextures>,
 }
 
-/// The GPU textures of one photo: the demosaiced base with its mips, and the two guides for
-/// Texture, Clarity and Dehaze (see `rawlab_core::local`).
-struct ImageTextures {
-    base: wgpu::Texture,
+/// The two guides for Texture, Clarity and Dehaze (see `rawlab_core::local`).
+struct Guides {
     clarity: wgpu::Texture,
     texture: wgpu::Texture,
+}
+
+struct LocalTextures {
+    guides: Guides,
+    preview_binding: DevelopBinding,
 }
 
 #[repr(C)]
@@ -525,21 +544,22 @@ struct DevelopBinding {
 }
 
 impl DevelopBinding {
-    fn new(device: &wgpu::Device, pipelines: &Pipelines, textures: &ImageTextures) -> Self {
+    fn new(device: &wgpu::Device, pipelines: &Pipelines, base: &wgpu::Texture, guides: &Guides) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("develop params"),
             size: std::mem::size_of::<DevelopUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self::from_buffer(device, pipelines, textures, uniform)
+        Self::from_buffer(device, pipelines, base, guides, uniform)
     }
 
     /// A binding whose buffer already holds `contents`, with no staged write to wait for.
     fn with_contents(
         device: &wgpu::Device,
         pipelines: &Pipelines,
-        textures: &ImageTextures,
+        base: &wgpu::Texture,
+        guides: &Guides,
         contents: &DevelopUniform,
     ) -> Self {
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -547,18 +567,19 @@ impl DevelopBinding {
             contents: bytemuck::bytes_of(contents),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        Self::from_buffer(device, pipelines, textures, uniform)
+        Self::from_buffer(device, pipelines, base, guides, uniform)
     }
 
     fn from_buffer(
         device: &wgpu::Device,
         pipelines: &Pipelines,
-        textures: &ImageTextures,
+        base: &wgpu::Texture,
+        guides: &Guides,
         uniform: wgpu::Buffer,
     ) -> Self {
-        let base_view = textures.base.create_view(&Default::default());
-        let clarity_view = textures.clarity.create_view(&Default::default());
-        let texture_view = textures.texture.create_view(&Default::default());
+        let base_view = base.create_view(&Default::default());
+        let clarity_view = guides.clarity.create_view(&Default::default());
+        let texture_view = guides.texture.create_view(&Default::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("develop"),
             layout: &pipelines.develop.get_bind_group_layout(0),
@@ -703,15 +724,90 @@ impl GpuImage {
                 &bind,
             );
         }
+        queue.submit([encoder.finish()]);
+        // The raw texture is dropped here; wgpu keeps it alive until the GPU is done with it.
+
+        let preview_binding = DevelopBinding::new(device, pipelines, &base, &pipelines.placeholder_guides);
+
+        Ok(Self {
+            width: w,
+            height: h,
+            orientation: frame.orientation,
+            mip_levels,
+            base,
+            as_shot_wb: frame.as_shot_wb,
+            preview_binding,
+            local: std::sync::OnceLock::new(),
+        })
+    }
+
+    /// The guides, built on first call. Several threads may ask at once; one builds.
+    fn local_textures(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipelines: &Pipelines,
+    ) -> &LocalTextures {
+        self.local.get_or_init(|| {
+            let guides = self.build_guides(device, queue, pipelines);
+            let preview_binding = DevelopBinding::new(device, pipelines, &self.base, &guides);
+            LocalTextures {
+                guides,
+                preview_binding,
+            }
+        })
+    }
+
+    /// The guides a render with `params` should bind: the real ones (built now if needed) when
+    /// Texture, Clarity or Dehaze is set, the placeholders otherwise.
+    fn guides_for<'a>(
+        &'a self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipelines: &'a Pipelines,
+        params: &DevelopParams,
+    ) -> &'a Guides {
+        if params.local_on {
+            &self.local_textures(device, queue, pipelines).guides
+        } else {
+            &pipelines.placeholder_guides
+        }
+    }
+
+    fn preview_binding<'a>(
+        &'a self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipelines: &Pipelines,
+        params: &DevelopParams,
+    ) -> &'a DevelopBinding {
+        if params.local_on {
+            &self.local_textures(device, queue, pipelines).preview_binding
+        } else {
+            &self.preview_binding
+        }
+    }
+
+    /// Whether the Texture, Clarity and Dehaze guides have been built.
+    pub fn has_guides(&self) -> bool {
+        self.local.get().is_some()
+    }
+
+    /// Build the Texture, Clarity and Dehaze guides from the base image.
+    fn build_guides(&self, device: &wgpu::Device, queue: &wgpu::Queue, pipelines: &Pipelines) -> Guides {
+        let (w, h) = (self.width, self.height);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("guides"),
+        });
         let (clarity_block, texture_block) = local::guide_blocks(w, h);
         let (cw, ch) = local::guide_size(w, h, clarity_block);
         let clarity = encode_guide(
             device,
             &mut encoder,
-            &base,
+            &self.base,
             (w, h),
             clarity_block,
-            frame.as_shot_wb,
+            self.as_shot_wb,
             local::clarity_sigma(cw, ch),
             &pipelines.extract_clarity,
             &pipelines.blur_clarity,
@@ -720,33 +816,17 @@ impl GpuImage {
         let texture = encode_guide(
             device,
             &mut encoder,
-            &base,
+            &self.base,
             (w, h),
             texture_block,
-            frame.as_shot_wb,
+            self.as_shot_wb,
             local::texture_sigma(),
             &pipelines.extract_texture,
             &pipelines.blur_texture,
             TEXTURE_GUIDE_FORMAT,
         );
         queue.submit([encoder.finish()]);
-        // The raw texture is dropped here; wgpu keeps it alive until the GPU is done with it.
-
-        let textures = ImageTextures {
-            base,
-            clarity,
-            texture,
-        };
-        let preview_binding = DevelopBinding::new(device, pipelines, &textures);
-
-        Ok(Self {
-            width: w,
-            height: h,
-            orientation: frame.orientation,
-            mip_levels,
-            textures,
-            preview_binding,
-        })
+        Guides { clarity, texture }
     }
 
     /// Size of the upright image.
@@ -761,10 +841,12 @@ impl GpuImage {
     /// GPU memory held by this image, in bytes (half-float RGBA plus mips).
     pub fn gpu_bytes(&self) -> u64 {
         let size = |t: &wgpu::Texture, bytes: u64| t.width() as u64 * t.height() as u64 * bytes;
-        // Base with its mip chain (a third more), then the two guides.
-        size(&self.textures.base, 8) * 4 / 3
-            + size(&self.textures.clarity, 8)
-            + size(&self.textures.texture, 4)
+        // Base with its mip chain (a third more), then the two guides once they are built.
+        let guides = self
+            .local
+            .get()
+            .map_or(0, |l| size(&l.guides.clarity, 8) + size(&l.guides.texture, 4));
+        size(&self.base, 8) * 4 / 3 + guides
     }
 }
 

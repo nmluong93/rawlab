@@ -518,10 +518,108 @@ fn guides_are_built_at_the_planned_size() {
     let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
     let (cb, tb) = rawlab_core::local::guide_blocks(2100, 30);
     assert_eq!((cb, tb), (4, 1));
-    let t = &img.textures;
+    let t = &img.local_textures(&g.h.device, &g.h.queue, &g.p).guides;
     assert_eq!((t.clarity.width(), t.clarity.height()), (525, 8));
     assert_eq!((t.texture.width(), t.texture.height()), (2100, 30));
-    assert!(img.gpu_bytes() > 2100 * 30 * 8);
+    assert!(img.gpu_bytes() > 2100 * 30 * 8 * 4 / 3 + 525 * 8 * 8);
+}
+
+#[test]
+fn guides_are_built_only_when_a_recipe_needs_them() {
+    // Opening a photo must not pay for Texture, Clarity and Dehaze until one is used.
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(64, 40);
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let base_only = img.gpu_bytes();
+    let target = create_output_texture(&g.h.device, 64, 40);
+
+    let plain = EditRecipe {
+        exposure: 0.5,
+        contrast: 30.0,
+        ..Default::default()
+    };
+    g.p.render(
+        &g.h.device,
+        &g.h.queue,
+        &img,
+        &DevelopParams::resolve(&frame, &plain),
+        &target,
+    );
+    let (_, _, px) =
+        g.p.render_full_rgba(
+            &g.h.device,
+            &g.h.queue,
+            &img,
+            &DevelopParams::resolve(&frame, &plain),
+        )
+        .unwrap();
+    assert!(!img.has_guides(), "no guides for a recipe without local controls");
+    assert_eq!(img.gpu_bytes(), base_only);
+    assert!(max_diff(&px, &render_cpu(&frame, &plain).pixels) <= 2);
+
+    let local = EditRecipe {
+        clarity: 50.0,
+        ..plain.clone()
+    };
+    g.p.render(
+        &g.h.device,
+        &g.h.queue,
+        &img,
+        &DevelopParams::resolve(&frame, &local),
+        &target,
+    );
+    assert!(img.has_guides(), "first use builds the guides");
+    assert!(img.gpu_bytes() > base_only);
+    let (_, _, px) =
+        g.p.render_full_rgba(
+            &g.h.device,
+            &g.h.queue,
+            &img,
+            &DevelopParams::resolve(&frame, &local),
+        )
+        .unwrap();
+    assert!(max_diff(&px, &render_cpu(&frame, &local).pixels) <= 2);
+
+    // Back to a plain recipe: still matches, now with the real guides sitting unused.
+    let (_, _, px) =
+        g.p.render_full_rgba(
+            &g.h.device,
+            &g.h.queue,
+            &img,
+            &DevelopParams::resolve(&frame, &plain),
+        )
+        .unwrap();
+    assert!(max_diff(&px, &render_cpu(&frame, &plain).pixels) <= 2);
+}
+
+#[test]
+fn export_builds_guides_while_previews_render() {
+    // The first export with Clarity can be the one that builds the guides, on a worker thread,
+    // while the UI thread keeps rendering plain previews of the same image.
+    let Some(g) = gpu() else { return };
+    let frame = gradient_frame(64, 40);
+    let img = std::sync::Arc::new(GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap());
+    let export_recipe = EditRecipe {
+        clarity: 60.0,
+        dehaze: 30.0,
+        ..Default::default()
+    };
+    let export_params = DevelopParams::resolve(&frame, &export_recipe);
+    let preview_params = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let expected = render_cpu(&frame, &export_recipe).pixels;
+    let preview = create_output_texture(&g.h.device, 32, 20);
+    std::thread::scope(|s| {
+        let exporter = s.spawn(|| {
+            g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &export_params)
+                .unwrap()
+                .2
+        });
+        while !exporter.is_finished() {
+            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+        }
+        let d = max_diff(&exporter.join().unwrap(), &expected);
+        assert!(d <= 2, "export with freshly built guides differs by {d}/255");
+    });
 }
 
 /// Mean absolute difference (0..255 units, first channel) between a preview rendered at 1/4
