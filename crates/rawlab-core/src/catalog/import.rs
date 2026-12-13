@@ -13,6 +13,9 @@ use crate::export::PixelLayout;
 use super::thumbnail::{THUMBNAIL_SIDE, encode_thumbnail, preview_thumbnail};
 use super::{Catalog, NewPhoto, PhotoId};
 
+/// Files read at once during import.
+const IMPORT_THREADS: usize = 4;
+
 /// What an import did.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ImportReport {
@@ -84,14 +87,24 @@ pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawD
             None => Found::New,
         })
         .collect();
-    let found: Vec<Found> = files
-        .par_iter()
-        .zip(found)
-        .map(|(file, found)| match found {
-            Found::New => Found::Read(read_photo(file, decoder)),
-            known => known,
-        })
-        .collect();
+    let read = || -> Vec<Found> {
+        files
+            .par_iter()
+            .zip(found)
+            .map(|(file, found)| match found {
+                Found::New => Found::Read(read_photo(file, decoder)),
+                known => known,
+            })
+            .collect()
+    };
+    // A few files at a time: each read holds the whole RAW and its decoded preview in memory.
+    let found = match rayon::ThreadPoolBuilder::new()
+        .num_threads(IMPORT_THREADS)
+        .build()
+    {
+        Ok(pool) => pool.install(read),
+        Err(_) => read(),
+    };
     for (file, found) in files.iter().zip(found) {
         let result = match found {
             Found::Known(id) => Ok((id, false)),
