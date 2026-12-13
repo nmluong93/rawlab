@@ -320,3 +320,23 @@ fn thumbnail_encodes_and_decodes() {
     assert!(px[0].abs_diff(200) <= 4 && px[1].abs_diff(100) <= 4 && px[2].abs_diff(50) <= 4 && px[3] == 255);
     assert!(decode_thumbnail(b"not a jpeg").is_err());
 }
+
+#[test]
+fn refused_catalog_is_left_untouched() {
+    let dir = temp_dir("refused-untouched");
+    let file = dir.join("catalog.db");
+    let raw = rusqlite::Connection::open(&file).unwrap();
+    raw.pragma_update(None, "user_version", 99).unwrap();
+    drop(raw);
+    assert!(matches!(
+        Catalog::open(&file),
+        Err(CatalogError::NewerVersion(99))
+    ));
+    let raw = rusqlite::Connection::open(&file).unwrap();
+    let mode: String = raw
+        .pragma_query_value(None, "journal_mode", |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "delete");
+    drop(raw);
+    std::fs::remove_dir_all(dir).unwrap();
+}
