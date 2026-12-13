@@ -335,17 +335,35 @@ impl Pipelines {
         image: &GpuImage,
         params: &DevelopParams,
     ) -> Result<(u32, u32, Vec<u8>), GpuError> {
-        retry_incomplete(|| self.render_full_rgba_once(device, queue, image, params))
+        self.render_rgba(device, queue, image, params, image.display_size())
     }
 
-    fn render_full_rgba_once(
+    /// Render at `size` (for a resized export) and read the pixels back as tightly packed RGBA8.
+    /// Downscaling reads the mip chain, like the preview. Blocks like [`Self::render_full_rgba`].
+    pub fn render_rgba(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         image: &GpuImage,
         params: &DevelopParams,
+        size: (u32, u32),
     ) -> Result<(u32, u32, Vec<u8>), GpuError> {
-        let (w, h) = image.display_size();
+        retry_incomplete(|| self.render_rgba_once(device, queue, image, params, size))
+    }
+
+    fn render_rgba_once(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &GpuImage,
+        params: &DevelopParams,
+        size: (u32, u32),
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        let (w, h) = (size.0.max(1), size.1.max(1));
+        let max = device.limits().max_texture_dimension_2d;
+        if w > max || h > max {
+            return Err(GpuError::TooLarge(w, h, max));
+        }
         let target = create_output_texture(device, w, h);
         let padded_row =
             (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -979,6 +997,17 @@ impl Engine {
     ) -> Result<(u32, u32, Vec<u8>), GpuError> {
         self.pipelines
             .render_full_rgba(&self.device, &self.queue, image, params)
+    }
+
+    /// Render at `size` (a resized export) and return tightly packed RGBA8 sRGB pixels.
+    pub fn render_rgba(
+        &self,
+        image: &GpuImage,
+        params: &DevelopParams,
+        size: (u32, u32),
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        self.pipelines
+            .render_rgba(&self.device, &self.queue, image, params, size)
     }
 
     /// Build `image`'s Texture, Clarity and Dehaze guides now if they are not built yet, without

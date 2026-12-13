@@ -6,13 +6,17 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rawlab_core::export::{PixelLayout, write_jpeg};
+use rawlab_core::export::{
+    JpegSettings, MEGAPIXELS_RANGE, PERCENTAGE_RANGE, PixelLayout, Resize, export_size,
+    lightroom_quality_to_encoder, write_jpeg_with_settings,
+};
 use rawlab_core::{DevelopParams, RawFrame, as_shot_temp_tint};
 use rawlab_gpu::{Engine, GpuImage};
 
 use crate::state::{
-    CurveChannel, EditorState, HslChannel, Slider, add_curve_point, curve_display, default_export_path,
-    move_curve_point, nearest_curve_point, preview_size, remove_curve_point,
+    CurveChannel, EditorState, HslChannel, ResizeKind, Slider, add_curve_point, curve_display,
+    default_export_path, export_status, export_summary, move_curve_point, nearest_curve_point, preview_size,
+    remove_curve_point, set_resize,
 };
 
 /// File extensions offered in the Open dialog.
@@ -32,7 +36,8 @@ struct Photo {
 
 enum Job {
     Decoded(PathBuf, Result<(RawFrame, Duration), String>),
-    Exported(Result<PathBuf, String>),
+    /// The written file, and the encoder quality used when a size limit lowered it.
+    Exported(Result<(PathBuf, Option<u8>), String>),
 }
 
 pub struct RawlabApp {
@@ -51,6 +56,9 @@ pub struct RawlabApp {
     opening: Option<String>,
     exporting: Option<String>,
     status: String,
+    /// JPEG export settings, kept for the session.
+    export_settings: JpegSettings,
+    export_dialog: bool,
     /// Develop panel choices that are not part of the recipe.
     panel: PanelState,
 }
@@ -90,6 +98,8 @@ impl RawlabApp {
             opening: None,
             exporting: None,
             status: "Open a RAW file to start (Cmd+O).".into(),
+            export_settings: JpegSettings::default(),
+            export_dialog: false,
             panel: PanelState::default(),
         };
         if let Some(path) = initial_file {
@@ -112,8 +122,22 @@ impl RawlabApp {
         });
     }
 
-    fn export(&mut self, ctx: &egui::Context) {
-        let Some(photo) = &self.photo else { return };
+    /// Ask where to save and start the export. Returns true when the export job started, so the
+    /// settings dialog can stay open after a cancelled save dialog or a size error.
+    fn export(&mut self, ctx: &egui::Context) -> bool {
+        if !can_start_export(self.photo.is_some(), self.exporting.is_some()) {
+            return false;
+        }
+        let Some(photo) = &self.photo else { return false };
+        let settings = self.export_settings;
+        // Check the size first, so an impossible size fails before the save dialog or render.
+        let size = match export_size(photo.image.display_size(), &settings) {
+            Ok(size) => size,
+            Err(e) => {
+                self.status = format!("Export failed: {e}");
+                return false;
+            }
+        };
         let suggested = default_export_path(&photo.path);
         let Some(target) = rfd::FileDialog::new()
             .set_directory(suggested.parent().unwrap_or(Path::new(".")))
@@ -121,28 +145,144 @@ impl RawlabApp {
             .add_filter("JPEG", &["jpg", "jpeg"])
             .save_file()
         else {
-            return;
+            return false;
         };
         let params = DevelopParams::resolve(&photo.frame, photo.state.recipe());
         let image = photo.image.clone();
         let engine = self.engine.clone();
-        self.exporting = Some(format!("Exporting {}...", file_name(&target)));
+        self.exporting = Some(export_status(&file_name(&target), &settings));
         let tx = self.jobs.0.clone();
         let ctx = ctx.clone();
-        // The full-size render waits for the GPU and reads back every pixel, so it runs on the
-        // worker thread with the JPEG encode. The UI keeps drawing and shows the spinner.
+        // The render waits for the GPU and reads back every pixel, so it runs on the worker
+        // thread with the JPEG encode. The UI keeps drawing and shows the spinner.
         std::thread::spawn(move || {
             let r = engine
-                .render_full_rgba(&image, &params)
+                .render_rgba(&image, &params, size)
                 .map_err(|e| e.to_string())
                 .and_then(|(w, h, px)| {
-                    write_jpeg(&target, w, h, &px, PixelLayout::Rgba8, 92)
-                        .map(|_| target)
+                    write_jpeg_with_settings(&target, w, h, &px, PixelLayout::Rgba8, &settings)
                         .map_err(|e| e.to_string())
+                })
+                .map(|q| {
+                    let lowered = q < lightroom_quality_to_encoder(settings.quality);
+                    (target, lowered.then_some(q))
                 });
             let _ = tx.send(Job::Exported(r));
             ctx.request_repaint();
         });
+        true
+    }
+
+    /// The export settings window. Returns true when the user pressed Export.
+    fn export_dialog(&mut self, ctx: &egui::Context) -> bool {
+        let Some(photo) = &self.photo else {
+            self.export_dialog = false;
+            return false;
+        };
+        let full = photo.image.display_size();
+        let busy = self.exporting.is_some();
+        let s = &mut self.export_settings;
+        let mut open = self.export_dialog;
+        let mut go = false;
+        let mut cancel = false;
+        egui::Window::new("Export JPEG")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.heading("File Settings");
+                ui.horizontal(|ui| {
+                    ui.label("Quality:");
+                    ui.add(egui::Slider::new(&mut s.quality, 0..=100));
+                });
+                ui.horizontal(|ui| {
+                    let mut limit = s.limit_kb.is_some();
+                    ui.checkbox(&mut limit, "Limit File Size To:");
+                    let mut kb = s.limit_kb.unwrap_or(100);
+                    ui.add_enabled(
+                        limit,
+                        egui::DragValue::new(&mut kb).range(1..=100_000).suffix(" K"),
+                    );
+                    s.limit_kb = limit.then_some(kb);
+                });
+
+                ui.separator();
+                ui.heading("Image Sizing");
+                ui.horizontal(|ui| {
+                    let mut on = s.resize != Resize::None;
+                    ui.checkbox(&mut on, "Resize to Fit:");
+                    let mut kind = ResizeKind::of(s.resize).unwrap_or(ResizeKind::LongEdge);
+                    ui.add_enabled_ui(on, |ui| {
+                        egui::ComboBox::from_id_salt("resize kind")
+                            .selected_text(kind.label())
+                            .show_ui(ui, |ui| {
+                                for k in ResizeKind::ALL {
+                                    ui.selectable_value(&mut kind, k, k.label());
+                                }
+                            });
+                    });
+                    s.resize = set_resize(s.resize, on.then_some(kind));
+                });
+                ui.horizontal(|ui| {
+                    match &mut s.resize {
+                        Resize::None => {}
+                        Resize::WidthHeight { width, height } => {
+                            ui.label("W:");
+                            ui.add(px_value(width));
+                            ui.label("H:");
+                            ui.add(px_value(height));
+                        }
+                        Resize::Dimensions { long, short } => {
+                            ui.add(px_value(long));
+                            ui.label("x");
+                            ui.add(px_value(short));
+                        }
+                        Resize::LongEdge(n) | Resize::ShortEdge(n) => {
+                            ui.add(px_value(n));
+                        }
+                        Resize::Megapixels(mp) => {
+                            ui.add(
+                                egui::DragValue::new(mp)
+                                    .range(MEGAPIXELS_RANGE)
+                                    .speed(0.1)
+                                    .suffix(" MP"),
+                            );
+                        }
+                        Resize::Percentage(p) => {
+                            ui.add(egui::DragValue::new(p).range(PERCENTAGE_RANGE).suffix(" %"));
+                        }
+                    }
+                    if s.resize != Resize::None {
+                        ui.checkbox(&mut s.dont_enlarge, "Don't Enlarge");
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Resolution:");
+                    ui.add(
+                        egui::DragValue::new(&mut s.ppi)
+                            .range(1..=2400)
+                            .suffix(" pixels per inch"),
+                    );
+                });
+
+                ui.separator();
+                ui.label(export_summary(s, full));
+                ui.horizontal(|ui| {
+                    let ready = can_start_export(true, busy);
+                    let export = ui
+                        .add_enabled(ready, egui::Button::new("Export..."))
+                        .on_disabled_hover_text("Wait for the current export to finish");
+                    if export.clicked() {
+                        go = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        // Pressing Export does not close the window yet: it closes once the export starts.
+        self.export_dialog = open && !cancel;
+        go
     }
 
     fn poll_jobs(&mut self) {
@@ -176,7 +316,13 @@ impl RawlabApp {
                 Job::Decoded(path, Err(e)) => {
                     self.status = format!("Could not open {}: {e}", file_name(&path))
                 }
-                Job::Exported(Ok(path)) => self.status = format!("Exported {}", path.display()),
+                Job::Exported(Ok((path, None))) => self.status = format!("Exported {}", path.display()),
+                Job::Exported(Ok((path, Some(q)))) => {
+                    self.status = format!(
+                        "Exported {} (quality lowered to {q} to fit the size limit)",
+                        path.display()
+                    )
+                }
                 Job::Exported(Err(e)) => self.status = format!("Export failed: {e}"),
             }
         }
@@ -197,8 +343,8 @@ impl RawlabApp {
         if open {
             self.pick_and_open(ctx);
         }
-        if export {
-            self.export(ctx);
+        if export && self.photo.is_some() {
+            self.export_dialog = true;
         }
         if let Some(p) = &mut self.photo {
             if redo {
@@ -393,6 +539,23 @@ fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> bool {
     .inner
 }
 
+fn px_value(v: &mut u32) -> egui::DragValue<'_> {
+    egui::DragValue::new(v).range(1..=65_535).suffix(" px")
+}
+
+/// Whether the export settings window stays open after Export was pressed. It closes only
+/// when the export started; a cancelled save dialog or a size error keeps it, with its settings,
+/// so the user can fix and retry.
+fn dialog_stays_open(open: bool, export_started: bool) -> bool {
+    open && !export_started
+}
+
+/// An export can start when a photo is open and no other export is still running. Two at
+/// once would race on the toolbar status and could both write the same file.
+fn can_start_export(photo_open: bool, exporting: bool) -> bool {
+    photo_open && !exporting
+}
+
 /// Whether a curve drag's move starts a new undo step: only the first move of a drag on an
 /// existing point. A drag that began by adding a point already started its step.
 fn drag_move_begins_edit(drag_started: bool, point_added: bool) -> bool {
@@ -513,7 +676,7 @@ impl eframe::App for RawlabApp {
                     .add_enabled(self.photo.is_some(), egui::Button::new("Export JPEG..."))
                     .clicked()
                 {
-                    self.export(&ctx);
+                    self.export_dialog = true;
                 }
                 for b in [&self.opening, &self.exporting].into_iter().flatten() {
                     ui.spinner();
@@ -545,6 +708,10 @@ impl eframe::App for RawlabApp {
                 egui::ScrollArea::vertical().show(ui, |ui| self.develop_panel(ui));
             });
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
+        if self.export_dialog && self.export_dialog(&ctx) {
+            let started = self.export(&ctx);
+            self.export_dialog = dialog_stays_open(self.export_dialog, started);
+        }
     }
 }
 
@@ -552,6 +719,26 @@ impl eframe::App for RawlabApp {
 mod tests {
     use super::*;
     use crate::state::CurveChannel;
+
+    #[test]
+    fn export_window_closes_only_when_the_export_starts() {
+        assert!(!dialog_stays_open(true, true), "started: close");
+        assert!(
+            dialog_stays_open(true, false),
+            "save dialog cancelled or size error: stay"
+        );
+        assert!(!dialog_stays_open(false, false), "already closed stays closed");
+    }
+
+    #[test]
+    fn second_export_waits_for_the_first() {
+        assert!(can_start_export(true, false));
+        assert!(!can_start_export(true, true), "a running export blocks another");
+        assert!(
+            !can_start_export(false, false),
+            "nothing to export without a photo"
+        );
+    }
 
     /// Replays the editor's calls for one drag and counts the undo steps it made.
     fn undo_steps_for_drag(start_on_point: bool) -> usize {

@@ -409,6 +409,24 @@ fn export_ignores_previews_rendered_at_the_same_time() {
 }
 
 #[test]
+fn resized_export_has_the_requested_size_and_same_look() {
+    use rawlab_core::export::{Resize, output_size};
+    let Some(e) = engine() else { return };
+    let frame = gradient_frame(240, 160);
+    let img = e.load(&frame).unwrap();
+    let params = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let size = output_size(img.display_size(), Resize::LongEdge(60), true);
+    let (w, h, small) = e.render_rgba(&img, &params, size).unwrap();
+    assert_eq!((w, h), (60, 40));
+    assert_eq!(small.len(), 60 * 40 * 4);
+    let (_, _, full) = e.render_full_rgba(&img, &params).unwrap();
+    let (a, b) = (mean_rgb(&small), mean_rgb(&full));
+    for c in 0..3 {
+        assert!((a[c] - b[c]).abs() < 2.0, "{a:?} vs {b:?}");
+    }
+}
+
+#[test]
 fn vibrance_and_saturation_match_cpu() {
     let frame = gradient_frame(64, 48);
     for (vibrance, saturation) in [
@@ -427,6 +445,19 @@ fn vibrance_and_saturation_match_cpu() {
             },
         );
     }
+}
+
+#[test]
+fn oversized_export_is_an_error() {
+    let Some(e) = engine() else { return };
+    let frame = gradient_frame(16, 16);
+    let img = e.load(&frame).unwrap();
+    let params = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let too_big = e.device.limits().max_texture_dimension_2d + 1;
+    assert!(matches!(
+        e.render_rgba(&img, &params, (too_big, 10)),
+        Err(GpuError::TooLarge(..))
+    ));
 }
 
 #[test]
