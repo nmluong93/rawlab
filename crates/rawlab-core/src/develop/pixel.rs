@@ -1,0 +1,92 @@
+//! One pixel through the whole per-pixel develop chain, and the full CPU reference render.
+
+use rayon::prelude::*;
+
+use crate::color;
+use crate::curve;
+use crate::decode::RawFrame;
+use crate::recipe::EditRecipe;
+
+use super::color_adjust::adjust_color;
+use super::demosaic::demosaic_bilinear;
+use super::params::DevelopParams;
+use super::tone::{TONE_GAMMA, tone_v1};
+
+/// Develop one demosaiced camera-RGB pixel (normalized 0..1, before white balance) into
+/// linear sRGB 0..1.
+pub fn develop_pixel(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
+    // White balance, then clip so saturated highlights stay neutral instead of turning pink.
+    let wb = [
+        (cam[0] * p.wb[0]).min(1.0),
+        (cam[1] * p.wb[1]).min(1.0),
+        (cam[2] * p.wb[2]).min(1.0),
+    ];
+    let rgb = color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0) * p.exposure_gain);
+
+    let l =
+        rgb[0] * color::REC2020_LUMA[0] + rgb[1] * color::REC2020_LUMA[1] + rgb[2] * color::REC2020_LUMA[2];
+    let v = l.max(0.0).powf(1.0 / TONE_GAMMA);
+    let l2 = tone_v1(v, p).powf(TONE_GAMMA);
+    let mut toned = if l > 1e-6 {
+        rgb.map(|c| c * (l2 / l))
+    } else {
+        [l2; 3]
+    };
+
+    if p.curve_on {
+        for (c, v) in toned.iter_mut().enumerate() {
+            // Channels are never negative here, but clamp anyway: pow of a negative base is NaN
+            // on the CPU and undefined on the GPU.
+            let g = curve::apply(&p.curve, c, v.max(0.0).powf(1.0 / curve::CURVE_GAMMA));
+            *v = g.max(0.0).powf(curve::CURVE_GAMMA);
+        }
+    }
+
+    let mut out = color::mul_vec(&p.rgb_to_out, toned);
+    if p.color_on {
+        out = adjust_color(out, p);
+    }
+    out.map(|c| c.clamp(0.0, 1.0))
+}
+
+/// An 8-bit sRGB image, 3 bytes per pixel.
+#[derive(Debug, Clone)]
+pub struct Rgb8Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// Full CPU reference render: demosaic, develop, orient, encode to 8-bit sRGB.
+pub fn render_cpu(frame: &RawFrame, recipe: &EditRecipe) -> Rgb8Image {
+    let p = DevelopParams::resolve(frame, recipe);
+    let cam = demosaic_bilinear(frame);
+    let (sw, sh) = (frame.width, frame.height);
+    let (dw, dh) = frame.display_size();
+    let m = frame.orientation.display_to_source();
+    let mut pixels = vec![0u8; (dw * dh * 3) as usize];
+    pixels
+        .par_chunks_mut((dw * 3) as usize)
+        .enumerate()
+        .for_each(|(dy, row)| {
+            for dx in 0..dw {
+                // Map pixel centres through the orientation transform.
+                let u = (dx as f32 + 0.5) / dw as f32;
+                let v = (dy as f32 + 0.5) / dh as f32;
+                let su = m[0][0] * u + m[0][1] * v + m[0][2];
+                let sv = m[1][0] * u + m[1][1] * v + m[1][2];
+                let sx = ((su * sw as f32) as u32).min(sw - 1);
+                let sy = ((sv * sh as f32) as u32).min(sh - 1);
+                let out = develop_pixel(cam[(sy * sw + sx) as usize], &p);
+                let i = (dx * 3) as usize;
+                for c in 0..3 {
+                    row[i + c] = (color::srgb_encode(out[c]) * 255.0 + 0.5) as u8;
+                }
+            }
+        });
+    Rgb8Image {
+        width: dw,
+        height: dh,
+        pixels,
+    }
+}

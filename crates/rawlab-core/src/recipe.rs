@@ -4,7 +4,35 @@ use serde::{Deserialize, Serialize};
 
 /// Current processing math. Bump only together with a new code path for the new math;
 /// recipes keep the version they were made with so their look never changes silently.
-pub const CURRENT_PROCESS_VERSION: u32 = 1;
+pub const CURRENT_PROCESS_VERSION: u32 = ProcessVersion::CURRENT.number();
+
+/// The develop math a recipe asks for. Code that depends on the math matches on this enum
+/// (never on the raw number), so adding a version is a compile error at every place that must
+/// handle it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessVersion {
+    V1,
+}
+
+impl ProcessVersion {
+    /// The version new edits are made with.
+    pub const CURRENT: Self = Self::V1;
+
+    /// The version stored as `n` in a recipe, if this build knows it.
+    pub const fn from_number(n: u32) -> Option<Self> {
+        match n {
+            1 => Some(Self::V1),
+            _ => None,
+        }
+    }
+
+    /// The number stored in recipes.
+    pub const fn number(self) -> u32 {
+        match self {
+            Self::V1 => 1,
+        }
+    }
+}
 
 /// White balance choice.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -229,10 +257,17 @@ impl EditRecipe {
     /// know) is refused rather than rendered with the wrong math.
     pub fn from_json(s: &str) -> Result<Self, RecipeError> {
         let r: Self = serde_json::from_str(s)?;
-        if r.process_version == 0 || r.process_version > CURRENT_PROCESS_VERSION {
+        if ProcessVersion::from_number(r.process_version).is_none() {
             return Err(RecipeError::UnsupportedVersion(r.process_version));
         }
         Ok(r)
+    }
+
+    /// The develop math to render this recipe with. Stored recipes are checked by
+    /// [`EditRecipe::from_json`]; a recipe built in code with an unknown number renders with the
+    /// current math.
+    pub fn process(&self) -> ProcessVersion {
+        ProcessVersion::from_number(self.process_version).unwrap_or(ProcessVersion::CURRENT)
     }
 }
 
@@ -299,6 +334,18 @@ mod tests {
         assert_eq!(old.hsl, [HslBand::default(); 8]);
         assert_eq!(old.tone_curve, ToneCurve::default());
         assert_eq!((old.vibrance, old.saturation), (0.0, 0.0));
+    }
+
+    #[test]
+    fn process_version_numbers_round_trip() {
+        assert_eq!(ProcessVersion::from_number(1), Some(ProcessVersion::V1));
+        assert_eq!(ProcessVersion::CURRENT.number(), CURRENT_PROCESS_VERSION);
+        assert_eq!(EditRecipe::default().process(), ProcessVersion::CURRENT);
+        let future = EditRecipe {
+            process_version: 99,
+            ..Default::default()
+        };
+        assert_eq!(future.process(), ProcessVersion::CURRENT);
     }
 
     #[test]

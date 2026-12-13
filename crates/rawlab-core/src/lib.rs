@@ -12,4 +12,4 @@ pub mod synthetic;
 
 pub use decode::{DecodeError, Orientation, RawDecoder, RawFrame, decode_file};
 pub use develop::{DevelopParams, as_shot_temp_tint, render_cpu};
-pub use recipe::{CurvePoint, EditRecipe, HslBand, RecipeError, ToneCurve, WhiteBalance};
+pub use recipe::{CurvePoint, EditRecipe, HslBand, ProcessVersion, RecipeError, ToneCurve, WhiteBalance};

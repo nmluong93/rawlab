@@ -131,6 +131,20 @@ impl RawFrame {
     }
 }
 
+/// File extensions (lowercase) of RAW formats. The single list used by the Open dialog and by
+/// the export guard that refuses to write over an original.
+pub const RAW_EXTENSIONS: &[&str] = &[
+    "arw", "srf", "sr2", "cr2", "cr3", "crw", "nef", "nrw", "raf", "rw2", "orf", "pef", "dng", "rwl", "iiq",
+    "3fr", "fff", "mos", "srw", "x3f", "erf", "kdc", "dcr", "mrw",
+];
+
+/// True if the path looks like a RAW original (any letter case). Exports must never write over one.
+pub fn is_raw_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| RAW_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// Anything that can turn a RAW file into a [`RawFrame`].
 pub trait RawDecoder: Send + Sync {
     fn name(&self) -> &'static str;

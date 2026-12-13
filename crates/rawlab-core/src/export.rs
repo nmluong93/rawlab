@@ -12,17 +12,7 @@ pub enum ExportError {
     Encode(#[from] jpeg_encoder::EncodingError),
 }
 
-const RAW_EXTENSIONS: &[&str] = &[
-    "arw", "srf", "sr2", "cr2", "cr3", "crw", "nef", "nrw", "raf", "rw2", "orf", "pef", "dng", "rwl", "iiq",
-    "3fr", "fff", "mos", "srw", "x3f", "erf", "kdc", "dcr", "mrw",
-];
-
-/// True if the path looks like a RAW original. Exports must never write over one.
-pub fn is_raw_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| RAW_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-}
+pub use crate::decode::is_raw_path;
 
 /// Pixel layout of the buffer passed to [`write_jpeg`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

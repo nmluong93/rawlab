@@ -1,0 +1,105 @@
+//! Turning an [`EditRecipe`] into [`DevelopParams`], the numbers the pipeline uses directly.
+
+use crate::color::{self, Mat3};
+use crate::curve::{self, CurveLut};
+use crate::decode::RawFrame;
+use crate::recipe::{EditRecipe, ProcessVersion, WhiteBalance};
+
+use super::color_adjust::{HSL_CENTERS_DEG, HSL_HUE_REACH};
+
+/// Recipe values resolved into the numbers the pipeline uses directly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DevelopParams {
+    /// Multipliers applied to camera RGB, scaled so the smallest is 1.
+    pub wb: [f32; 3],
+    /// White-balanced camera RGB to linear Rec.2020.
+    pub cam_to_rgb: Mat3,
+    /// Linear Rec.2020 to linear sRGB (display and JPEG output).
+    pub rgb_to_out: Mat3,
+    /// 2^exposure
+    pub exposure_gain: f32,
+    /// Tone sliders scaled to -1..1.
+    pub contrast: f32,
+    pub highlights: f32,
+    pub shadows: f32,
+    pub whites: f32,
+    pub blacks: f32,
+    /// Tone curve table, used when `curve_on`.
+    pub curve: CurveLut,
+    pub curve_on: bool,
+    /// Color mixer per band: hue shift (radians), saturation change and luminance change
+    /// (each -1..1 scaled), and unused. Order of [`HSL_CENTERS_DEG`].
+    pub hsl: [[f32; 4]; 8],
+    /// Vibrance and saturation, -1..1.
+    pub vibrance: f32,
+    pub saturation: f32,
+    /// True when any color mixer, vibrance or saturation value is set. When false the Oklab
+    /// stage is skipped, so photos without these edits render exactly as before.
+    pub color_on: bool,
+}
+
+impl DevelopParams {
+    /// Resolve `recipe` for `frame` with the develop math the recipe's process version asks for.
+    pub fn resolve(frame: &RawFrame, recipe: &EditRecipe) -> Self {
+        match recipe.process() {
+            ProcessVersion::V1 => Self::resolve_v1(frame, recipe),
+        }
+    }
+
+    fn resolve_v1(frame: &RawFrame, recipe: &EditRecipe) -> Self {
+        let r = recipe.clamped();
+        let mult = match r.white_balance {
+            WhiteBalance::AsShot => frame.as_shot_wb,
+            WhiteBalance::Custom { temperature, tint } => {
+                color::multipliers_for_temp_tint(&frame.xyz_to_cam, temperature, tint)
+            }
+        };
+        let min = mult.iter().cloned().fold(f32::INFINITY, f32::min).max(1e-6);
+        let curve_on = !curve::is_identity(&r.tone_curve);
+        Self {
+            wb: mult.map(|m| m / min),
+            cam_to_rgb: color::cam_to_rec2020(&frame.xyz_to_cam),
+            rgb_to_out: color::rec2020_to_srgb(),
+            exposure_gain: r.exposure.exp2(),
+            contrast: r.contrast / 100.0,
+            highlights: r.highlights / 100.0,
+            shadows: r.shadows / 100.0,
+            whites: r.whites / 100.0,
+            blacks: r.blacks / 100.0,
+            // Most edits leave the curve alone; skip baking it on every slider change then.
+            curve: if curve_on {
+                curve::bake(&r.tone_curve)
+            } else {
+                curve::IDENTITY_LUT
+            },
+            curve_on,
+            hsl: hsl_params(&r),
+            vibrance: r.vibrance / 100.0,
+            saturation: r.saturation / 100.0,
+            color_on: r.vibrance != 0.0
+                || r.saturation != 0.0
+                || r.hsl.iter().any(|b| *b != crate::recipe::HslBand::default()),
+        }
+    }
+}
+
+fn hsl_params(r: &EditRecipe) -> [[f32; 4]; 8] {
+    let c = HSL_CENTERS_DEG;
+    std::array::from_fn(|i| {
+        let b = r.hsl[i];
+        let next = if i == 7 { c[0] + 360.0 } else { c[i + 1] };
+        let prev = if i == 0 { c[7] - 360.0 } else { c[i - 1] };
+        let gap = if b.hue >= 0.0 { next - c[i] } else { c[i] - prev };
+        [
+            (b.hue / 100.0 * gap * HSL_HUE_REACH).to_radians(),
+            b.saturation / 100.0,
+            b.luminance / 100.0,
+            0.0,
+        ]
+    })
+}
+
+/// As-shot white balance expressed as temperature and tint, for the UI.
+pub fn as_shot_temp_tint(frame: &RawFrame) -> (f32, f32) {
+    color::temp_tint_from_multipliers(&frame.xyz_to_cam, frame.as_shot_wb)
+}
