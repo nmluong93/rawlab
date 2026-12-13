@@ -123,9 +123,12 @@ impl RawlabApp {
     /// Save the open photo's edits now and bring its catalog thumbnail up to date: in the
     /// background when given the UI context, otherwise (the app is closing) before returning.
     pub(super) fn close_photo(&mut self, background: Option<&egui::Context>) {
-        self.save_recipe();
-        if let Some(ctx) = background {
-            self.hand_off_unsaved(ctx);
+        match background {
+            Some(ctx) => {
+                self.save_recipe();
+                self.hand_off_unsaved(ctx);
+            }
+            None => self.save_before_quit(),
         }
         let Some(photo) = &mut self.photo else { return };
         let Some(id) = photo.id else { return };
