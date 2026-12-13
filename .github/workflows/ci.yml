@@ -12,8 +12,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Experiment (3 runs)
+      - uses: taiki-e/install-action@nextest
+      - name: Experiment in debug, alone
+        run: cargo test -p rawlab-gpu readback_experiment -- --ignored --nocapture 2>&1 | grep EXPERIMENT || true
+      - name: Experiment in debug, next to the whole suite in parallel (3 runs)
         run: |
           for i in 1 2 3; do
-            cargo test --release -p rawlab-gpu readback_experiment -- --ignored --nocapture 2>&1 | grep EXPERIMENT || true
+            cargo nextest run --workspace --run-ignored all --no-fail-fast --success-output immediate 2>&1 | grep -E "EXPERIMENT|FAIL|panicked|differs" || true
           done
