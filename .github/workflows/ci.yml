@@ -1,41 +1,19 @@
 name: CI
 
+# Scratch workflow for the issue 8 experiment branch only. Not for main.
 on:
-  push:
-    branches: [main]
   pull_request:
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+  experiment:
+    name: Readback experiment (macos)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Software GPU for GPU tests (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-x11-0
-      - uses: taiki-e/install-action@nextest
-      - name: Format
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      # nextest runs every test in its own process, in parallel. This catches tests that share
-      # state by accident, which plain `cargo test` threads can hide.
-      - name: Tests (parallel)
-        run: cargo nextest run --workspace --no-fail-fast
-      # Informational only: CI machines are not the M2 target (Linux uses a software GPU), so
-      # the numbers are printed for comparison but cannot fail the build. Budgets are checked
-      # by running the same benchmark on the Mac.
-      - name: Benchmark (synthetic 24 MP, informational)
-        run: cargo run --release -p rawlab-gpu --example bench
+      - name: Experiment (3 runs)
+        run: |
+          for i in 1 2 3; do
+            cargo test --release -p rawlab-gpu readback_experiment -- --ignored --nocapture 2>&1 | grep EXPERIMENT || true
+          done

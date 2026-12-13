@@ -566,3 +566,105 @@ fn develop_output_is_opaque() {
     let (_, _, px) = render_gpu(g, &frame, &recipe);
     assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 }
+
+/// Experiment for issue 8 (not for main): flood previews without pacing and look at what an
+/// unfinished export readback really is. Run with `-- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn readback_experiment() {
+    let Some(g) = gpu() else { return };
+    let (device, queue) = (&g.h.device, &g.h.queue);
+    let frame = gradient_frame(64, 40);
+    let img = std::sync::Arc::new(GpuImage::upload(device, queue, &g.p, &frame).unwrap());
+    let params = DevelopParams::resolve(&frame, &EditRecipe::default());
+    let preview = create_output_texture(device, 32, 20);
+    let (w, h) = (64u32, 40u32);
+    let padded = 256u32;
+
+    // One export: render + copy, submit, then map after `wait`. Returns (index, pixels ok?).
+    let export_once = |mode: &str| -> (u64, bool, String) {
+        let target = create_output_texture(device, w, h);
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("exp readback"),
+            size: (padded * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        let uniform = Pipelines::develop_uniform(&img, &params, &target);
+        let binding = DevelopBinding::with_contents(device, &g.p, &img.base, &uniform);
+        g.p.encode_pass(&mut enc, &binding, &target);
+        enc.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        let idx = queue.submit([enc.finish()]);
+        let read = |label: &str| -> (bool, String) {
+            let slice = readback.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            rx.recv().unwrap().unwrap();
+            let data = slice.get_mapped_range().unwrap();
+            let ok = data.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+            let zero = data.iter().all(|&b| b == 0);
+            let nz = data.iter().filter(|&&b| b != 0).count();
+            drop(data);
+            readback.unmap();
+            (ok, format!("{label}: ok={ok} all_zero={zero} nonzero_bytes={nz}"))
+        };
+        if mode == "wait_own" {
+            device
+                .poll(wgpu::PollType::Wait { submission_index: Some(idx.clone()), timeout: None })
+                .unwrap();
+        }
+        let (ok, first) = read("first map");
+        if ok {
+            return (0, true, first);
+        }
+        // Unfinished: wait a while and map the same buffer again, with no new GPU work for it.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let (_, second) = read("after 200 ms");
+        (0, false, format!("{first}; {second}"))
+    };
+
+    for mode in ["plain", "wait_own"] {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let mut bad = Vec::new();
+        let mut previews = 0u64;
+        std::thread::scope(|s| {
+            let ex = s.spawn(|| {
+                let mut out = Vec::new();
+                for i in 0..150 {
+                    let (_, ok, msg) = export_once(mode);
+                    if !ok {
+                        out.push(format!("export {i}: {msg}"));
+                    }
+                }
+                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                out
+            });
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                g.p.render(device, queue, &img, &params, &preview);
+                previews += 1;
+            }
+            bad = ex.join().unwrap();
+        });
+        println!("EXPERIMENT mode={mode} previews={previews} unfinished={}", bad.len());
+        for b in bad.iter().take(10) {
+            println!("EXPERIMENT   {b}");
+        }
+    }
+    println!("EXPERIMENT adapter: {}", g.h.adapter_name);
+}
