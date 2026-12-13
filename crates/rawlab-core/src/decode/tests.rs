@@ -234,4 +234,5 @@ fn reads_sony_summary_without_decoding() {
     assert!(s.captured.is_some());
     let p = s.preview.expect("Sony files embed a preview");
     assert!(p.width >= 640 && p.rgb.len() == (p.width * p.height * 3) as usize);
+    assert!(p.width.max(p.height) <= 1024);
 }

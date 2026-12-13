@@ -26,8 +26,9 @@ pub struct PhotoSummary {
     /// Capture time as the camera wrote it (EXIF `YYYY:MM:DD HH:MM:SS`), if any.
     pub captured: Option<String>,
     pub orientation: Orientation,
-    /// The JPEG preview embedded by the camera, decoded but not yet turned upright: apply
-    /// `orientation` to display it. `None` when the file has no usable preview.
+    /// The JPEG preview embedded by the camera, decoded, shrunk to at most 1024 pixels on its
+    /// long side, and not yet turned upright: apply `orientation` to display it. `None` when the
+    /// file has no usable preview.
     pub preview: Option<PreviewImage>,
 }
 

@@ -56,6 +56,9 @@ impl RawDecoder for RawlerDecoder {
     }
 }
 
+/// Longest side of the preview [`PhotoSummary`] keeps; plenty for catalog thumbnails.
+const PREVIEW_MAX_SIDE: u32 = 1024;
+
 /// The shared rawler loader (camera definitions are parsed once).
 fn loader() -> &'static rawler::RawLoader {
     static LOADER: std::sync::OnceLock<rawler::RawLoader> = std::sync::OnceLock::new();
@@ -78,7 +81,17 @@ fn summary_from_rawler(source: &rawler::rawsource::RawSource) -> Result<PhotoSum
         .flatten()
         .or_else(|| decoder.thumbnail_image(source, &params).ok().flatten())
         .map(|img| {
-            let rgb = img.to_rgb8();
+            // Some brands embed a full-size JPEG: shrink it at once, so parallel imports do not
+            // each hold a full-resolution RGB copy.
+            let (w, h) = (img.width(), img.height());
+            let img = if w.max(h) > PREVIEW_MAX_SIDE {
+                let scale = PREVIEW_MAX_SIDE as f64 / w.max(h) as f64;
+                let side = |v: u32| ((v as f64 * scale).round() as u32).max(1);
+                img.thumbnail(side(w), side(h))
+            } else {
+                img
+            };
+            let rgb = img.into_rgb8();
             PreviewImage {
                 width: rgb.width(),
                 height: rgb.height(),
