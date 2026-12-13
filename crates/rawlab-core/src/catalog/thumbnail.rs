@@ -41,13 +41,18 @@ pub fn thumbnail_size(size: (u32, u32), max_side: u32) -> (u32, u32) {
 }
 
 /// An upright thumbnail from an embedded preview: turned by the RAW's `orientation` and scaled
-/// to fit `max_side`.
-pub fn preview_thumbnail(preview: &PreviewImage, orientation: Orientation, max_side: u32) -> PreviewImage {
-    let Some(buf) = image::RgbImage::from_raw(preview.width, preview.height, preview.rgb.clone()) else {
-        // A preview whose pixel count does not match its size: keep what we have, unscaled.
-        return preview.clone();
+/// to fit `max_side`. Takes the preview by value so its pixels are not copied.
+pub fn preview_thumbnail(preview: PreviewImage, orientation: Orientation, max_side: u32) -> PreviewImage {
+    let size = (preview.width, preview.height);
+    let Some(buf) = image::RgbImage::from_raw(size.0, size.1, preview.rgb) else {
+        // A preview whose pixel count does not match its size has nothing usable.
+        return PreviewImage {
+            width: 0,
+            height: 0,
+            rgb: Vec::new(),
+        };
     };
-    let (w, h) = thumbnail_size((preview.width, preview.height), max_side);
+    let (w, h) = thumbnail_size(size, max_side);
     let mut img = image::DynamicImage::ImageRgb8(buf).thumbnail(w, h);
     img.apply_orientation(image_orientation(orientation));
     let rgb = img.to_rgb8();

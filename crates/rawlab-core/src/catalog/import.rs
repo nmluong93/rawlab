@@ -108,8 +108,8 @@ type ReadPhoto = (NewPhoto, Option<Vec<u8>>);
 
 fn read_photo(file: &Path, decoder: &dyn RawDecoder) -> Result<ReadPhoto, String> {
     let file_size = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
-    let summary = decoder.read_summary(file).map_err(|e| e.to_string())?;
-    let thumb = summary_thumbnail(&summary);
+    let mut summary = decoder.read_summary(file).map_err(|e| e.to_string())?;
+    let thumb = summary_thumbnail(&mut summary);
     let camera = Some(summary.camera_name()).filter(|c| !c.is_empty());
     Ok((
         NewPhoto {
@@ -125,8 +125,11 @@ fn read_photo(file: &Path, decoder: &dyn RawDecoder) -> Result<ReadPhoto, String
 
 /// The embedded preview as a stored thumbnail. A file without a usable preview gets none; the
 /// app renders one when the photo is first opened.
-fn summary_thumbnail(summary: &PhotoSummary) -> Option<Vec<u8>> {
-    let preview = summary.preview.as_ref()?;
+fn summary_thumbnail(summary: &mut PhotoSummary) -> Option<Vec<u8>> {
+    let preview = summary.preview.take()?;
     let t = preview_thumbnail(preview, summary.orientation, THUMBNAIL_SIDE);
+    if t.width == 0 {
+        return None;
+    }
     encode_thumbnail(t.width, t.height, &t.rgb, PixelLayout::Rgb8).ok()
 }

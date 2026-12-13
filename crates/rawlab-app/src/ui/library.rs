@@ -22,17 +22,19 @@ pub struct GridOutput {
 const THUMB_BOX: f32 = 160.0;
 
 /// The thumbnail grid. Only the rows on screen are laid out. Click selects, double-click or
-/// Enter opens in Develop, arrow keys move the selection, right-click offers removal.
+/// Enter opens in Develop, arrow keys move the selection (when `keys` is true), right-click
+/// offers removal.
 pub fn library_grid(
     ui: &mut egui::Ui,
     library: &LibraryState,
     thumbs: &mut ThumbCache<egui::TextureHandle>,
+    keys: bool,
 ) -> GridOutput {
     let photos = library.photos();
     let columns = grid_columns(ui.available_width(), GRID_CELL.0);
     let rows = photos.len().div_ceil(columns);
     let mut out = GridOutput {
-        action: keyboard(ui, library, columns),
+        action: keys.then(|| keyboard(ui, library, columns)).flatten(),
         want_thumbs: Vec::new(),
     };
     egui::ScrollArea::vertical()

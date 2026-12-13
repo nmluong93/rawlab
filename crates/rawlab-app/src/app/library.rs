@@ -91,7 +91,7 @@ impl RawlabApp {
         };
         if self.importing.is_some() {
             // One import at a time; this one starts when the running one finishes.
-            self.queued_import = Some((inputs, open_first));
+            self.queued_imports.push_back((inputs, open_first));
             self.status = "Waiting for the running import to finish...".into();
             return;
         }
@@ -115,7 +115,7 @@ impl RawlabApp {
         result: Result<ImportReport, String>,
         ctx: &egui::Context,
     ) {
-        if let Some((inputs, open)) = self.queued_import.take() {
+        if let Some((inputs, open)) = self.queued_imports.pop_front() {
             self.import(inputs, open, ctx);
         }
         let report = match result {
@@ -133,9 +133,11 @@ impl RawlabApp {
         };
         match report.photos.first() {
             Some(&first) if open_first => self.open_photo(first, ctx),
+            // Stay in Develop when the import was started from there; the user is editing.
             first => {
-                self.library.select(first.copied());
-                self.show_library(ctx);
+                if self.module == Module::Library {
+                    self.library.select(first.copied());
+                }
             }
         }
     }
@@ -200,7 +202,9 @@ impl RawlabApp {
                 });
                 return;
             }
-            output = Some(library_grid(ui, &self.library, &mut self.thumbs));
+            // While the remove dialog is open, keys belong to it, not to the grid.
+            let keys = self.confirm_remove.is_none();
+            output = Some(library_grid(ui, &self.library, &mut self.thumbs, keys));
         });
         if let Some(out) = output {
             self.load_thumbnails(&out.want_thumbs, ctx);
