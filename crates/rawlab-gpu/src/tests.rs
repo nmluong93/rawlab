@@ -47,6 +47,35 @@ fn max_diff(gpu: &[u8], cpu: &[u8]) -> u8 {
         .unwrap_or(0)
 }
 
+/// Where and how GPU RGBA differs from CPU RGB, for failure messages of flaky tests.
+fn describe_mismatch(gpu: &[u8], cpu: &[u8], width: usize) -> String {
+    let px: Vec<_> = gpu
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(cpu.as_chunks::<3>().0)
+        .collect();
+    let bad: Vec<usize> = (0..px.len())
+        .filter(|&i| (0..3).any(|c| px[i].0[c].abs_diff(px[i].1[c]) > 2))
+        .collect();
+    let zero = gpu.iter().all(|&b| b == 0);
+    let (first, last) = (
+        bad.first().copied().unwrap_or(0),
+        bad.last().copied().unwrap_or(0),
+    );
+    format!(
+        "{} of {} pixels differ (rows {}..={}); first at ({}, {}): gpu {:?} cpu {:?}; all zero: {zero}",
+        bad.len(),
+        px.len(),
+        first / width,
+        last / width,
+        first % width,
+        first / width,
+        px.get(first).map(|p| *p.0),
+        px.get(first).map(|p| *p.1),
+    )
+}
+
 fn assert_matches_cpu(frame: &RawFrame, recipe: &EditRecipe) {
     let Some(g) = gpu() else { return };
     let (w, h, gpu_px) = render_gpu(g, frame, recipe);
@@ -365,9 +394,13 @@ fn export_ignores_previews_rendered_at_the_same_time() {
         while !exporter.is_finished() {
             g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
         }
-        for px in exporter.join().unwrap() {
-            let d = max_diff(&px, &expected);
-            assert!(d <= 2, "export picked up preview settings: differs by {d}/255");
+        for (n, px) in exporter.join().unwrap().iter().enumerate() {
+            let d = max_diff(px, &expected);
+            assert!(
+                d <= 2,
+                "export {n} picked up preview settings: differs by {d}/255. {}",
+                describe_mismatch(px, &expected, 64)
+            );
         }
     });
 }
