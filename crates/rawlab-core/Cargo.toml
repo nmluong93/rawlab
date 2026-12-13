@@ -13,3 +13,5 @@ serde_json.workspace = true
 thiserror.workspace = true
 rayon.workspace = true
 jpeg-encoder.workspace = true
+image.workspace = true
+rusqlite.workspace = true

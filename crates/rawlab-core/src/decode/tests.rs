@@ -207,3 +207,31 @@ fn metadata_frame_drops_samples_but_resolves_the_same() {
     assert_eq!((meta.width, meta.height), (frame.width, frame.height));
     assert_eq!(before, crate::DevelopParams::resolve(&meta, &recipe));
 }
+
+#[test]
+fn orientation_from_exif_values() {
+    assert_eq!(Orientation::from_exif(1), Orientation::Normal);
+    assert_eq!(Orientation::from_exif(6), Orientation::Rotate90);
+    assert_eq!(Orientation::from_exif(8), Orientation::Rotate270);
+    assert_eq!(Orientation::from_exif(3), Orientation::Rotate180);
+    assert_eq!(Orientation::from_exif(0), Orientation::Normal);
+    assert_eq!(Orientation::from_exif(42), Orientation::Normal);
+}
+
+#[test]
+#[ignore = "needs a RAW file in test-images/"]
+fn reads_sony_summary_without_decoding() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-images");
+    let file = std::fs::read_dir(&dir)
+        .expect("test-images/ exists")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("arw")))
+        .expect("an .ARW file in test-images/");
+    let t = std::time::Instant::now();
+    let s = default_decoder().read_summary(&file).expect("reads");
+    println!("summary in {:?}: {s:?}", t.elapsed());
+    assert!(s.make.eq_ignore_ascii_case("sony"));
+    assert!(s.captured.is_some());
+    let p = s.preview.expect("Sony files embed a preview");
+    assert!(p.width >= 640 && p.rgb.len() == (p.width * p.height * 3) as usize);
+}

@@ -1,0 +1,54 @@
+//! The catalog's table layout. `PRAGMA user_version` holds the schema version; each step in
+//! [`MIGRATIONS`] moves a catalog up by one, so older catalogs are upgraded in place and a
+//! catalog from a newer build is refused instead of being damaged.
+
+use rusqlite::Connection;
+
+use super::CatalogError;
+
+/// Each entry upgrades the schema from version `i` to `i + 1`. Never edit a shipped entry; add
+/// a new one.
+const MIGRATIONS: &[&str] = &[
+    // 0 -> 1: photos and their thumbnails.
+    "CREATE TABLE photos (
+        id            INTEGER PRIMARY KEY,
+        -- Absolute path of the original. The original is only ever read.
+        path          TEXT NOT NULL UNIQUE,
+        file_name     TEXT NOT NULL,
+        file_size     INTEGER NOT NULL,
+        camera        TEXT,
+        lens          TEXT,
+        -- As the camera wrote it: 'YYYY:MM:DD HH:MM:SS', which sorts by time as text.
+        captured_at   TEXT,
+        imported_at   INTEGER NOT NULL,
+        -- The EditRecipe as JSON; NULL until the photo is first edited.
+        recipe        TEXT,
+        edited_at     INTEGER
+    );
+    CREATE INDEX photos_captured ON photos (captured_at, file_name);
+    CREATE TABLE thumbnails (
+        photo_id      INTEGER PRIMARY KEY REFERENCES photos (id) ON DELETE CASCADE,
+        jpeg          BLOB NOT NULL
+    );",
+];
+
+/// The schema version this build writes.
+pub(super) const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
+
+/// Bring `conn` up to [`SCHEMA_VERSION`], in one transaction.
+pub(super) fn migrate(conn: &mut Connection) -> Result<(), CatalogError> {
+    let version: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(CatalogError::NewerVersion(version));
+    }
+    if version == SCHEMA_VERSION {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    for step in &MIGRATIONS[version as usize..] {
+        tx.execute_batch(step)?;
+    }
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    tx.commit()?;
+    Ok(())
+}

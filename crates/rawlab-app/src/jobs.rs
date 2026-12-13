@@ -5,13 +5,31 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use rawlab_core::RawFrame;
+use rawlab_core::catalog::{ImportReport, Thumbnail};
+use rawlab_core::{EditRecipe, PhotoId, RawFrame};
+
+/// A photo to open in Develop: its original, its catalog entry (none when the catalog could not
+/// be opened) and the edits to start from.
+pub struct OpenRequest {
+    pub path: PathBuf,
+    pub id: Option<PhotoId>,
+    pub recipe: EditRecipe,
+}
 
 /// The result of one piece of background work.
 pub enum Job {
-    Decoded(PathBuf, Result<(Box<RawFrame>, Duration), String>),
+    Decoded(Box<OpenRequest>, Result<(Box<RawFrame>, Duration), String>),
     /// The written file, and the encoder quality used when a size limit lowered it.
     Exported(Result<(PathBuf, Option<u8>), String>),
+    /// An import finished; `open_first` asks to open its first photo in Develop.
+    Imported {
+        open_first: bool,
+        result: Result<ImportReport, String>,
+    },
+    /// Decoded grid thumbnails; `None` for one that could not be read.
+    Thumbnails(Vec<(PhotoId, Option<Thumbnail>)>),
+    /// A thumbnail rendered from the developed photo, as JPEG bytes for the catalog.
+    ThumbnailRendered(PhotoId, Result<Vec<u8>, String>),
 }
 
 /// Spawns background jobs and collects their results.

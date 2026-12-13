@@ -1,0 +1,21 @@
+//! The photo catalog: one SQLite file that lists imported photos by the path of their
+//! original, with each photo's edit recipe and a small thumbnail. Originals are only read.
+//!
+//! - `store`: [`Catalog`], its errors and row types.
+//! - `schema`: the table layout and its migrations.
+//! - `import`: finding RAW files and adding them to a catalog.
+//! - `thumbnail`: making, encoding and decoding the stored thumbnails.
+
+mod import;
+mod schema;
+mod store;
+mod thumbnail;
+
+pub use import::{ImportReport, collect_raw_files, import_files};
+pub use store::{Catalog, CatalogError, CatalogPhoto, NewPhoto, PhotoId};
+pub use thumbnail::{
+    THUMBNAIL_SIDE, Thumbnail, decode_thumbnail, encode_thumbnail, preview_thumbnail, thumbnail_size,
+};
+
+#[cfg(test)]
+mod tests;

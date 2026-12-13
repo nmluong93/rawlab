@@ -467,3 +467,180 @@ fn lens_summary_explains_the_profile_in_use() {
         s.text
     );
 }
+
+// Library, autosave and thumbnail cache.
+
+mod library {
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    use rawlab_core::catalog::ImportReport;
+    use rawlab_core::{CatalogPhoto, EditRecipe, PhotoId};
+
+    use super::super::*;
+
+    fn photo(id: i64, name: &str) -> CatalogPhoto {
+        CatalogPhoto {
+            id: PhotoId(id),
+            path: PathBuf::from(format!("/photos/{name}")),
+            file_name: name.into(),
+            camera: None,
+            lens: None,
+            captured: None,
+            edited: false,
+            has_thumbnail: true,
+        }
+    }
+
+    fn library() -> LibraryState {
+        let mut l = LibraryState::default();
+        l.set_photos(
+            vec![photo(1, "a.arw"), photo(2, "b.arw"), photo(3, "c.arw")],
+            |p| p != Path::new("/photos/b.arw"),
+        );
+        l
+    }
+
+    #[test]
+    fn catalog_lives_in_pictures() {
+        assert_eq!(
+            default_catalog_path(Path::new("/Users/me")),
+            PathBuf::from("/Users/me/Pictures/rawlab/rawlab-catalog.db")
+        );
+    }
+
+    #[test]
+    fn missing_originals_are_flagged_once() {
+        let l = library();
+        assert!(!l.is_missing(PhotoId(1)));
+        assert!(l.is_missing(PhotoId(2)));
+    }
+
+    #[test]
+    fn selection_survives_a_refresh_only_while_listed() {
+        let mut l = library();
+        l.select(Some(PhotoId(3)));
+        assert_eq!(l.selected(), Some(PhotoId(3)));
+        l.set_photos(vec![photo(1, "a.arw"), photo(3, "c.arw")], |_| true);
+        assert_eq!(l.selected(), Some(PhotoId(3)));
+        l.set_photos(vec![photo(1, "a.arw")], |_| true);
+        assert_eq!(l.selected(), None);
+        // An id that is not listed cannot be selected.
+        l.select(Some(PhotoId(42)));
+        assert_eq!(l.selected(), None);
+    }
+
+    #[test]
+    fn neighbor_steps_and_stops_at_the_ends() {
+        let l = library();
+        assert_eq!(l.neighbor(None, 1), Some(PhotoId(1)));
+        assert_eq!(l.neighbor(Some(PhotoId(1)), 1), Some(PhotoId(2)));
+        assert_eq!(l.neighbor(Some(PhotoId(1)), -1), Some(PhotoId(1)));
+        assert_eq!(l.neighbor(Some(PhotoId(2)), 5), Some(PhotoId(3)));
+        assert_eq!(LibraryState::default().neighbor(None, 1), None);
+    }
+
+    #[test]
+    fn badges_update_without_reloading() {
+        let mut l = library();
+        l.set_edited(PhotoId(1), true);
+        assert!(l.photo(PhotoId(1)).unwrap().edited);
+        let mut p = photo(4, "d.arw");
+        p.has_thumbnail = false;
+        l.set_photos(vec![p], |_| true);
+        l.set_has_thumbnail(PhotoId(4));
+        assert!(l.photo(PhotoId(4)).unwrap().has_thumbnail);
+    }
+
+    #[test]
+    fn grid_columns_fit_the_width() {
+        assert_eq!(grid_columns(1000.0, 176.0), 5);
+        assert_eq!(grid_columns(100.0, 176.0), 1);
+        assert_eq!(grid_columns(f32::NAN, 176.0), 1);
+        assert_eq!(grid_columns(1000.0, 0.0), 1);
+    }
+
+    #[test]
+    fn autosave_waits_for_the_drag_to_stop() {
+        let t0 = Instant::now();
+        let mut a = Autosave::new(0, t0);
+        assert_eq!(a.due_in(t0), None);
+        a.observe(1, t0);
+        a.observe(2, t0 + Duration::from_millis(300));
+        // 300 ms after the last change: 200 ms to go.
+        assert_eq!(
+            a.due_in(t0 + Duration::from_millis(600)),
+            Some(Duration::from_millis(200))
+        );
+        assert_eq!(a.due_in(t0 + Duration::from_millis(900)), Some(Duration::ZERO));
+        a.mark_saved(a.revision());
+        assert!(!a.dirty());
+        assert_eq!(a.due_in(t0 + Duration::from_secs(5)), None);
+        // Undo back to the saved revision is not a change.
+        a.observe(2, t0 + Duration::from_secs(6));
+        assert!(!a.dirty());
+    }
+
+    #[test]
+    fn reopened_photo_starts_from_saved_edits_without_undo() {
+        let saved = EditRecipe {
+            exposure: 9.0, // out of range: clamped
+            contrast: 20.0,
+            ..Default::default()
+        };
+        let s = EditorState::from_saved(5000.0, 0.0, &saved);
+        assert_eq!(s.recipe().exposure, 5.0);
+        assert_eq!(s.recipe().contrast, 20.0);
+        assert!(!s.can_undo());
+        assert_eq!(s.revision(), 0);
+    }
+
+    #[test]
+    fn import_status_counts_and_names_failures() {
+        let mut r = ImportReport {
+            photos: vec![PhotoId(1), PhotoId(2), PhotoId(3)],
+            added: 2,
+            failed: vec![],
+        };
+        assert_eq!(import_status(&r), "Imported 2 photos · 1 already in the catalog");
+        r.failed.push((PathBuf::from("/x/bad.arw"), "broken".into()));
+        r.photos.truncate(1);
+        r.added = 1;
+        assert_eq!(
+            import_status(&r),
+            "Imported 1 photo · could not import bad.arw: broken"
+        );
+        r.failed.push((PathBuf::from("/x/worse.arw"), "gone".into()));
+        assert!(import_status(&r).ends_with("2 could not be imported (first: bad.arw: broken)"));
+    }
+
+    #[test]
+    fn thumb_cache_loads_each_once_and_drops_the_least_recent() {
+        let mut c: ThumbCache<u32> = ThumbCache::new(2);
+        let ids = [PhotoId(1), PhotoId(2), PhotoId(3)];
+        assert_eq!(c.start_loading(&ids[..2]), ids[..2]);
+        assert!(c.start_loading(&ids[..2]).is_empty());
+        c.finish(PhotoId(1), Some(10));
+        c.finish(PhotoId(2), Some(20));
+        assert_eq!(c.get(PhotoId(1)), Some(&10)); // 1 is now more recent than 2
+        assert_eq!(c.start_loading(&ids), [PhotoId(3)]);
+        c.finish(PhotoId(3), Some(30));
+        assert_eq!(c.loaded(), 2);
+        assert_eq!(c.get(PhotoId(2)), None);
+        assert_eq!(c.get(PhotoId(1)), Some(&10));
+        // Dropped thumbnails load again when scrolled back into view.
+        assert_eq!(c.start_loading(&[PhotoId(2)]), [PhotoId(2)]);
+    }
+
+    #[test]
+    fn thumb_cache_ignores_stale_results_and_remembers_failures() {
+        let mut c: ThumbCache<u32> = ThumbCache::new(10);
+        c.start_loading(&[PhotoId(1), PhotoId(2)]);
+        c.invalidate(PhotoId(1));
+        c.finish(PhotoId(1), Some(1)); // arrived after the photo changed: dropped
+        assert_eq!(c.get(PhotoId(1)), None);
+        c.finish(PhotoId(2), None);
+        assert!(c.start_loading(&[PhotoId(2)]).is_empty());
+        assert_eq!(c.get(PhotoId(2)), None);
+    }
+}
