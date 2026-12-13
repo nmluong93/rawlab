@@ -658,8 +658,19 @@ fn export_builds_guides_while_previews_render() {
                 .unwrap()
                 .2
         });
+        // Like the app, which renders at most one preview per displayed frame, each preview is
+        // finished before the next starts. Submitting previews in a tight loop with no wait
+        // queues hundreds of command buffers; on macOS CI's virtual GPU that made the export
+        // read back all zeros, every attempt, while the flood lasted.
         while !exporter.is_finished() {
-            g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+            let done =
+                g.p.render(&g.h.device, &g.h.queue, &img, &preview_params, &preview);
+            g.h.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(done),
+                    timeout: None,
+                })
+                .unwrap();
         }
         let d = max_diff(&exporter.join().unwrap(), &expected);
         assert!(d <= 2, "export with freshly built guides differs by {d}/255");
