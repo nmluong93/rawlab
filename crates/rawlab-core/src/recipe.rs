@@ -148,20 +148,37 @@ pub enum RecipeError {
     UnsupportedVersion(u32),
 }
 
+/// `v` clamped to `range`, or `neutral` when `v` is NaN or infinite (`f32::clamp` would pass
+/// NaN through to the render).
+fn clamp_or(v: f32, range: (f32, f32), neutral: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(range.0, range.1)
+    } else {
+        neutral
+    }
+}
+
 impl EditRecipe {
     /// A copy with every value inside its slider range.
     pub fn clamped(&self) -> Self {
-        let t = |v: f32| v.clamp(limits::TONE.0, limits::TONE.1);
+        let t = |v: f32| clamp_or(v, limits::TONE, 0.0);
+        let d = ToneCurve::default();
         Self {
             process_version: self.process_version,
             white_balance: match self.white_balance {
                 WhiteBalance::AsShot => WhiteBalance::AsShot,
+                // A non-finite custom white balance has no sensible value: use the camera's.
+                WhiteBalance::Custom { temperature, tint }
+                    if !temperature.is_finite() || !tint.is_finite() =>
+                {
+                    WhiteBalance::AsShot
+                }
                 WhiteBalance::Custom { temperature, tint } => WhiteBalance::Custom {
                     temperature: temperature.clamp(limits::TEMPERATURE.0, limits::TEMPERATURE.1),
                     tint: tint.clamp(limits::TINT.0, limits::TINT.1),
                 },
             },
-            exposure: self.exposure.clamp(limits::EXPOSURE.0, limits::EXPOSURE.1),
+            exposure: clamp_or(self.exposure, limits::EXPOSURE, 0.0),
             contrast: t(self.contrast),
             highlights: t(self.highlights),
             shadows: t(self.shadows),
@@ -176,9 +193,11 @@ impl EditRecipe {
             }),
             tone_curve: {
                 let c = &self.tone_curve;
-                let split = |v: f32| v.clamp(limits::SPLIT.0, limits::SPLIT.1);
+                let split = |v: f32, neutral: f32| clamp_or(v, limits::SPLIT, neutral);
+                // A point with a non-finite coordinate is dropped.
                 let pts = |p: &[CurvePoint]| {
                     p.iter()
+                        .filter(|p| p.x.is_finite() && p.y.is_finite())
                         .map(|p| CurvePoint {
                             x: p.x.clamp(limits::CURVE.0, limits::CURVE.1),
                             y: p.y.clamp(limits::CURVE.0, limits::CURVE.1),
@@ -190,9 +209,9 @@ impl EditRecipe {
                     lights: t(c.lights),
                     darks: t(c.darks),
                     shadows: t(c.shadows),
-                    split_shadows: split(c.split_shadows),
-                    split_midtones: split(c.split_midtones),
-                    split_highlights: split(c.split_highlights),
+                    split_shadows: split(c.split_shadows, d.split_shadows),
+                    split_midtones: split(c.split_midtones, d.split_midtones),
+                    split_highlights: split(c.split_highlights, d.split_highlights),
                     point: pts(&c.point),
                     red: pts(&c.red),
                     green: pts(&c.green),
@@ -308,5 +327,39 @@ mod tests {
         assert_eq!(c.hsl[7].hue, -100.0);
         assert_eq!(c.tone_curve.split_shadows, limits::SPLIT.0);
         assert_eq!(c.tone_curve.point[0], CurvePoint { x: 0.0, y: 255.0 });
+    }
+
+    #[test]
+    fn non_finite_values_become_neutral() {
+        let mut r = EditRecipe {
+            exposure: f32::NAN,
+            contrast: f32::INFINITY,
+            saturation: f32::NEG_INFINITY,
+            white_balance: WhiteBalance::Custom {
+                temperature: f32::NAN,
+                tint: 0.0,
+            },
+            ..Default::default()
+        };
+        r.hsl[2].luminance = f32::NAN;
+        r.tone_curve.split_midtones = f32::NAN;
+        r.tone_curve.lights = f32::NAN;
+        r.tone_curve.point = vec![
+            CurvePoint { x: 0.0, y: 0.0 },
+            CurvePoint { x: f32::NAN, y: 30.0 },
+            CurvePoint { x: 255.0, y: 255.0 },
+        ];
+        let c = r.clamped();
+        assert_eq!(c.exposure, 0.0);
+        assert_eq!(c.contrast, 0.0);
+        assert_eq!(c.saturation, 0.0);
+        assert_eq!(c.white_balance, WhiteBalance::AsShot);
+        assert_eq!(c.hsl[2].luminance, 0.0);
+        assert_eq!(c.tone_curve.split_midtones, ToneCurve::default().split_midtones);
+        assert_eq!(c.tone_curve.lights, 0.0);
+        assert_eq!(c.tone_curve.point.len(), 2, "the NaN point is dropped");
+        // And the result renders without NaN anywhere in the curve table.
+        let lut = crate::curve::bake(&c.tone_curve);
+        assert!(lut.iter().flatten().all(|v| v.is_finite()));
     }
 }
