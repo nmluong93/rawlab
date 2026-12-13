@@ -49,7 +49,8 @@ crates/
                   readback (export), uniforms (WGSL layouts), device
   rawlab-app    egui / eframe UI only
     src/          app (window shell), jobs (background work), state/ (testable logic:
-                  slider, editor, curve_edit, files), ui/ (panels and widgets)
+                  slider, editor, curve_edit, export_dialog, files), ui/ (panels and
+                  widgets)
 ```
 
 - **Layers depend downward only:** app -> gpu -> core. `rawlab-core` has no GPU or UI deps.
@@ -112,9 +113,11 @@ Follow these in every change. A PR that breaks one says why in its description.
 
 - **Layered architecture:** app -> gpu -> core, never upward. Core has no GPU or UI types.
 - **Strategy behind a trait** for swappable backends: `RawDecoder` (rawler now, LibRaw later).
-  New backends implement the trait; callers never name a backend.
+  New backends implement the trait; callers never name a backend. What can be opened comes from
+  `RawDecoder::extensions()`; the wider `RAW_EXTENSIONS` list is only the export guard.
 - **Facade:** the app talks to the GPU only through `rawlab_gpu::Engine`. New GPU features
-  are new `Engine` methods, not new public types.
+  are new `Engine` methods, not new public types. The app touches `engine.device` only where
+  egui-wgpu requires it (registering textures).
 - **Functional core, imperative shell:** decisions live in pure functions (`rawlab-app/src/state`,
   `rawlab-core`); `app.rs` and `ui/` only read input, call them and draw. If a UI change has
   logic worth testing, it goes into `state/` first.
@@ -124,7 +127,9 @@ Follow these in every change. A PR that breaks one says why in its description.
   per change; shaders and the CPU pipeline read only `DevelopParams`, never the recipe.
 - **Versioned dispatch:** develop math branches on `EditRecipe::process()` (`ProcessVersion`
   enum, matched exhaustively), never on the raw number. A new version adds an enum variant and a
-  new code path; the old path stays.
+  new code path; the old path stays. Today the branch is in `DevelopParams::resolve`; the first
+  version that changes per-pixel math must also carry the version in `DevelopParams` and the
+  develop uniform, so the stage modules and the shader can branch on it.
 - **Single mapping table:** a slider maps to its recipe field in one place
   (`slider_field!` in `state/slider.rs`). Do not add parallel `match` blocks for get and set.
 - **Test oracle:** the CPU pipeline is the specification. Every GPU stage has a CPU twin in

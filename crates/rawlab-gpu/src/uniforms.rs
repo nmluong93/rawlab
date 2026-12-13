@@ -11,6 +11,9 @@ pub(crate) struct DemosaicUniform {
     pub(crate) info: [f32; 4],
 }
 
+/// `struct DemosaicParams` in `shaders/demosaic.wgsl`: cfa, black, info (3 rows).
+const _: () = assert!(std::mem::size_of::<DemosaicUniform>() == 16 * 3);
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct DevelopUniform {
@@ -74,3 +77,8 @@ pub(crate) struct BlurUniform {
     pub(crate) info: [i32; 4],
     pub(crate) weights: [[f32; 4]; 16],
 }
+
+/// `struct ExtractParams` in `shaders/guide_extract.wgsl`: info, wb (2 rows).
+const _: () = assert!(std::mem::size_of::<ExtractUniform>() == 16 * 2);
+/// `struct BlurParams` in `shaders/guide_blur.wgsl`: info, 16 rows of weights (17 rows).
+const _: () = assert!(std::mem::size_of::<BlurUniform>() == 16 * 17);

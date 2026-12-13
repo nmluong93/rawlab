@@ -6,7 +6,8 @@
 //!   8-bit sRGB texture the UI can show directly, at any size.
 //! - [`Engine::render_full_rgba`] runs the same pass at full resolution for export.
 //!
-//! The public API is [`Engine`] and [`GpuImage`]; everything else is crate-private.
+//! The public API is [`Engine`], [`GpuImage`], [`GpuError`], [`required_limits`] and
+//! [`OUTPUT_FORMAT`]; everything else is crate-private.
 //!
 //! Modules: `device` (device creation), `uniforms` (layouts shared with WGSL), `pipelines`
 //! (shaders and the develop pass), `image` (per-photo upload), `guides` (Texture, Clarity
@@ -24,7 +25,6 @@ mod uniforms;
 pub use device::required_limits;
 pub use engine::Engine;
 pub use image::GpuImage;
-pub use wgpu;
 
 /// Format of every rendered output: gamma-encoded sRGB in 8 bits, as egui expects.
 pub const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;

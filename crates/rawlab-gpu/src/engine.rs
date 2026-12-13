@@ -83,6 +83,11 @@ impl Engine {
         image.local_textures(&self.device, &self.queue, &self.pipelines);
     }
 
+    /// Call `done` once the GPU has finished all work submitted so far (render timing).
+    pub fn on_work_done(&self, done: impl FnOnce() + Send + 'static) {
+        self.queue.on_submitted_work_done(done);
+    }
+
     /// Wait until all submitted GPU work has finished (benchmarks and tests).
     pub fn wait_idle(&self) {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());

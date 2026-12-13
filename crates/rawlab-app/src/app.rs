@@ -253,7 +253,7 @@ impl RawlabApp {
                 .engine
                 .render_preview(&photo.image, &params, &mut self.preview, size);
             let timing = self.last_render.clone();
-            self.engine.queue.on_submitted_work_done(move || {
+            self.engine.on_work_done(move || {
                 *timing.lock().expect("timing lock") = Some(started.elapsed());
             });
             let view = self

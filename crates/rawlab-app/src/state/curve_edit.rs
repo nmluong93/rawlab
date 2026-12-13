@@ -84,3 +84,9 @@ pub fn curve_display(curve: &ToneCurve, ch: CurveChannel) -> Vec<f32> {
         .map(|e| e[c] * 255.0)
         .collect()
 }
+
+/// Whether a curve drag's move starts a new undo step: only the first move of a drag on an
+/// existing point. A drag that began by adding a point already started its step.
+pub fn drag_move_begins_edit(drag_started: bool, point_added: bool) -> bool {
+    drag_started && !point_added
+}

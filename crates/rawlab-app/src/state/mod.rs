@@ -13,7 +13,8 @@ mod files;
 mod slider;
 
 pub use curve_edit::{
-    add_curve_point, curve_display, move_curve_point, nearest_curve_point, remove_curve_point,
+    add_curve_point, curve_display, drag_move_begins_edit, move_curve_point, nearest_curve_point,
+    remove_curve_point,
 };
 pub use editor::EditorState;
 pub use export_dialog::{

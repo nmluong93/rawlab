@@ -17,10 +17,11 @@ pub fn preview_size(view_points: (f32, f32), pixels_per_point: f32, image: (u32,
     )
 }
 
-/// Extensions for the Open dialog: every RAW format core knows, in lower and upper case
+/// Extensions for the Open dialog: the formats the decoder can open, in lower and upper case
 /// (some platforms match filters case-sensitively).
 pub fn open_dialog_extensions() -> Vec<String> {
-    rawlab_core::decode::RAW_EXTENSIONS
+    rawlab_core::decode::default_decoder()
+        .extensions()
         .iter()
         .flat_map(|e| [e.to_string(), e.to_ascii_uppercase()])
         .collect()

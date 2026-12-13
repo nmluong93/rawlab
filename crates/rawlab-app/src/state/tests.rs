@@ -120,12 +120,15 @@ fn preview_fits_view_and_never_upscales() {
 }
 
 #[test]
-fn open_dialog_offers_every_raw_format_in_both_cases() {
+fn open_dialog_offers_decodable_formats_in_both_cases() {
     let exts = open_dialog_extensions();
-    for e in ["arw", "ARW", "cr3", "CR3", "nrw", "srw", "dng"] {
+    for e in ["arw", "ARW", "sr2", "cr3", "CR3", "nef", "dng", "DNG"] {
         assert!(exts.iter().any(|x| x == e), "{e}");
     }
-    assert_eq!(exts.len(), 2 * rawlab_core::decode::RAW_EXTENSIONS.len());
+    assert_eq!(
+        exts.len(),
+        2 * rawlab_core::decode::default_decoder().extensions().len()
+    );
 }
 
 #[test]
@@ -343,4 +346,36 @@ fn second_export_waits_for_the_first() {
         !can_start_export(false, false),
         "nothing to export without a photo"
     );
+}
+
+/// Replays the editor's calls for one drag and counts the undo steps it made.
+fn undo_steps_for_drag(start_on_point: bool) -> usize {
+    let ch = CurveChannel::Rgb;
+    let mut st = EditorState::new(5500.0, 0.0);
+    let (v, i) = add_curve_point(st.curve_points(ch), 100.0, 100.0);
+    let added = !start_on_point;
+    if start_on_point {
+        // The point already exists before the gesture: no history yet.
+        let mut r = st.recipe().clone();
+        r.tone_curve.point = v;
+        st = st.with_recipe_for_test(r);
+    } else {
+        st.set_curve_points(ch, v, true);
+    }
+    for (n, y) in [110.0, 120.0, 130.0].into_iter().enumerate() {
+        let v = move_curve_point(st.curve_points(ch), i, 100.0, y);
+        st.set_curve_points(ch, v, drag_move_begins_edit(n == 0, added));
+    }
+    let mut steps = 0;
+    while st.can_undo() {
+        st.undo();
+        steps += 1;
+    }
+    steps
+}
+
+#[test]
+fn one_curve_drag_is_one_undo_step() {
+    assert_eq!(undo_steps_for_drag(false), 1, "drag that adds a point");
+    assert_eq!(undo_steps_for_drag(true), 1, "drag on an existing point");
 }
