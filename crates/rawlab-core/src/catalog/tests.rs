@@ -340,3 +340,15 @@ fn refused_catalog_is_left_untouched() {
     drop(raw);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn import_reports_a_path_the_catalog_cannot_store() {
+    use std::os::unix::ffi::OsStrExt;
+    let bad = PathBuf::from(std::ffi::OsStr::from_bytes(b"/photos/\xff.arw"));
+    let mut c = Catalog::open_in_memory().unwrap();
+    let report = import_files(&mut c, &[bad], &FakeDecoder);
+    assert_eq!(report.added, 0);
+    assert_eq!(report.failed.len(), 1);
+    assert!(report.failed[0].1.contains("UTF-8"), "{}", report.failed[0].1);
+}

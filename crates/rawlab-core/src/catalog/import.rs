@@ -82,9 +82,11 @@ pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawD
     // Look up existing photos first, so re-importing a folder reads only the new files.
     let found: Vec<Found> = files
         .iter()
-        .map(|f| match catalog.find(f).ok().flatten() {
-            Some(id) => Found::Known(id),
-            None => Found::New,
+        .map(|f| match catalog.find(f) {
+            Ok(Some(id)) => Found::Known(id),
+            Ok(None) => Found::New,
+            // A catalog that cannot be searched fails the file now, before it is read.
+            Err(e) => Found::Read(Err(e.to_string())),
         })
         .collect();
     let read = || -> Vec<Found> {
