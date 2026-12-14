@@ -352,3 +352,24 @@ fn import_reports_a_path_the_catalog_cannot_store() {
     assert_eq!(report.failed.len(), 1);
     assert!(report.failed[0].1.contains("UTF-8"), "{}", report.failed[0].1);
 }
+
+#[test]
+fn many_connections_can_create_a_new_catalog_at_once() {
+    // First run: the UI and a worker may both open a catalog that does not exist yet. Each
+    // must see the finished schema rather than fail on the other's half-done migration.
+    let path = temp_dir("concurrent-create").join("catalog.db");
+    let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let (path, start) = (path.clone(), start.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                Catalog::open(&path).map(|c| c.photos().map(|p| p.len()))
+            })
+        })
+        .collect();
+    for handle in handles {
+        let opened = handle.join().expect("no panic");
+        assert!(matches!(opened, Ok(Ok(0))), "{opened:?}");
+    }
+}
