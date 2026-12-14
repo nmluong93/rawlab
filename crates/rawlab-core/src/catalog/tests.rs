@@ -419,3 +419,198 @@ fn a_short_busy_timeout_fails_fast_while_another_connection_writes() {
     ui.save_recipe(id, &edits).unwrap();
     assert_eq!(writer.recipe(id).unwrap(), edits);
 }
+
+fn photo_at(path: &Path) -> NewPhoto {
+    NewPhoto {
+        path: path.to_path_buf(),
+        file_size: 1,
+        ..Default::default()
+    }
+}
+
+/// The path text as stored in the catalog file, read past `Catalog`.
+fn stored_paths(catalog_file: &Path) -> Vec<String> {
+    let conn = rusqlite::Connection::open(catalog_file).unwrap();
+    let mut stmt = conn.prepare("SELECT path FROM photos ORDER BY id").unwrap();
+    stmt.query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn photos_inside_the_library_follow_it_to_a_new_place() {
+    let base = temp_dir("library-moves");
+    let library = create_library(&base.join("SSD")).unwrap();
+    let inside = library.join("Photos/2026/2026-12-14/_DSC0001.ARW");
+    let outside = base.join("elsewhere/_DSC0002.ARW");
+    {
+        let mut c = open_library(&library).unwrap();
+        c.add(&photo_at(&inside), None).unwrap();
+        c.add(&photo_at(&outside), None).unwrap();
+        assert_eq!(c.find(&inside).unwrap(), Some(PhotoId(1)));
+    }
+    assert_eq!(
+        stored_paths(&catalog_file(&library)),
+        [
+            "Photos/2026/2026-12-14/_DSC0001.ARW".to_string(),
+            outside.display().to_string()
+        ]
+    );
+    // The drive mounts under another name on the next computer.
+    let moved = base.join("SSD 1").join(LIBRARY_FOLDER_NAME);
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(&library, &moved).unwrap();
+    let c = open_library(&moved).unwrap();
+    let moved = moved.canonicalize().unwrap();
+    let photos = c.photos().unwrap();
+    let paths: Vec<&Path> = photos.iter().map(|p| p.path.as_path()).collect();
+    assert!(paths.contains(&moved.join("Photos/2026/2026-12-14/_DSC0001.ARW").as_path()));
+    assert!(paths.contains(&outside.as_path()));
+    assert_eq!(
+        c.find(&moved.join("Photos/2026/2026-12-14/_DSC0001.ARW"))
+            .unwrap(),
+        Some(PhotoId(1))
+    );
+}
+
+#[test]
+fn absolute_paths_inside_the_library_are_made_relative_on_open() {
+    let base = temp_dir("relativize");
+    let library = create_library(&base).unwrap();
+    let file = catalog_file(&library);
+    let inside = library.join("Photos/a.ARW");
+    Catalog::open(&file)
+        .unwrap()
+        .add(&photo_at(&inside), None)
+        .unwrap();
+    // A catalog from before libraries stored the absolute path.
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute("UPDATE photos SET path = ?1", [inside.to_str().unwrap()])
+        .unwrap();
+    let c = Catalog::open(&file).unwrap();
+    assert_eq!(stored_paths(&file), ["Photos/a.ARW"]);
+    assert_eq!(c.photos().unwrap()[0].path, inside);
+}
+
+#[test]
+fn a_library_keeps_its_id_and_is_found_under_another_name() {
+    let base = temp_dir("library-id");
+    let library = create_library(&base.join("PhotoSSD")).unwrap();
+    let id = open_library(&library).unwrap().library_id().unwrap();
+    assert_eq!(id.len(), 32);
+    assert_eq!(
+        Catalog::read_library_id(&catalog_file(&library)).as_deref(),
+        Some(id.as_str())
+    );
+    let other = create_library(&base.join("Other")).unwrap();
+    assert_ne!(open_library(&other).unwrap().library_id().unwrap(), id);
+    std::fs::rename(base.join("PhotoSSD"), base.join("PhotoSSD 1")).unwrap();
+    let volumes = [base.join("Other"), base.join("PhotoSSD 1"), base.join("gone")];
+    assert_eq!(
+        find_library(&volumes, &id),
+        Some(base.join("PhotoSSD 1").join(LIBRARY_FOLDER_NAME))
+    );
+    assert_eq!(find_library(&volumes, "nope"), None);
+}
+
+#[test]
+fn a_catalog_from_before_libraries_gets_an_id() {
+    let file = temp_dir("v1-catalog").join(CATALOG_FILE_NAME);
+    Catalog::open(&file).unwrap();
+    // Turn it back into a schema 1 catalog, as PR 14 wrote them.
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch("DROP TABLE library; PRAGMA user_version = 1;")
+        .unwrap();
+    drop(conn);
+    assert_eq!(Catalog::read_library_id(&file), None);
+    let id = Catalog::open(&file).unwrap().library_id().unwrap();
+    assert_eq!(Catalog::read_library_id(&file), Some(id));
+}
+
+#[test]
+fn creating_a_library_never_touches_an_existing_one() {
+    let base = temp_dir("create-library");
+    let library = create_library(&base).unwrap();
+    assert_eq!(library, base.canonicalize().unwrap().join(LIBRARY_FOLDER_NAME));
+    assert!(library.join(PHOTOS_FOLDER_NAME).is_dir());
+    assert!(is_library(&library));
+    assert!(matches!(
+        create_library(&base),
+        Err(CatalogError::LibraryExists(_))
+    ));
+    // Picking an empty folder already named "rawlab Library" uses it as it is.
+    let named = base.join("x").join(LIBRARY_FOLDER_NAME);
+    std::fs::create_dir_all(&named).unwrap();
+    assert_eq!(create_library(&named).unwrap(), named.canonicalize().unwrap());
+}
+
+#[test]
+fn opening_a_folder_that_is_not_a_library_fails_without_creating_one() {
+    let base = temp_dir("not-a-library");
+    assert!(matches!(open_library(&base), Err(CatalogError::NotALibrary(_))));
+    assert!(matches!(
+        open_library(&base.join("unplugged")),
+        Err(CatalogError::NotALibrary(_))
+    ));
+    assert!(!base.join("unplugged").exists());
+    assert!(!catalog_file(&base).exists());
+}
+
+#[test]
+fn the_library_lock_keeps_out_a_second_computer() {
+    let folder = temp_dir("lock");
+    let mut mine = LibraryLock::acquire(&folder, "Air", 1_000, false).unwrap();
+    // Opening it again from this same process is fine (re-opening after a refresh).
+    LibraryLock::acquire(&folder, "Air", 1_001, false).unwrap();
+    mine = {
+        drop(mine);
+        LibraryLock::acquire(&folder, "Air", 1_002, false).unwrap()
+    };
+    match LibraryLock::acquire(&folder, "Studio", 1_010, false) {
+        Err(LockError::Held(owner)) => {
+            assert_eq!(owner.host, "Air");
+            assert_eq!(owner.since, 1_002);
+        }
+        other => panic!("expected Held, got {other:?}"),
+    }
+    mine.refresh(1_030).unwrap();
+    assert_eq!(mine.heartbeat(), 1_030);
+    // Still refused before the lock goes stale, taken after.
+    assert!(LibraryLock::acquire(&folder, "Studio", 1_030 + LOCK_STALE_SECS - 1, false).is_err());
+    let theirs = LibraryLock::acquire(&folder, "Studio", 1_030 + LOCK_STALE_SECS, false).unwrap();
+    // The first computer notices on its next refresh, and leaves their lock alone on close.
+    assert!(matches!(mine.refresh(1_200), Err(LockError::Held(o)) if o.host == "Studio"));
+    drop(mine);
+    assert!(folder.join(".rawlab-lock").exists());
+    drop(theirs);
+    assert!(!folder.join(".rawlab-lock").exists());
+}
+
+#[test]
+fn a_fresh_lock_can_be_taken_over_when_the_user_confirms() {
+    let folder = temp_dir("lock-take-over");
+    let _other = LibraryLock::acquire(&folder, "Air", 1_000, false).unwrap();
+    assert!(LibraryLock::acquire(&folder, "Studio", 1_001, false).is_err());
+    LibraryLock::acquire(&folder, "Studio", 1_001, true).unwrap();
+}
+
+#[test]
+fn checkpoint_leaves_the_catalog_file_complete() {
+    let library = create_library(&temp_dir("checkpoint")).unwrap();
+    let mut c = open_library(&library).unwrap();
+    c.add(&photo_at(&library.join("Photos/a.ARW")), None).unwrap();
+    let wal = library.join(format!("{CATALOG_FILE_NAME}-wal"));
+    assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+    c.checkpoint().unwrap();
+    assert_eq!(std::fs::metadata(&wal).unwrap().len(), 0);
+    // A copy of the catalog file alone, without its log, has the photo.
+    let copy = library.join("copy.db");
+    std::fs::copy(catalog_file(&library), &copy).unwrap();
+    let conn = rusqlite::Connection::open(&copy).unwrap();
+    let n: i64 = conn
+        .query_row("SELECT count(*) FROM photos", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 1);
+}

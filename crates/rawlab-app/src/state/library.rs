@@ -2,7 +2,7 @@
 //! lives, grid layout, when edits are saved, and import messages.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rawlab_core::catalog::ImportReport;
@@ -14,14 +14,6 @@ pub enum Module {
     #[default]
     Library,
     Develop,
-}
-
-/// Catalog file name inside the rawlab folder.
-const CATALOG_FILE: &str = "rawlab-catalog.db";
-
-/// Default catalog location for a user whose home folder is `home`: `~/Pictures/rawlab/`.
-pub fn default_catalog_path(home: &Path) -> PathBuf {
-    home.join("Pictures").join("rawlab").join(CATALOG_FILE)
 }
 
 /// The photos in the catalog, which originals are missing, and the selection.

@@ -510,14 +510,6 @@ mod library {
     }
 
     #[test]
-    fn catalog_lives_in_pictures() {
-        assert_eq!(
-            default_catalog_path(Path::new("/Users/me")),
-            PathBuf::from("/Users/me/Pictures/rawlab/rawlab-catalog.db")
-        );
-    }
-
-    #[test]
     fn missing_originals_are_flagged_once() {
         let l = library();
         assert!(!l.is_missing(PhotoId(1)));
@@ -699,5 +691,152 @@ mod library {
         assert_eq!(c.get(PhotoId(1)), None);
         c.finish(new, Some(2));
         assert_eq!(c.get(PhotoId(1)), Some(&2));
+    }
+}
+
+mod libraries {
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+
+    use rawlab_core::catalog::LockOwner;
+
+    use super::super::gate::ago;
+    use super::super::settings::RECENT_LIBRARIES;
+    use super::super::*;
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    #[test]
+    fn settings_survive_a_round_trip_and_bad_files_start_fresh() {
+        let mut s = Settings::default();
+        s.remember(&p("/Volumes/SSD/rawlab Library"), Some("abc".into()));
+        assert_eq!(Settings::from_json(&s.to_json()), s);
+        assert_eq!(Settings::from_json("not json"), Settings::default());
+        // Settings written by a build with fewer fields still load.
+        assert_eq!(Settings::from_json("{}"), Settings::default());
+    }
+
+    #[test]
+    fn recent_libraries_are_newest_first_without_repeats() {
+        let mut s = Settings::default();
+        for i in 0..RECENT_LIBRARIES + 2 {
+            s.remember(&p(&format!("/lib{i}")), None);
+        }
+        s.remember(&p("/lib3"), Some("id3".into()));
+        assert_eq!(s.recent.len(), RECENT_LIBRARIES);
+        assert_eq!(s.recent[0], p("/lib3"));
+        assert_eq!(s.recent.iter().filter(|r| **r == p("/lib3")).count(), 1);
+        assert_eq!(s.last_library, Some(p("/lib3")));
+        assert_eq!(s.last_library_id.as_deref(), Some("id3"));
+        s.forget_last();
+        assert_eq!((s.last_library, s.last_library_id), (None, None));
+        assert_eq!(s.recent.len(), RECENT_LIBRARIES);
+    }
+
+    #[test]
+    fn settings_live_in_each_systems_settings_folder_never_in_the_app() {
+        let home = Path::new("/Users/me");
+        let none = |_: &str| None::<OsString>;
+        assert_eq!(
+            settings_file(home, "macos", none),
+            p("/Users/me/Library/Application Support/rawlab/settings.json")
+        );
+        assert_eq!(
+            settings_file(Path::new("/home/me"), "linux", none),
+            p("/home/me/.config/rawlab/settings.json")
+        );
+        let xdg = |k: &str| (k == "XDG_CONFIG_HOME").then(|| OsString::from("/cfg"));
+        assert_eq!(settings_file(home, "linux", xdg), p("/cfg/rawlab/settings.json"));
+        let relative = |_: &str| Some(OsString::from("cfg"));
+        assert_eq!(
+            settings_file(Path::new("/home/me"), "linux", relative),
+            p("/home/me/.config/rawlab/settings.json")
+        );
+        let appdata = |k: &str| (k == "APPDATA").then(|| OsString::from("C:/Users/me/AppData/Roaming"));
+        assert_eq!(
+            settings_file(Path::new("C:/Users/me"), "windows", appdata),
+            p("C:/Users/me/AppData/Roaming/rawlab/settings.json")
+        );
+    }
+
+    #[test]
+    fn launch_opens_the_last_library_or_says_it_is_missing() {
+        let legacy = p("/Users/me/Pictures/rawlab");
+        let mut s = Settings::default();
+        s.remember(&p("/Volumes/SSD/rawlab Library"), Some("id".into()));
+        assert_eq!(
+            startup(&s, &legacy, |_| true),
+            Startup::Open(p("/Volumes/SSD/rawlab Library"))
+        );
+        assert_eq!(
+            startup(&s, &legacy, |_| false),
+            Startup::Missing {
+                folder: p("/Volumes/SSD/rawlab Library"),
+                id: Some("id".into())
+            }
+        );
+    }
+
+    #[test]
+    fn first_launch_keeps_an_old_catalog_or_asks() {
+        let legacy = legacy_library_folder(Path::new("/Users/me"));
+        assert_eq!(legacy, p("/Users/me/Pictures/rawlab"));
+        let fresh = Settings::default();
+        assert_eq!(
+            startup(&fresh, &legacy, |f| f == legacy),
+            Startup::Open(legacy.clone())
+        );
+        assert_eq!(startup(&fresh, &legacy, |_| false), Startup::Choose);
+        // After closing a library on purpose, launch asks again instead of reopening the old one.
+        let mut closed = Settings::default();
+        closed.remember(&p("/Volumes/SSD/rawlab Library"), None);
+        closed.forget_last();
+        assert_eq!(startup(&closed, &legacy, |_| true), Startup::Choose);
+        assert_eq!(
+            suggested_library_parent(Path::new("/Users/me")),
+            p("/Users/me/Pictures")
+        );
+    }
+
+    fn owner(host: &str) -> LockOwner {
+        LockOwner {
+            host: host.into(),
+            pid: 7,
+            since: 1_000,
+            heartbeat: 1_000 + 3_600,
+        }
+    }
+
+    #[test]
+    fn library_screens_explain_what_happened() {
+        let folder = p("/Volumes/SSD/rawlab Library");
+        let now = 1_000 + 3_600 + 30;
+        let (title, text) = gate_text(&Gate::Missing(folder.clone()), "Air", now);
+        assert_eq!(title, "Library not found");
+        assert!(text.contains("/Volumes/SSD/rawlab Library") && text.contains("plug the drive in"));
+        let (title, text) = gate_text(&Gate::Locked(folder.clone(), owner("Studio")), "Air", now);
+        assert_eq!(title, "Library in use");
+        assert!(
+            text.contains("open on Studio (opened 1 hour ago, last active just now)"),
+            "{text}"
+        );
+        let (_, text) = gate_text(&Gate::Locked(folder.clone(), owner("Air")), "Air", now);
+        assert!(text.contains("another rawlab window on this computer"), "{text}");
+        let (title, _) = gate_text(&Gate::Choose, "Air", now);
+        assert_eq!(title, "Choose a library");
+        let (_, text) = gate_text(&Gate::Failed(folder, "disk full".into()), "Air", now);
+        assert!(text.ends_with(": disk full"));
+    }
+
+    #[test]
+    fn ages_read_naturally() {
+        assert_eq!(ago(-5), "just now");
+        assert_eq!(ago(59), "just now");
+        assert_eq!(ago(60), "1 minute ago");
+        assert_eq!(ago(150), "2 minutes ago");
+        assert_eq!(ago(7_200), "2 hours ago");
+        assert_eq!(ago(86_400 * 3), "3 days ago");
     }
 }

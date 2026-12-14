@@ -8,43 +8,11 @@ use rawlab_core::{Catalog, EditRecipe, PhotoId};
 
 use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
-use crate::state::{
-    Module, UI_CATALOG_BUSY_WAIT, default_catalog_path, import_status, open_dialog_extensions,
-};
+use crate::state::{Module, import_status, open_dialog_extensions};
 use crate::ui::{LibraryAction, confirm_remove, library_grid, photo_info};
 
 impl RawlabApp {
-    /// Open (or create) the catalog in its default place and list its photos.
-    pub(super) fn open_catalog(&mut self) {
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-        let Some(path) = home.map(|h| default_catalog_path(Path::new(&h))) else {
-            self.status = "No home folder found, so there is no catalog: edits are not saved.".into();
-            return;
-        };
-        match Catalog::open(&path) {
-            Ok(catalog) => {
-                if let Err(e) = catalog.set_busy_timeout(UI_CATALOG_BUSY_WAIT) {
-                    log::warn!("could not shorten the catalog's busy wait: {e}");
-                }
-                self.catalog = Some(catalog);
-                self.refresh_library();
-                self.status = if self.library.photos().is_empty() {
-                    "Import photos to start (Cmd+Shift+I).".into()
-                } else {
-                    format!("Catalog: {}", path.display())
-                };
-            }
-            Err(e) => {
-                self.status = format!(
-                    "Could not open the catalog {}: {e}. Edits are not saved.",
-                    path.display()
-                );
-            }
-        }
-        self.catalog_path = Some(path);
-    }
-
-    fn refresh_library(&mut self) {
+    pub(super) fn refresh_library(&mut self) {
         let Some(catalog) = &self.catalog else { return };
         match catalog.photos() {
             Ok(photos) => self.library.set_photos(photos, Path::exists),

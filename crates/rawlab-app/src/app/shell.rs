@@ -10,9 +10,12 @@ use rawlab_core::export::JpegSettings;
 use rawlab_gpu::Engine;
 
 use super::develop::Photo;
+use super::library_folder::{computer_name, unix_now};
 use crate::jobs::{Job, Jobs};
-use crate::state::{LibraryState, Module, THUMB_CACHE_CAPACITY, ThumbCache, dialog_stays_open};
-use crate::ui::{PanelResponse, PanelState, develop_panel};
+use crate::state::{
+    Gate, LibraryState, Module, Settings, THUMB_CACHE_CAPACITY, ThumbCache, dialog_stays_open,
+};
+use crate::ui::{LibraryChoice, PanelResponse, PanelState, develop_panel, library_gate, library_menu};
 
 pub struct RawlabApp {
     pub(super) engine: Engine,
@@ -37,9 +40,24 @@ pub struct RawlabApp {
     pub(super) export_dialog: bool,
     /// Develop panel choices that are not part of the recipe.
     pub(super) panel: PanelState,
-    /// The catalog, or `None` when it could not be opened (photos still open, unsaved).
+    /// The open library's catalog, or `None` while no library is open (see `gate`).
     pub(super) catalog: Option<Catalog>,
     pub(super) catalog_path: Option<PathBuf>,
+    /// The open library's folder.
+    pub(super) library_folder: Option<PathBuf>,
+    /// Keeps other computers out of the open library; refreshed by `refresh_lock`.
+    pub(super) lock: Option<rawlab_core::catalog::LibraryLock>,
+    /// When the lock is next refreshed (Unix seconds).
+    pub(super) lock_due: i64,
+    /// The library's drive went away; reported once until it is back.
+    pub(super) disconnected: bool,
+    /// Why no library is open, shown instead of the modules; `None` while one is open.
+    pub(super) gate: Option<Gate>,
+    /// This computer's settings (last and recent libraries) and where they are saved.
+    pub(super) settings: Settings,
+    pub(super) settings_path: Option<PathBuf>,
+    /// This computer's name, written into the library lock.
+    pub(super) host: String,
     pub(super) library: LibraryState,
     pub(super) thumbs: ThumbCache<egui::TextureHandle>,
     /// A photo waiting for the user to confirm its removal from the catalog.
@@ -77,15 +95,27 @@ impl RawlabApp {
             panel: PanelState::default(),
             catalog: None,
             catalog_path: None,
+            library_folder: None,
+            lock: None,
+            lock_due: 0,
+            disconnected: false,
+            gate: None,
+            settings: Settings::default(),
+            settings_path: None,
+            host: computer_name(),
             library: LibraryState::default(),
             thumbs: ThumbCache::new(THUMB_CACHE_CAPACITY),
             confirm_remove: None,
             queued_imports: Default::default(),
             pending_saves: Default::default(),
         };
-        app.open_catalog();
+        app.open_startup_library();
         if let Some(path) = initial_file {
-            app.import(vec![path], true, &cc.egui_ctx);
+            if app.catalog.is_some() {
+                app.import(vec![path], true, &cc.egui_ctx);
+            } else {
+                app.status = format!("Open a library first to import {}.", path.display());
+            }
         }
         Ok(app)
     }
@@ -160,6 +190,16 @@ impl RawlabApp {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
+            let busy = self.importing.is_some();
+            if let Some(choice) =
+                library_menu(ui, self.library_folder.as_deref(), &self.settings.recent, busy)
+            {
+                self.library_choice(choice);
+            }
+            if self.gate.is_some() {
+                return;
+            }
+            ui.separator();
             if ui
                 .selectable_label(self.module == Module::Library, "Library")
                 .on_hover_text("Browse the catalog (G)")
@@ -209,6 +249,9 @@ impl RawlabApp {
     fn status_bar(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(&self.status);
+            if self.gate.is_some() {
+                return;
+            }
             if self.module == Module::Library {
                 ui.separator();
                 ui.label(format!("{} photos in the catalog", self.library.photos().len()));
@@ -253,15 +296,44 @@ impl RawlabApp {
     }
 }
 
+impl RawlabApp {
+    fn library_choice(&mut self, choice: LibraryChoice) {
+        match choice {
+            LibraryChoice::Create => self.pick_and_create_library(),
+            LibraryChoice::Open => self.pick_and_open_library(),
+            LibraryChoice::OpenRecent(folder) => self.open_library(&folder, false),
+            LibraryChoice::TryAgain(folder) => self.find_and_open_library(&folder),
+            LibraryChoice::TakeOver(folder) => self.open_library(&folder, true),
+            LibraryChoice::Close => self.close_library_and_forget(),
+        }
+    }
+
+    fn gate_screen(&mut self, ui: &mut egui::Ui) {
+        let Some(gate) = &self.gate else { return };
+        let mut choice = None;
+        egui::CentralPanel::default().show(ui, |ui| {
+            choice = library_gate(ui, gate, &self.settings.recent, &self.host, unix_now());
+        });
+        if let Some(choice) = choice {
+            self.library_choice(choice);
+        }
+    }
+}
+
 impl eframe::App for RawlabApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_jobs(&ctx);
         self.shortcuts(&ctx);
         self.autosave(&ctx);
+        self.refresh_lock(&ctx);
 
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &ctx));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        if self.gate.is_some() {
+            self.gate_screen(ui);
+            return;
+        }
         match self.module {
             Module::Library => self.library_module(ui, &ctx),
             Module::Develop => self.develop_module(ui),
@@ -272,8 +344,9 @@ impl eframe::App for RawlabApp {
         }
     }
 
-    /// Save the open photo's edits and thumbnail before the window closes.
+    /// Save the open photo's edits and thumbnail, and leave the library complete and
+    /// unlocked, before the window closes.
     fn on_exit(&mut self) {
-        self.close_photo(None);
+        self.close_library();
     }
 }

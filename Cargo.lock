@@ -3330,6 +3330,8 @@ dependencies = [
  "rawlab-core",
  "rawlab-gpu",
  "rfd",
+ "serde",
+ "serde_json",
  "wgpu",
 ]
 

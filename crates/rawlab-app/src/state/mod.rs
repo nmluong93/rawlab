@@ -6,6 +6,8 @@
 //! - `export_dialog`: export dialog choices and messages.
 //! - `files`: export naming, Open dialog formats, preview sizing.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
+//! - `settings`: this computer's settings and which library to open at launch.
+//! - `gate`: what to show while no library is open.
 //! - `pending_saves`: edits handed to save workers that have not reported yet.
 //! - `thumb_cache`: which grid thumbnails are loaded.
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
@@ -14,9 +16,11 @@ mod curve_edit;
 mod editor;
 mod export_dialog;
 mod files;
+mod gate;
 mod lens;
 mod library;
 mod pending_saves;
+mod settings;
 mod slider;
 mod thumb_cache;
 
@@ -29,12 +33,16 @@ pub use export_dialog::{
     ResizeKind, can_start_export, dialog_stays_open, export_status, export_summary, set_resize,
 };
 pub use files::{default_export_path, open_dialog_extensions, preview_size};
+pub use gate::{Gate, gate_text};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
-    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, default_catalog_path,
-    grid_columns, import_status,
+    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, grid_columns,
+    import_status,
 };
 pub use pending_saves::{PendingSaves, SaveTicket};
+pub use settings::{
+    Settings, Startup, legacy_library_folder, settings_file, startup, suggested_library_parent,
+};
 pub use slider::{CurveChannel, HslChannel, Slider};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
 

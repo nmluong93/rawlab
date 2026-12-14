@@ -26,6 +26,10 @@ pub enum CatalogError {
     Recipe(#[from] RecipeError),
     #[error("photo {0} is not in the catalog")]
     NotFound(i64),
+    #[error("{0} already holds a rawlab library; open it instead")]
+    LibraryExists(String),
+    #[error("{0} is not a rawlab library (it has no rawlab-catalog.db)")]
+    NotALibrary(String),
 }
 
 /// A photo's row id in the catalog.
@@ -36,7 +40,8 @@ pub struct PhotoId(pub i64);
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatalogPhoto {
     pub id: PhotoId,
-    /// Absolute path of the original.
+    /// Absolute path of the original. A photo inside the library folder is stored relative to
+    /// it, so this follows the library to wherever its drive is mounted.
     pub path: PathBuf,
     pub file_name: String,
     pub camera: Option<String>,
@@ -63,7 +68,9 @@ pub struct NewPhoto {
 /// An open catalog. Each thread opens its own (SQLite connections are not shared); the file is
 /// in WAL mode, so a background import and the UI can use it at the same time.
 pub struct Catalog {
-    conn: Connection,
+    pub(super) conn: Connection,
+    /// The folder holding the catalog file (the library folder); `None` in memory.
+    pub(super) root: Option<PathBuf>,
 }
 
 const PHOTO_COLUMNS: &str = "p.id, p.path, p.file_name, p.camera, p.lens, p.captured_at, \
@@ -93,9 +100,14 @@ impl Catalog {
     /// Open the catalog at `path`, creating it (and its folder) when it does not exist yet, and
     /// upgrading an older one.
     pub fn open(path: &Path) -> Result<Self, CatalogError> {
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+        if let Some(dir) = dir {
             std::fs::create_dir_all(dir)?;
         }
+        let root = match dir {
+            Some(dir) => dir.canonicalize()?,
+            None => std::env::current_dir()?,
+        };
         let conn = Connection::open(path)?;
         // First, so the pragmas below wait for a busy catalog instead of failing at once.
         conn.busy_timeout(Duration::from_secs(5))?;
@@ -103,7 +115,41 @@ impl Catalog {
         enable_wal(&conn)?;
         // In WAL mode this is still safe against corruption, and commits skip an fsync each.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Self::setup(conn)
+        let mut catalog = Self::setup(conn, Some(root))?;
+        catalog.make_paths_relative()?;
+        Ok(catalog)
+    }
+
+    /// The library ID stored in the catalog file at `path`, read without changing the file
+    /// (no upgrade, no WAL switch). `None` when it is not a catalog or predates library IDs.
+    pub fn read_library_id(path: &Path) -> Option<String> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        conn.query_row("SELECT id FROM library", [], |r| r.get(0)).ok()
+    }
+
+    /// This library's ID, the same wherever its folder is mounted.
+    pub fn library_id(&self) -> Result<String, CatalogError> {
+        Ok(self.conn.query_row("SELECT id FROM library", [], |r| r.get(0))?)
+    }
+
+    /// Move everything in SQLite's write-ahead log into the catalog file and empty the log, so
+    /// the library folder is complete on its own before its drive is unplugged.
+    pub fn checkpoint(&self) -> Result<(), CatalogError> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+
+    /// The library folder (the catalog file's folder); `None` for an in-memory catalog.
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    fn photo_from_row(&self, r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPhoto> {
+        let mut photo = photo_from_row(r)?;
+        let stored = photo.path.to_string_lossy().into_owned();
+        photo.path = self.resolved_path(&stored);
+        Ok(photo)
     }
 
     /// How long a statement waits for another connection's write to finish before it fails
@@ -115,14 +161,14 @@ impl Catalog {
 
     /// A catalog that lives in memory only (tests).
     pub fn open_in_memory() -> Result<Self, CatalogError> {
-        Self::setup(Connection::open_in_memory()?)
+        Self::setup(Connection::open_in_memory()?, None)
     }
 
-    fn setup(mut conn: Connection) -> Result<Self, CatalogError> {
+    fn setup(mut conn: Connection, root: Option<PathBuf>) -> Result<Self, CatalogError> {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         migrate(&mut conn)?;
-        Ok(Self { conn })
+        Ok(Self { conn, root })
     }
 
     /// Every photo, oldest capture first (photos without a capture time last), then by name.
@@ -132,7 +178,7 @@ impl Catalog {
              ORDER BY p.captured_at IS NULL, p.captured_at, p.file_name, p.id"
         );
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map([], photo_from_row)?;
+        let rows = stmt.query_map([], |r| self.photo_from_row(r))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -140,18 +186,21 @@ impl Catalog {
     pub fn photo(&self, id: PhotoId) -> Result<CatalogPhoto, CatalogError> {
         let sql = format!("SELECT {PHOTO_COLUMNS} FROM photos p WHERE p.id = ?1");
         self.conn
-            .query_row(&sql, [id.0], photo_from_row)
+            .query_row(&sql, [id.0], |r| self.photo_from_row(r))
             .optional()?
             .ok_or(CatalogError::NotFound(id.0))
     }
 
-    /// The photo whose original is at `path` (exactly as stored), if it is in the catalog.
+    /// The photo whose original is at `path` (absolute, spelled as import canonicalizes it),
+    /// if it is in the catalog.
     pub fn find(&self, path: &Path) -> Result<Option<PhotoId>, CatalogError> {
         Ok(self
             .conn
-            .query_row("SELECT id FROM photos WHERE path = ?1", [path_text(path)?], |r| {
-                r.get(0).map(PhotoId)
-            })
+            .query_row(
+                "SELECT id FROM photos WHERE path = ?1",
+                [self.stored_path(path)?],
+                |r| r.get(0).map(PhotoId),
+            )
             .optional()?)
     }
 
@@ -162,12 +211,12 @@ impl Catalog {
         photo: &NewPhoto,
         thumbnail: Option<&[u8]>,
     ) -> Result<(PhotoId, bool), CatalogError> {
-        let path = path_text(&photo.path)?;
+        let path = self.stored_path(&photo.path)?;
         let file_name = photo
             .path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.to_string());
+            .unwrap_or_else(|| path.clone());
         let tx = self.conn.transaction()?;
         let added = tx.execute(
             "INSERT INTO photos (path, file_name, file_size, camera, lens, captured_at, imported_at)
@@ -182,7 +231,7 @@ impl Catalog {
                 unix_now()
             ],
         )? == 1;
-        let id = PhotoId(tx.query_row("SELECT id FROM photos WHERE path = ?1", [path], |r| r.get(0))?);
+        let id = PhotoId(tx.query_row("SELECT id FROM photos WHERE path = ?1", [&path], |r| r.get(0))?);
         if added && let Some(jpeg) = thumbnail {
             tx.execute(
                 "INSERT INTO thumbnails (photo_id, jpeg) VALUES (?1, ?2)",
@@ -288,7 +337,7 @@ fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPhoto> {
     })
 }
 
-fn path_text(path: &Path) -> Result<&str, CatalogError> {
+pub(super) fn path_text(path: &Path) -> Result<&str, CatalogError> {
     path.to_str()
         .ok_or_else(|| CatalogError::NonUtf8Path(path.display().to_string()))
 }
