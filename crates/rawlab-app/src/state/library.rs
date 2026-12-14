@@ -116,6 +116,10 @@ pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
 /// catalog's write lock).
 pub const AUTOSAVE_RETRY: Duration = Duration::from_secs(5);
 
+/// How long the UI's catalog connection waits for a busy catalog (an import writing) before a
+/// save gives up and retries later, so the window never freezes on a save.
+pub const UI_CATALOG_BUSY_WAIT: Duration = Duration::from_millis(50);
+
 /// Tracks the open photo's recipe revision against the one last saved to the catalog.
 #[derive(Debug, Clone, Copy)]
 pub struct Autosave {

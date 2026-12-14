@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::recipe::{EditRecipe, RecipeError};
 
@@ -104,6 +104,13 @@ impl Catalog {
         // In WAL mode this is still safe against corruption, and commits skip an fsync each.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::setup(conn)
+    }
+
+    /// How long a statement waits for another connection's write to finish before it fails
+    /// as busy (5 s from [`Catalog::open`]). The UI shortens it so a save never stalls a frame
+    /// for long while an import writes; its autosave retries later instead.
+    pub fn set_busy_timeout(&self, wait: Duration) -> Result<(), CatalogError> {
+        Ok(self.conn.busy_timeout(wait)?)
     }
 
     /// A catalog that lives in memory only (tests).
@@ -211,6 +218,24 @@ impl Catalog {
             return Err(CatalogError::NotFound(id.0));
         }
         Ok(())
+    }
+
+    /// Save the photo's edits only if `current()` still holds once this connection has the
+    /// catalog's write lock; returns whether they were written. A background save checks
+    /// that no newer save of the same photo was started, so it cannot overwrite newer edits.
+    pub fn save_recipe_if(
+        &self,
+        id: PhotoId,
+        recipe: &EditRecipe,
+        current: impl FnOnce() -> bool,
+    ) -> Result<bool, CatalogError> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        if !current() {
+            return Ok(false);
+        }
+        self.save_recipe(id, recipe)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// The stored thumbnail (JPEG bytes), if there is one.

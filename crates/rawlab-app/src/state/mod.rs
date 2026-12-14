@@ -31,10 +31,10 @@ pub use export_dialog::{
 pub use files::{default_export_path, open_dialog_extensions, preview_size};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
-    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, default_catalog_path, grid_columns,
-    import_status,
+    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, default_catalog_path,
+    grid_columns, import_status,
 };
-pub use pending_saves::PendingSaves;
+pub use pending_saves::{PendingSaves, SaveTicket};
 pub use slider::{CurveChannel, HslChannel, Slider};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache};
 

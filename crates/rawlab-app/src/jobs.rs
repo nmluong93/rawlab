@@ -31,8 +31,8 @@ pub enum Job {
     /// A thumbnail rendered from the developed photo, as JPEG bytes for the catalog.
     ThumbnailRendered(PhotoId, Result<Vec<u8>, String>),
     /// Edits saved by a worker after the catalog was busy, with the hand-off's ticket;
-    /// `Ok(edited)` on success.
-    RecipeSaved(PhotoId, u64, Result<bool, String>),
+    /// `Ok(Some(edited))` on success, `Ok(None)` when a newer save of the photo overtook it.
+    RecipeSaved(PhotoId, u64, Result<Option<bool>, String>),
 }
 
 /// Spawns background jobs and collects their results.
