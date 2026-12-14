@@ -7,6 +7,7 @@
 //! - `view`: the photo view: rendering the preview, zoom and pan, Before/After.
 //! - `histogram`: counting the Develop histogram in the background.
 //! - `crop`: the Crop & Straighten overlay, its keys and Auto straighten.
+//! - `history`: the History and Snapshots panel, and storing the history.
 //! - `keys`: keyboard shortcuts.
 //! - `library`: the catalog: import, the grid, opening and removing photos.
 //! - `marks`: star ratings and pick / reject flags.
@@ -18,6 +19,7 @@ mod crop;
 mod develop;
 mod export;
 mod histogram;
+mod history;
 mod keys;
 mod library;
 mod marks;

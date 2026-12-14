@@ -210,8 +210,7 @@ impl Slider {
         std::array::from_fn(|i| Slider::Hsl(i, channel))
     }
 
-    /// Every slider (used by tests to check each one maps to the recipe).
-    #[cfg(test)]
+    /// Every slider (History labels, and tests that check each one maps to the recipe).
     pub fn every() -> Vec<Slider> {
         let mut v: Vec<Slider> = Self::BASIC.into();
         v.extend(Self::PRESENCE);
@@ -267,6 +266,22 @@ impl Slider {
                 DetailParam::Color => "Color",
                 DetailParam::ColorSmoothness => "Smoothness",
             },
+        }
+    }
+
+    /// The name in the History panel, with the panel or color where the label alone is
+    /// ambiguous ("Highlights" is in Basic and in the curve).
+    pub fn history_label(self) -> String {
+        let label = self.label();
+        match self {
+            Slider::Curve(_) => format!("Curve {label}"),
+            Slider::Hsl(_, ch) => format!("{} {label}", ch.label()),
+            Slider::Lens(_) => format!("Lens {label}"),
+            Slider::Detail(
+                DetailParam::Amount | DetailParam::Radius | DetailParam::Detail | DetailParam::Masking,
+            ) => format!("Sharpening {label}"),
+            Slider::Detail(_) => format!("Noise Reduction {label}"),
+            _ => label.to_string(),
         }
     }
 

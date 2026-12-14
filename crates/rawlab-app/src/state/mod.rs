@@ -15,6 +15,7 @@
 //! - `thumb_cache`: which grid thumbnails are loaded.
 //! - `view`: zoom, Before/After and the clipping overlay of the photo view.
 //! - `histogram`: when to count the Develop histogram.
+//! - `history`: History step labels, resuming a stored history, snapshot names.
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
 
 mod batch_export;
@@ -24,6 +25,7 @@ mod editor;
 mod export_dialog;
 mod files;
 mod histogram;
+mod history;
 mod lens;
 mod library;
 mod library_filter;
@@ -48,6 +50,7 @@ pub use export_dialog::{
 };
 pub use files::open_dialog_extensions;
 pub use histogram::{HistogramKey, HistogramRequests};
+pub use history::snapshot_name;
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
     AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, default_catalog_path,

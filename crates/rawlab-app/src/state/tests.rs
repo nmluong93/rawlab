@@ -1,10 +1,10 @@
 //! Unit tests for the editor state and UI logic.
 
-use super::editor::MAX_UNDO;
 use super::files::preview_size;
 use super::slider::{CurveParam, LensParam};
 use super::*;
 use rawlab_core::export::{JpegSettings, Resize};
+use rawlab_core::history::MAX_HISTORY;
 use rawlab_core::recipe::limits;
 use rawlab_core::{CurvePoint, EditRecipe, ToneCurve, WhiteBalance};
 
@@ -102,7 +102,7 @@ fn unchanged_value_does_not_bump_revision() {
 #[test]
 fn undo_history_is_bounded() {
     let mut s = state();
-    for i in 0..(MAX_UNDO + 50) {
+    for i in 0..(MAX_HISTORY + 50) {
         s.set(Slider::Exposure, (i % 2) as f32, true);
     }
     let mut steps = 0;
@@ -110,7 +110,8 @@ fn undo_history_is_bounded() {
         s.undo();
         steps += 1;
     }
-    assert_eq!(steps, MAX_UNDO);
+    // The first kept step is the oldest one left, so one fewer undo than steps.
+    assert_eq!(steps, MAX_HISTORY - 1);
 }
 
 #[test]
@@ -606,11 +607,29 @@ mod library {
             contrast: 20.0,
             ..Default::default()
         };
-        let s = EditorState::from_saved(5000.0, 0.0, &saved);
+        let s = EditorState::from_saved(5000.0, 0.0, &saved, None);
         assert_eq!(s.recipe().exposure, 5.0);
         assert_eq!(s.recipe().contrast, 20.0);
         assert!(!s.can_undo());
         assert_eq!(s.revision(), 0);
+    }
+
+    #[test]
+    fn reopened_photo_resumes_its_stored_history() {
+        let mut first = EditorState::new(5000.0, 0.0);
+        first.set(Slider::Exposure, 1.0, true);
+        first.set(Slider::Contrast, 15.0, true);
+        let stored = first.history().clone();
+        let s = EditorState::from_saved(5000.0, 0.0, first.recipe(), Some(stored));
+        assert!(s.can_undo());
+        assert_eq!(s.history().steps().len(), 3);
+        // Edits made elsewhere since (a Sync) start a new history at the saved recipe.
+        let synced = EditRecipe {
+            vibrance: 20.0,
+            ..first.recipe().clone()
+        };
+        let s = EditorState::from_saved(5000.0, 0.0, &synced, Some(first.history().clone()));
+        assert!(!s.can_undo());
     }
 
     #[test]
@@ -905,4 +924,49 @@ mod selection {
         l.set_has_thumbnail(PhotoId(2));
         assert!(l.photos()[0].has_thumbnail);
     }
+}
+
+#[test]
+fn history_steps_are_named_and_a_drag_is_one_step() {
+    let mut s = state();
+    s.set(Slider::Exposure, 0.2, true);
+    s.set(Slider::Exposure, 0.4, false);
+    s.set(Slider::Exposure, 0.6, false);
+    s.set(Slider::Shadows, 25.0, true);
+    let labels: Vec<&str> = s.history().steps().iter().map(|st| st.label.as_str()).collect();
+    assert_eq!(labels, ["Opened", "Exposure +0.60", "Shadows +25"]);
+}
+
+#[test]
+fn jumping_to_a_history_step_renders_it_and_new_edits_branch_from_there() {
+    let mut s = state();
+    s.set(Slider::Exposure, 1.0, true);
+    s.set(Slider::Contrast, 20.0, true);
+    let rev = s.revision();
+    s.jump(1);
+    assert_eq!(s.revision(), rev + 1);
+    assert_eq!(s.recipe().contrast, 0.0);
+    assert!(s.can_redo());
+    s.jump(1);
+    assert_eq!(
+        s.revision(),
+        rev + 1,
+        "jumping to the current step changes nothing"
+    );
+    s.set(Slider::Clarity, 10.0, true);
+    assert!(!s.can_redo());
+    assert_eq!(s.history().steps().len(), 3);
+}
+
+#[test]
+fn whole_recipe_changes_carry_their_own_label() {
+    let mut s = state();
+    let next = EditRecipe {
+        clarity: 30.0,
+        ..s.recipe().clone()
+    };
+    s.apply_recipe(next.clone(), "Preset: Punchy");
+    s.apply_recipe(next, "Preset: Punchy");
+    assert_eq!(s.history().steps().len(), 2, "an unchanged recipe adds no step");
+    assert_eq!(s.history().steps()[1].label, "Preset: Punchy");
 }

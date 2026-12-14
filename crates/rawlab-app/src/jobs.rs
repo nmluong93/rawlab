@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use rawlab_core::catalog::{ImportReport, Thumbnail};
-use rawlab_core::{EditRecipe, Histogram, PhotoId, RawFrame};
+use rawlab_core::{EditHistory, EditRecipe, Histogram, PhotoId, RawFrame};
 
 use crate::state::HistogramKey;
 
@@ -18,6 +18,8 @@ pub struct OpenRequest {
     pub path: PathBuf,
     pub id: Option<PhotoId>,
     pub recipe: EditRecipe,
+    /// The photo's stored edit history, resumed when it ends at `recipe`.
+    pub history: Option<EditHistory>,
 }
 
 /// The result of one piece of background work.

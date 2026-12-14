@@ -9,6 +9,7 @@ pub mod decode;
 pub mod develop;
 pub mod export;
 pub mod histogram;
+pub mod history;
 pub mod lens;
 pub mod local;
 pub mod naming;
@@ -21,6 +22,7 @@ pub use catalog::{Catalog, CatalogError, CatalogPhoto, Flag, MAX_RATING, PhotoId
 pub use decode::{DecodeError, Orientation, PhotoSummary, RawDecoder, RawFrame, decode_file};
 pub use develop::{DevelopParams, ViewOptions, as_shot_temp_tint, render_cpu, render_cpu_view};
 pub use histogram::Histogram;
+pub use history::{EditHistory, HistoryStep};
 pub use lens::{LensProfile, PhotoLens, ProfileSource};
 pub use recipe::{
     Crop, CurvePoint, EditRecipe, HslBand, LensCorrection, NoiseReduction, ProcessVersion, ProfileLens,

@@ -300,7 +300,7 @@ fn path_text(path: &Path) -> Result<&str, CatalogError> {
         .ok_or_else(|| CatalogError::NonUtf8Path(path.display().to_string()))
 }
 
-fn unix_now() -> i64 {
+pub(super) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)

@@ -3,16 +3,19 @@
 //!
 //! - `store`: [`Catalog`], its errors and row types.
 //! - `schema`: the table layout and its migrations.
+//! - `history`: each photo's edit history and snapshots.
 //! - `marks`: star ratings and pick/reject flags.
 //! - `import`: finding RAW files and adding them to a catalog.
 //! - `thumbnail`: making, encoding and decoding the stored thumbnails.
 
+mod history;
 mod import;
 mod marks;
 mod schema;
 mod store;
 mod thumbnail;
 
+pub use history::{Snapshot, SnapshotId};
 pub use import::{ImportReport, collect_raw_files, import_files};
 pub use marks::{Flag, MAX_RATING};
 pub use store::{Catalog, CatalogError, CatalogPhoto, NewPhoto, PhotoId};

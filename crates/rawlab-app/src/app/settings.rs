@@ -52,7 +52,7 @@ impl RawlabApp {
             return;
         };
         let next = copied.paste(photo.state.recipe());
-        photo.state.apply_recipe(next);
+        photo.state.apply_recipe(next, "Paste Settings");
         self.status = "Pasted settings.".into();
     }
 
@@ -69,7 +69,7 @@ impl RawlabApp {
             if Some(id) == open_id {
                 if let Some(p) = &mut self.photo {
                     let next = copied.paste(p.state.recipe());
-                    p.state.apply_recipe(next);
+                    p.state.apply_recipe(next, "Sync Settings");
                 }
             } else {
                 others.push(id);
@@ -163,7 +163,9 @@ impl RawlabApp {
                     return;
                 };
                 let next = preset.apply(photo.state.recipe());
-                photo.state.apply_recipe(next);
+                photo
+                    .state
+                    .apply_recipe(next, &format!("Preset: {}", preset.name));
                 self.status = format!("Applied the preset {}.", preset.name);
             }
             PresetAction::Delete(i) => {

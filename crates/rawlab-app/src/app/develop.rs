@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rawlab_core::catalog::Snapshot;
 use rawlab_core::catalog::{THUMBNAIL_SIDE, encode_thumbnail, thumbnail_size};
 use rawlab_core::export::PixelLayout;
 use rawlab_core::{DevelopParams, PhotoId, RawFrame, as_shot_temp_tint};
@@ -30,6 +31,10 @@ pub(super) struct Photo {
     pub(super) thumb_revision: Option<u64>,
     /// Which opening this is (a counter), so results for an earlier photo are recognised.
     pub(super) generation: u64,
+    /// Its snapshots (named recipes), oldest first.
+    pub(super) snapshots: Vec<Snapshot>,
+    /// History revision last stored in the catalog.
+    pub(super) history_saved: Option<u64>,
 }
 
 impl Photo {
@@ -100,6 +105,7 @@ impl RawlabApp {
             frame.height,
             decode_time.as_millis()
         );
+        let snapshots = self.load_snapshots(request.id);
         let has_thumbnail = request
             .id
             .and_then(|id| self.library.photo(id))
@@ -109,11 +115,13 @@ impl RawlabApp {
             id: request.id,
             frame: (*frame).into_metadata(),
             image: Arc::new(image),
-            state: EditorState::from_saved(temp, tint, &request.recipe),
+            state: EditorState::from_saved(temp, tint, &request.recipe, request.history),
             decode_time,
             autosave: Autosave::new(0, Instant::now()),
             thumb_revision: has_thumbnail.then_some(0),
             generation: self.opened,
+            snapshots,
+            history_saved: None,
         });
         self.opened += 1;
         self.histogram = None;
@@ -126,6 +134,7 @@ impl RawlabApp {
     /// Save the open photo's edits now and bring its catalog thumbnail up to date: in the
     /// background when given the UI context, otherwise (the app is closing) before returning.
     pub(super) fn close_photo(&mut self, background: Option<&egui::Context>) {
+        self.save_history();
         match background {
             Some(ctx) => {
                 self.save_recipe();

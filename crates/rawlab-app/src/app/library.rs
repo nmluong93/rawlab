@@ -87,6 +87,7 @@ impl RawlabApp {
                         path,
                         id: None,
                         recipe,
+                        history: None,
                     },
                     ctx,
                 );
@@ -181,12 +182,18 @@ impl RawlabApp {
             Some(recipe) => Ok(recipe),
             None => catalog.recipe(id),
         };
+        // A history that cannot be read only costs the undo steps: the photo opens without.
+        let history = catalog.history(id).unwrap_or_else(|e| {
+            log::warn!("history of {} not resumed: {e}", path.display());
+            None
+        });
         match saved {
             Ok(recipe) => self.open(
                 OpenRequest {
                     path,
                     id: Some(id),
                     recipe,
+                    history,
                 },
                 ctx,
             ),

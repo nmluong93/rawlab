@@ -18,7 +18,10 @@ impl RawlabApp {
         let now = Instant::now();
         photo.autosave.observe(photo.state.revision(), now);
         match photo.autosave.due_in(now) {
-            Some(wait) if wait.is_zero() => self.save_recipe(),
+            Some(wait) if wait.is_zero() => {
+                self.save_recipe();
+                self.save_history();
+            }
             Some(wait) => ctx.request_repaint_after(wait),
             None => {}
         }

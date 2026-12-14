@@ -18,8 +18,8 @@ use crate::state::{
     THUMB_CACHE_CAPACITY, ThumbCache, ViewState, count_label, dialog_stays_open,
 };
 use crate::ui::{
-    PanelResponse, PanelState, develop_panel, filmstrip, histogram_view, presets_section, shortcuts_window,
-    view_bar,
+    PanelResponse, PanelState, develop_panel, filmstrip, histogram_view, history_panel, presets_section,
+    shortcuts_window, view_bar,
 };
 
 pub struct RawlabApp {
@@ -44,6 +44,8 @@ pub struct RawlabApp {
     pub(super) settings_dialog: Option<SettingsDialog>,
     pub(super) presets: Vec<Preset>,
     pub(super) syncing: Option<String>,
+    /// The name typed for a new snapshot.
+    pub(super) snapshot_name: String,
     /// The keyboard shortcuts window is open.
     pub(super) show_shortcuts: bool,
     /// Time from submitting a render until the GPU finished it.
@@ -112,6 +114,7 @@ impl RawlabApp {
             export_options: ExportOptions::default(),
             export_presets: Vec::new(),
             export_preset_name: String::new(),
+            snapshot_name: String::new(),
             export_queue: ExportQueue::default(),
             export_dialog: false,
             panel: PanelState::default(),
@@ -275,6 +278,25 @@ impl RawlabApp {
             });
         if let Some(a) = preset_action {
             self.preset_action(a);
+        }
+        let mut history_action = None;
+        if let Some(photo) = &self.photo {
+            let can_snapshot = photo.id.is_some() && self.catalog.is_some();
+            egui::Panel::left("history")
+                .resizable(true)
+                .default_size(200.0)
+                .show(ui, |ui| {
+                    history_action = history_panel(
+                        ui,
+                        &photo.state,
+                        &photo.snapshots,
+                        &mut self.snapshot_name,
+                        can_snapshot,
+                    );
+                });
+        }
+        if let Some(a) = history_action {
+            self.history_action(a);
         }
         if panel_response.auto_straighten {
             self.auto_straighten(ui.ctx());
