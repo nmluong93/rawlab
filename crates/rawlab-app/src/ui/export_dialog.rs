@@ -24,17 +24,20 @@ pub fn export_dialog(
         .show(ctx, |ui| {
             ui.heading("File Settings");
             ui.horizontal(|ui| {
-                ui.label("Quality:");
-                ui.add(egui::Slider::new(&mut s.quality, 0..=100));
+                // Widgets are tied to their labels so screen readers and UI tests find them.
+                let label = ui.label("Quality:");
+                ui.add(egui::Slider::new(&mut s.quality, 0..=100))
+                    .labelled_by(label.id);
             });
             ui.horizontal(|ui| {
                 let mut limit = s.limit_kb.is_some();
-                ui.checkbox(&mut limit, "Limit File Size To:");
+                let label = ui.checkbox(&mut limit, "Limit File Size To:");
                 let mut kb = s.limit_kb.unwrap_or(100);
                 ui.add_enabled(
                     limit,
                     egui::DragValue::new(&mut kb).range(1..=100_000).suffix(" K"),
-                );
+                )
+                .labelled_by(label.id);
                 s.limit_kb = limit.then_some(kb);
             });
 
@@ -42,7 +45,7 @@ pub fn export_dialog(
             ui.heading("Image Sizing");
             ui.horizontal(|ui| {
                 let mut on = s.resize != Resize::None;
-                ui.checkbox(&mut on, "Resize to Fit:");
+                let label = ui.checkbox(&mut on, "Resize to Fit:");
                 let mut kind = ResizeKind::of(s.resize).unwrap_or(ResizeKind::LongEdge);
                 ui.add_enabled_ui(on, |ui| {
                     egui::ComboBox::from_id_salt("resize kind")
@@ -51,7 +54,9 @@ pub fn export_dialog(
                             for k in ResizeKind::ALL {
                                 ui.selectable_value(&mut kind, k, k.label());
                             }
-                        });
+                        })
+                        .response
+                        .labelled_by(label.id);
                 });
                 s.resize = set_resize(s.resize, on.then_some(kind));
             });

@@ -171,6 +171,11 @@ Follow these in every change. A PR that breaks one says why in its description.
 - GPU output is checked against the CPU reference pipeline on synthetic images (within 2/255).
 - UI logic that is not drawing (state changes, slider-to-recipe mapping) lives in plain
   functions so it can be unit tested without a window.
+- **UI tests** (`rawlab-app/src/ui/tests.rs`) drive the real panels headless with
+  `egui_kittest`: find a widget by its label, click or drag it, check the recipe. A new panel
+  row or dialog control gets one. Every input widget needs an accessible name (tie it to its
+  label with `labelled_by`); the harness fails the test otherwise.
+- CI launches the real app on macOS with `rawlab --smoke-test` (draws a few frames, quits).
 - RAW sample files are **not committed** (too large). Put them in `test-images/` (git-ignored).
   Tests that need them are `#[ignore]` and run with `cargo test -- --ignored`.
 - GPU tests run where an adapter exists and are skipped otherwise.

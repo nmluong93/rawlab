@@ -21,3 +21,7 @@ rfd.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true
+
+[dev-dependencies]
+# Headless UI tests: drive the real panels by label (clicks, drags, keys) without a window.
+egui_kittest = "0.38"

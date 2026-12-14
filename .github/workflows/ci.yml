@@ -56,6 +56,13 @@ jobs:
       # state by accident, which plain `cargo test` threads can hide.
       - name: Tests (parallel)
         run: cargo nextest run --workspace --no-fail-fast
+      # Starts the real app in a real window, draws a few frames and quits. Catches a window,
+      # GPU or startup failure that the headless UI tests cannot see. macOS only: it is the
+      # target, and the Linux runner has no display. Reuses the debug build from the tests.
+      - name: Launch smoke test (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: cargo run -p rawlab-app -- --smoke-test
       # Informational only, and only on macOS: the Linux runner uses a software GPU, so its
       # numbers say nothing about the M2 target, and the thin-LTO release build cost about
       # 75 s of the Linux job. Budgets are checked by running the same benchmark on the Mac.
