@@ -112,7 +112,7 @@ fn no_sensor_data_changes_nothing() {
         auto_settings(&p, &f, &EditRecipe::default()),
         AutoSettings::default()
     );
-    assert_eq!(auto_white_balance(&p, &f), WhiteBalance::AsShot);
+    assert_eq!(auto_white_balance(&p, &f), None);
 }
 
 #[test]
@@ -229,11 +229,11 @@ fn auto_white_balance_finds_the_light() {
         std::array::from_fn(|c| (l * (1.0 + 0.25 * (hue + c as f32 * 2.1).cos()) / m[c]).clamp(0.0, 1.0))
     });
     match auto_white_balance(&AnalysisProxy::from_frame(&f), &f) {
-        WhiteBalance::Custom { temperature, tint } => {
+        Some(WhiteBalance::Custom { temperature, tint }) => {
             assert!((temperature - 3200.0).abs() < 200.0, "{temperature}");
             assert!((tint - 10.0).abs() < 8.0, "{tint}");
         }
-        WhiteBalance::AsShot => panic!("expected a custom white balance"),
+        other => panic!("expected a custom white balance, got {other:?}"),
     }
 }
 
@@ -252,10 +252,10 @@ fn a_big_colored_area_does_not_pull_white_balance_far() {
         std::array::from_fn(|c| (scene[c] / m[c]).clamp(0.0, 1.0))
     });
     match auto_white_balance(&AnalysisProxy::from_frame(&f), &f) {
-        WhiteBalance::Custom { temperature, .. } => {
+        Some(WhiteBalance::Custom { temperature, .. }) => {
             assert!((temperature - 5000.0).abs() < 500.0, "{temperature}")
         }
-        WhiteBalance::AsShot => panic!("expected a custom white balance"),
+        other => panic!("expected a custom white balance, got {other:?}"),
     }
 }
 
@@ -271,24 +271,21 @@ fn noisy_dark_pixels_do_not_skew_white_balance() {
     });
     let neutral = color::temp_tint_from_multipliers(&f.xyz_to_cam, [1.0; 3]);
     match auto_white_balance(&AnalysisProxy::from_frame(&f), &f) {
-        WhiteBalance::Custom { temperature, tint } => {
+        Some(WhiteBalance::Custom { temperature, tint }) => {
             assert!(
                 (temperature - neutral.0).abs() < 150.0,
                 "{temperature} vs {neutral:?}"
             );
             assert!((tint - neutral.1).abs() < 5.0, "{tint} vs {neutral:?}");
         }
-        WhiteBalance::AsShot => panic!("expected a custom white balance"),
+        other => panic!("expected a custom white balance, got {other:?}"),
     }
 }
 
 #[test]
-fn auto_white_balance_keeps_as_shot_when_nothing_qualifies() {
+fn auto_white_balance_gives_no_estimate_when_nothing_qualifies() {
     let f = flat_frame(64, 64, [1.0, 1.0, 1.0]);
-    assert_eq!(
-        auto_white_balance(&AnalysisProxy::from_frame(&f), &f),
-        WhiteBalance::AsShot
-    );
+    assert_eq!(auto_white_balance(&AnalysisProxy::from_frame(&f), &f), None);
 }
 
 /// Timing on a 24 MP frame: `cargo test --release -p rawlab-core auto_timing -- --ignored --nocapture`.

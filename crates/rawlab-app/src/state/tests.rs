@@ -20,6 +20,21 @@ fn as_shot_values_show_until_changed() {
 }
 
 #[test]
+fn no_white_balance_estimate_keeps_a_custom_white_balance() {
+    let mut s = state();
+    s.set(Slider::Temperature, 4100.0, true);
+    let before = s.recipe().white_balance;
+    assert!(!s.apply_auto(
+        s.revision(),
+        AutoTarget::WhiteBalance,
+        AutoResult::WhiteBalance(None)
+    ));
+    let target = AutoTarget::Slider(Slider::Tint);
+    assert!(!s.apply_auto(s.revision(), target, AutoResult::WhiteBalance(None)));
+    assert_eq!(s.recipe().white_balance, before);
+}
+
+#[test]
 fn moving_temperature_keeps_as_shot_tint() {
     let mut s = state();
     s.set(Slider::Temperature, 3000.0, true);
@@ -565,14 +580,14 @@ fn auto_white_balance_and_per_slider_white_balance() {
     assert!(s.apply_auto(
         s.revision(),
         AutoTarget::WhiteBalance,
-        AutoResult::WhiteBalance(auto_wb)
+        AutoResult::WhiteBalance(Some(auto_wb))
     ));
     assert_eq!(s.recipe().white_balance, auto_wb);
 
     // Shift+double-click on Temp takes only the temperature, keeping the as-shot tint.
     let mut s = state();
     let target = AutoTarget::for_slider(Slider::Temperature).expect("Temp has an Auto value");
-    assert!(s.apply_auto(s.revision(), target, AutoResult::WhiteBalance(auto_wb)));
+    assert!(s.apply_auto(s.revision(), target, AutoResult::WhiteBalance(Some(auto_wb))));
     assert_eq!(s.value(Slider::Temperature), 3400.0);
     assert_eq!(s.value(Slider::Tint), 4.0);
 }

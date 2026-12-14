@@ -19,11 +19,12 @@ pub enum AutoTarget {
     Slider(Slider),
 }
 
-/// The values an Auto request chose.
+/// The values an Auto request chose. White balance is `None` when the photo gave no estimate;
+/// the recipe then stays as it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AutoResult {
     Tone(AutoSettings),
-    WhiteBalance(WhiteBalance),
+    WhiteBalance(Option<WhiteBalance>),
 }
 
 impl AutoTarget {
@@ -72,8 +73,8 @@ impl EditorState {
         let mut next = self.recipe().clone();
         match (target, result) {
             (AutoTarget::Tone, AutoResult::Tone(a)) => a.write(&mut next),
-            (AutoTarget::WhiteBalance, AutoResult::WhiteBalance(wb)) => next.white_balance = wb,
-            (AutoTarget::Slider(s), AutoResult::WhiteBalance(wb)) => {
+            (AutoTarget::WhiteBalance, AutoResult::WhiteBalance(Some(wb))) => next.white_balance = wb,
+            (AutoTarget::Slider(s), AutoResult::WhiteBalance(Some(wb))) => {
                 let (temp, tint) = match wb {
                     WhiteBalance::Custom { temperature, tint } => (temperature, tint),
                     WhiteBalance::AsShot => self.as_shot(),

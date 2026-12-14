@@ -1,6 +1,8 @@
 //! The window shell: toolbar, status bar, background jobs and the photo view. Panels and
 //! widgets live in `ui`; all image work goes through `rawlab_gpu::Engine`.
 
+mod auto;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,7 +16,7 @@ use rawlab_gpu::{Engine, GpuImage};
 use crate::jobs::{Job, Jobs};
 use crate::state::{
     AutoTarget, EditorState, can_start_export, default_export_path, dialog_stays_open, export_status,
-    open_dialog_extensions, preview_size, run_auto,
+    open_dialog_extensions, preview_size,
 };
 use crate::ui::{PanelResponse, PanelState, develop_panel, export_dialog};
 
@@ -165,7 +167,9 @@ impl RawlabApp {
     }
 
     fn poll_jobs(&mut self) {
-        for job in self.jobs.finished() {
+        // Collected first: handlers below need `&mut self`.
+        let finished: Vec<Job> = self.jobs.finished().collect();
+        for job in finished {
             match &job {
                 Job::Decoded(..) => self.opening = None,
                 Job::Exported(..) => self.exporting = None,
@@ -211,11 +215,7 @@ impl RawlabApp {
                     revision,
                     target,
                     result,
-                } => {
-                    if let Some(p) = self.photo.as_mut().filter(|p| p.path == path) {
-                        p.state.apply_auto(revision, target, result);
-                    }
-                }
+                } => self.auto_finished(path, revision, target, result),
             }
         }
     }
@@ -253,28 +253,6 @@ impl RawlabApp {
                 p.state.undo();
             }
         }
-    }
-
-    /// Start an Auto request on a worker thread, unless one is already running.
-    fn start_auto(&mut self, target: AutoTarget, ctx: &egui::Context) {
-        let Some(photo) = &self.photo else { return };
-        if self.auto_running {
-            self.status = "Auto is still working; try again in a moment.".into();
-            return;
-        }
-        self.auto_running = true;
-        let (path, revision) = (photo.path.clone(), photo.state.revision());
-        let (proxy, frame, recipe) = (
-            photo.proxy.clone(),
-            photo.frame.clone(),
-            photo.state.recipe().clone(),
-        );
-        self.jobs.spawn(ctx, move || Job::Auto {
-            path,
-            revision,
-            target,
-            result: run_auto(target, &proxy, &frame, &recipe),
-        });
     }
 
     fn pick_and_open(&mut self, ctx: &egui::Context) {

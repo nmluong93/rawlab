@@ -24,16 +24,16 @@ const ROUNDS: usize = 4;
 /// Least share of the proxy that must qualify, or Auto keeps As Shot.
 const MIN_SHARE: f32 = 0.05;
 
-/// Temperature and tint that make the photo's average near-neutral color neutral, or As Shot
-/// when too little of the photo can be trusted.
-pub fn auto_white_balance(proxy: &AnalysisProxy, frame: &RawFrame) -> WhiteBalance {
+/// Temperature and tint that make the photo's average near-neutral color neutral, or `None`
+/// when too little of the photo can be trusted (the recipe should then stay as it is).
+pub fn auto_white_balance(proxy: &AnalysisProxy, frame: &RawFrame) -> Option<WhiteBalance> {
     let usable: Vec<_> = proxy
         .pixels
         .iter()
         .filter(|px| px.clipped < MAX_CLIPPED && px.cam[1] > MIN_LEVEL)
         .collect();
     if usable.is_empty() || (usable.len() as f32) < MIN_SHARE * proxy.pixels.len() as f32 {
-        return WhiteBalance::AsShot;
+        return None;
     }
     let cam_to_rgb = color::cam_to_rec2020(&frame.xyz_to_cam);
     // Start from plain gray world (all votes equal), then let near-neutral pixels count more
@@ -63,19 +63,19 @@ pub fn auto_white_balance(proxy: &AnalysisProxy, frame: &RawFrame) -> WhiteBalan
             weight += w as f64;
         }
         if weight <= 0.0 {
-            return WhiteBalance::AsShot;
+            return None;
         }
         let mean = sum.map(|s| s / weight);
         mult = [(-mean[0]).exp() as f32, 1.0, (-mean[2]).exp() as f32];
     }
     let (temperature, tint) = color::temp_tint_from_multipliers(&frame.xyz_to_cam, mult);
     if !temperature.is_finite() || !tint.is_finite() {
-        return WhiteBalance::AsShot;
+        return None;
     }
-    WhiteBalance::Custom {
+    Some(WhiteBalance::Custom {
         temperature: temperature
             .clamp(limits::TEMPERATURE.0, limits::TEMPERATURE.1)
             .round(),
         tint: tint.clamp(limits::TINT.0, limits::TINT.1).round(),
-    }
+    })
 }
