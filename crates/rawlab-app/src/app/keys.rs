@@ -17,6 +17,9 @@ impl RawlabApp {
                 self.view_shortcuts(ctx);
             }
         }
+        if self.confirm_remove.is_none() {
+            self.mark_shortcuts(ctx);
+        }
         let (open, import, export, redo, undo, library, develop) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             let cmd = Modifiers::COMMAND;

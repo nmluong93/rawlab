@@ -498,6 +498,8 @@ mod library {
             captured: None,
             edited: false,
             has_thumbnail: true,
+            rating: 0,
+            flag: rawlab_core::Flag::Unflagged,
         }
     }
 
@@ -800,6 +802,8 @@ mod selection {
                 captured: None,
                 edited: false,
                 has_thumbnail: false,
+                rating: 0,
+                flag: rawlab_core::Flag::Unflagged,
             })
             .collect();
         let mut l = LibraryState::default();
@@ -859,5 +863,68 @@ mod selection {
         l.set_photos(keep, |_| true);
         assert_eq!(l.selection(), &[PhotoId(1), PhotoId(3)]);
         assert!(l.is_selected(PhotoId(3)) && !l.is_selected(PhotoId(2)));
+    }
+
+    #[test]
+    fn marks_go_to_the_selection_or_the_active_photo() {
+        let mut l = library(3);
+        assert!(l.mark_targets().is_empty());
+        l.select(Some(PhotoId(2)));
+        assert_eq!(l.mark_targets(), vec![PhotoId(2)]);
+        l.toggle(PhotoId(3));
+        l.set_mark(&l.mark_targets(), Mark::Rating(4));
+        let ratings: Vec<u8> = l.photos().iter().map(|p| p.rating).collect();
+        assert_eq!(ratings, vec![0, 4, 4]);
+    }
+
+    #[test]
+    fn filter_hides_photos_and_keeps_the_total() {
+        let mut l = library(4);
+        l.set_mark(&[PhotoId(2), PhotoId(4)], Mark::Flag(rawlab_core::Flag::Pick));
+        l.set_filter(LibraryFilter {
+            flag: FlagFilter::Picked,
+            ..LibraryFilter::default()
+        });
+        let shown: Vec<PhotoId> = l.photos().iter().map(|p| p.id).collect();
+        assert_eq!(shown, vec![PhotoId(2), PhotoId(4)]);
+        assert_eq!(l.total(), 4);
+        assert!(
+            l.photo(PhotoId(1)).is_some(),
+            "hidden photos are still in the catalog"
+        );
+        assert_eq!(l.neighbor(Some(PhotoId(2)), 1), Some(PhotoId(4)));
+        l.toggle(PhotoId(1));
+        assert!(!l.is_selected(PhotoId(1)), "a hidden photo cannot be added");
+    }
+
+    #[test]
+    fn rejecting_under_a_filter_moves_to_the_next_photo() {
+        let mut l = library(3);
+        l.set_filter(LibraryFilter {
+            flag: FlagFilter::NotRejected,
+            ..LibraryFilter::default()
+        });
+        l.select(Some(PhotoId(2)));
+        l.set_mark(&[PhotoId(2)], Mark::Flag(rawlab_core::Flag::Reject));
+        assert_eq!(l.photos().len(), 2);
+        assert_eq!(l.selected(), Some(PhotoId(3)));
+        assert_eq!(l.selection(), &[PhotoId(3)]);
+        l.select(Some(PhotoId(3)));
+        l.set_mark(&[PhotoId(3)], Mark::Flag(rawlab_core::Flag::Reject));
+        assert_eq!(l.selected(), Some(PhotoId(1)), "the last photo moves back");
+    }
+
+    #[test]
+    fn edited_only_filter_follows_autosave() {
+        let mut l = library(2);
+        l.set_filter(LibraryFilter {
+            edited_only: true,
+            ..LibraryFilter::default()
+        });
+        assert!(l.photos().is_empty());
+        l.set_edited(PhotoId(2), true);
+        assert_eq!(l.photos().len(), 1);
+        l.set_has_thumbnail(PhotoId(2));
+        assert!(l.photos()[0].has_thumbnail);
     }
 }

@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::recipe::{EditRecipe, RecipeError};
 
+use super::marks::Flag;
 use super::schema::{check_version, migrate};
 
 /// Why a catalog operation failed.
@@ -46,6 +47,9 @@ pub struct CatalogPhoto {
     /// True when the photo has edits saved (a recipe other than the default).
     pub edited: bool,
     pub has_thumbnail: bool,
+    /// Star rating, 0 (none) to [`super::MAX_RATING`].
+    pub rating: u8,
+    pub flag: Flag,
 }
 
 /// What import knows about a photo it adds.
@@ -63,11 +67,12 @@ pub struct NewPhoto {
 /// An open catalog. Each thread opens its own (SQLite connections are not shared); the file is
 /// in WAL mode, so a background import and the UI can use it at the same time.
 pub struct Catalog {
-    conn: Connection,
+    pub(super) conn: Connection,
 }
 
 const PHOTO_COLUMNS: &str = "p.id, p.path, p.file_name, p.camera, p.lens, p.captured_at, \
-     p.recipe IS NOT NULL, EXISTS (SELECT 1 FROM thumbnails t WHERE t.photo_id = p.id)";
+     p.recipe IS NOT NULL, EXISTS (SELECT 1 FROM thumbnails t WHERE t.photo_id = p.id), \
+     p.rating, p.flag";
 
 /// Switch the catalog to WAL, which lets readers and one writer work at once (the UI reads
 /// while an import writes). The switch needs the file to itself, and SQLite reports a clash
@@ -285,6 +290,8 @@ fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPhoto> {
         captured: r.get(5)?,
         edited: r.get(6)?,
         has_thumbnail: r.get(7)?,
+        rating: r.get::<_, i64>(8)?.clamp(0, super::MAX_RATING as i64) as u8,
+        flag: Flag::from_db(r.get(9)?),
     })
 }
 

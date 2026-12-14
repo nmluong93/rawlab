@@ -11,7 +11,7 @@ use crate::jobs::{Job, OpenRequest};
 use crate::state::{
     Module, UI_CATALOG_BUSY_WAIT, default_catalog_path, import_status, open_dialog_extensions,
 };
-use crate::ui::{LibraryAction, confirm_remove, library_grid, photo_info};
+use crate::ui::{LibraryAction, confirm_remove, filter_bar, library_grid, photo_info};
 
 impl RawlabApp {
     /// Open (or create) the catalog in its default place and list its photos.
@@ -208,16 +208,31 @@ impl RawlabApp {
     pub(super) fn library_module(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let selected = self.library.selected().and_then(|id| self.library.photo(id));
         let missing = selected.is_some_and(|p| self.library.is_missing(p.id));
-        egui::Panel::right("info")
+        let info_mark = egui::Panel::right("info")
             .resizable(true)
             .default_size(260.0)
-            .show(ui, |ui| photo_info(ui, selected, missing));
+            .show(ui, |ui| photo_info(ui, selected, missing))
+            .inner;
+        if let Some(mark) = info_mark {
+            self.mark(mark);
+        }
+        if self.library.total() > 0 {
+            let changed = egui::Panel::top("library filter")
+                .show(ui, |ui| filter_bar(ui, self.library.filter()))
+                .inner;
+            if let Some(f) = changed {
+                self.library.set_filter(f);
+            }
+        }
         let mut output = None;
         egui::CentralPanel::default().show(ui, |ui| {
             if self.library.photos().is_empty() {
-                ui.centered_and_justified(|ui| {
-                    ui.label("The catalog is empty. Import photos or a folder to start (Cmd+Shift+I).")
-                });
+                let text = if self.library.total() == 0 {
+                    "The catalog is empty. Import photos or a folder to start (Cmd+Shift+I)."
+                } else {
+                    "No photos match the filter."
+                };
+                ui.centered_and_justified(|ui| ui.label(text));
                 return;
             }
             // While the remove dialog is open, keys belong to it, not to the grid.
@@ -233,6 +248,12 @@ impl RawlabApp {
                 Some(LibraryAction::SelectAll) => self.library.select_all(),
                 Some(LibraryAction::Open(id)) => self.open_photo(id, ctx),
                 Some(LibraryAction::Remove(id)) => self.confirm_remove = Some(id),
+                Some(LibraryAction::Mark(id, mark)) => {
+                    if !self.library.is_selected(id) {
+                        self.library.select(Some(id));
+                    }
+                    self.mark(mark);
+                }
                 None => {}
             }
         }

@@ -15,7 +15,7 @@ use super::view::PreviewKey;
 use crate::jobs::{Job, Jobs};
 use crate::state::{
     CopiedSettings, GroupChoice, HistogramRequests, LibraryState, Module, SettingsDialog,
-    THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open,
+    THUMB_CACHE_CAPACITY, ThumbCache, ViewState, count_label, dialog_stays_open,
 };
 use crate::ui::{
     PanelResponse, PanelState, develop_panel, filmstrip, histogram_view, presets_section, shortcuts_window,
@@ -221,7 +221,7 @@ impl RawlabApp {
             ui.label(&self.status);
             if self.module == Module::Library {
                 ui.separator();
-                ui.label(format!("{} photos in the catalog", self.library.photos().len()));
+                ui.label(count_label(self.library.photos().len(), self.library.total()));
                 return;
             }
             if !self.panel.technical {

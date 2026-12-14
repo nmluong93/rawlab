@@ -9,6 +9,7 @@
 //! - `export_dialog`: export dialog choices and messages.
 //! - `files`: export naming, Open dialog formats, preview sizing.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
+//! - `library_filter`: star / flag marks and the Library filter.
 //! - `pending_saves`: edits handed to save workers that have not reported yet.
 //! - `thumb_cache`: which grid thumbnails are loaded.
 //! - `view`: zoom, Before/After and the clipping overlay of the photo view.
@@ -23,6 +24,7 @@ mod files;
 mod histogram;
 mod lens;
 mod library;
+mod library_filter;
 mod pending_saves;
 mod settings_copy;
 mod shortcuts;
@@ -48,6 +50,7 @@ pub use library::{
     AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, default_catalog_path,
     grid_columns, import_status,
 };
+pub use library_filter::{FlagFilter, LibraryFilter, Mark, count_label, stars};
 pub use pending_saves::{PendingSaves, SaveTicket};
 pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};

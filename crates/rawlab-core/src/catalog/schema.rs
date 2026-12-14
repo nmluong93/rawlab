@@ -8,7 +8,7 @@ use super::CatalogError;
 
 /// Each entry upgrades the schema from version `i` to `i + 1`. Never edit a shipped entry; add
 /// a new one.
-const MIGRATIONS: &[&str] = &[
+pub(super) const MIGRATIONS: &[&str] = &[
     // 0 -> 1: photos and their thumbnails.
     "CREATE TABLE photos (
         id            INTEGER PRIMARY KEY,
@@ -30,6 +30,9 @@ const MIGRATIONS: &[&str] = &[
         photo_id      INTEGER PRIMARY KEY REFERENCES photos (id) ON DELETE CASCADE,
         jpeg          BLOB NOT NULL
     );",
+    // 1 -> 2: star rating (0 to 5) and pick flag (0 none, 1 pick, -1 reject).
+    "ALTER TABLE photos ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE photos ADD COLUMN flag INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The schema version this build writes.

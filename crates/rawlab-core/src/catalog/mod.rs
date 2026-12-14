@@ -3,15 +3,18 @@
 //!
 //! - `store`: [`Catalog`], its errors and row types.
 //! - `schema`: the table layout and its migrations.
+//! - `marks`: star ratings and pick/reject flags.
 //! - `import`: finding RAW files and adding them to a catalog.
 //! - `thumbnail`: making, encoding and decoding the stored thumbnails.
 
 mod import;
+mod marks;
 mod schema;
 mod store;
 mod thumbnail;
 
 pub use import::{ImportReport, collect_raw_files, import_files};
+pub use marks::{Flag, MAX_RATING};
 pub use store::{Catalog, CatalogError, CatalogPhoto, NewPhoto, PhotoId};
 pub use thumbnail::{
     THUMBNAIL_SIDE, Thumbnail, decode_thumbnail, encode_thumbnail, preview_thumbnail, thumbnail_size,

@@ -16,7 +16,7 @@ pub mod recipe;
 pub mod straighten;
 pub mod synthetic;
 
-pub use catalog::{Catalog, CatalogError, CatalogPhoto, PhotoId};
+pub use catalog::{Catalog, CatalogError, CatalogPhoto, Flag, MAX_RATING, PhotoId};
 pub use decode::{DecodeError, Orientation, PhotoSummary, RawDecoder, RawFrame, decode_file};
 pub use develop::{DevelopParams, ViewOptions, as_shot_temp_tint, render_cpu, render_cpu_view};
 pub use histogram::Histogram;

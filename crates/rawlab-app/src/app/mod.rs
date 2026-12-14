@@ -8,6 +8,7 @@
 //! - `crop`: the Crop & Straighten overlay, its keys and Auto straighten.
 //! - `keys`: keyboard shortcuts.
 //! - `library`: the catalog: import, the grid, opening and removing photos.
+//! - `marks`: star ratings and pick / reject flags.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `settings`: Copy / Paste, Sync and presets.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
@@ -17,6 +18,7 @@ mod develop;
 mod histogram;
 mod keys;
 mod library;
+mod marks;
 mod save;
 mod settings;
 mod shell;
