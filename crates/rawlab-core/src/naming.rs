@@ -110,19 +110,21 @@ fn sanitize(name: &str) -> String {
 
 /// Paths for a batch: `dir/stem.jpg` for each `(dir, stem)`, with `-1`, `-2`... added where a
 /// file already exists (`exists`) or an earlier photo of the batch took the name. An export
-/// never overwrites a file.
+/// never overwrites a file. Names in the batch are compared case-insensitively, because macOS
+/// volumes are case-insensitive by default.
 pub fn unique_targets(names: &[(PathBuf, String)], exists: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
-    let mut taken: HashSet<PathBuf> = HashSet::new();
+    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    let mut taken: HashSet<String> = HashSet::new();
     names
         .iter()
         .map(|(dir, stem)| {
             let mut candidate = dir.join(format!("{stem}.jpg"));
             let mut n = 1;
-            while exists(&candidate) || taken.contains(&candidate) {
+            while exists(&candidate) || taken.contains(&key(&candidate)) {
                 candidate = dir.join(format!("{stem}-{n}.jpg"));
                 n += 1;
             }
-            taken.insert(candidate.clone());
+            taken.insert(key(&candidate));
             candidate
         })
         .collect()
@@ -224,5 +226,14 @@ mod tests {
             targets,
             vec![dir.join("a.jpg"), dir.join("a-2.jpg"), dir.join("b-1.jpg")]
         );
+    }
+
+    #[test]
+    fn targets_differing_only_in_case_do_not_collide() {
+        // macOS volumes are case-insensitive by default: `A.jpg` and `a.jpg` are one file.
+        let dir = PathBuf::from("/o");
+        let names = vec![(dir.clone(), "A".to_string()), (dir.clone(), "a".to_string())];
+        let targets = unique_targets(&names, |_| false);
+        assert_eq!(targets, vec![dir.join("A.jpg"), dir.join("a-1.jpg")]);
     }
 }
