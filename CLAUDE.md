@@ -40,23 +40,35 @@ A change that breaks a budget needs a benchmark result in its PR and a reason.
 ```
 crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
-    src/develop/  params (recipe -> numbers, per process version), demosaic, lens (distortion,
-                  CA and vignetting tables), local_adjust (texture, clarity, dehaze), tone,
-                  color_adjust, pixel (one pixel + CPU render), tests; src/local.rs builds
-                  their guide images
+    src/recipe/   EditRecipe (edit), process versions, panels, crop, detail, masks (local
+                  adjustments), groups (Copy/Paste setting groups)
+    src/develop/  params (recipe -> numbers, per process version), demosaic, detail
+                  (sharpening, noise reduction), lens (distortion, CA and vignetting tables),
+                  local_adjust (texture, clarity, dehaze), masks (linear, radial, brush),
+                  tone, color_adjust, geometry (crop, straighten, zoom window), view (preview
+                  overlays), white_balance (presets, eyedropper), pixel (one pixel + CPU
+                  render), tests; src/local.rs builds their guide images
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
                   data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
     src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),
-                  schema (migrations on PRAGMA user_version), import, thumbnail
+                  schema (migrations on PRAGMA user_version), marks (ratings, flags), history
+                  (edit history, snapshots), import, thumbnail
+    src/presets/  preset files: store (shared), develop presets, export presets
+    src/          history (EditHistory), histogram, straighten (auto angle), naming
+                  (export file name templates)
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
     src/          engine (public facade), image (per-photo upload), guides (local-control
                   guide images), pipelines (shaders, develop pass, preview pacing),
-                  readback (export), uniforms (WGSL layouts), device
+                  readback (export), sample (eyedropper readback), uniforms (WGSL
+                  layouts), device
   rawlab-app    egui / eframe UI only
-    src/          app/ (shell: window and jobs results; develop: open photo, preview,
-                  export; library: catalog, import, grid; thumbnails; save: autosave),
-                  jobs (background work), state/ (testable logic: slider, editor,
-                  curve_edit, export_dialog, files, library, pending_saves, thumb_cache),
+    src/          app/ (shell: window and jobs results; develop: open photo, preview; view:
+                  zoom, Before/After; export: batch export queue; library, marks; settings:
+                  Copy/Paste, Sync, presets; history; masks; crop; white_balance; histogram;
+                  thumbnails; save: autosave), jobs (background work), state/ (testable
+                  logic: slider, editor, history, view, crop_edit, mask_edit, curve_edit,
+                  export_dialog, batch_export, files, library, library_filter,
+                  settings_copy, shortcuts, white_balance, pending_saves, thumb_cache),
                   ui/ (panels and widgets)
 ```
 
@@ -72,8 +84,10 @@ crates/
      White balance and the color matrix are applied per change (bilinear demosaic commutes with
      per-channel gains), so the white balance sliders stay cheap.
   2. Per change: per-pixel adjustments (exposure, white balance, contrast, tone, curves, HSL,
-     color grading) are fused into one shader. Spatial steps (local tone mapping, sharpening,
-     noise reduction, lens distortion, masks) are separate passes with cached outputs, so a
+     color grading, masks) are fused into one shader. Sharpening and noise reduction also
+     run in that pass, sampling neighbours of the base texture (a cached full-size
+     intermediate would cost about 190 MB at 24 MP). Spatial steps that need a blurred guide
+     (local tone mapping, Texture, Clarity, Dehaze) are separate passes with cached outputs, so a
      slider re-runs only the passes after it.
   3. Preview renders at window size. Full resolution only for 1:1 zoom (visible tiles) and export.
 - **Same math for preview and export.** Export runs the same shaders at full resolution and reads
