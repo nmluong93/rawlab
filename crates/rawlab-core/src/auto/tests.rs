@@ -1,0 +1,262 @@
+//! Tests for Auto on synthetic photos.
+
+use super::*;
+use crate::RawFrame;
+use crate::color;
+use crate::develop::render_cpu;
+use crate::recipe::{EditRecipe, WhiteBalance};
+use crate::synthetic::{flat_frame, pattern_frame};
+
+/// A deterministic pseudo-random value 0..1 for a pixel.
+fn noise(x: u32, y: u32) -> f32 {
+    let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    (h & 0xFFFF) as f32 / 65535.0
+}
+
+/// A textured scene: luminance spread over `stops` stops below `top`, in smooth 8x8 blocks,
+/// with colors `chroma` away from gray (0 = gray).
+fn scene(w: u32, h: u32, top: f32, stops: f32, chroma: f32) -> RawFrame {
+    pattern_frame(w, h, |x, y| {
+        let (bx, by) = (x / 8, y / 8);
+        let l = top * (-stops * noise(bx, by)).exp2();
+        let hue = noise(by + 7, bx + 3) * std::f32::consts::TAU;
+        std::array::from_fn(|c| {
+            let k = 1.0 + chroma * (hue + c as f32 * 2.1).cos();
+            (l * k).clamp(0.0, 1.0)
+        })
+    })
+}
+
+fn auto(frame: &RawFrame) -> AutoSettings {
+    auto_settings(&AnalysisProxy::from_frame(frame), frame, &EditRecipe::default())
+}
+
+fn with(s: &AutoSettings) -> EditRecipe {
+    let mut r = EditRecipe::default();
+    s.write(&mut r);
+    r
+}
+
+/// Percentiles of perceptual luminance (sRGB-encoded luma) of a CPU render.
+fn rendered_percentiles(frame: &RawFrame, r: &EditRecipe, ps: &[f32]) -> Vec<f32> {
+    let img = render_cpu(frame, r);
+    let mut v: Vec<f32> = img
+        .pixels
+        .chunks(3)
+        .map(|p| {
+            let lin: [f32; 3] = std::array::from_fn(|c| (p[c] as f32 / 255.0).powf(2.2));
+            (0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]).powf(1.0 / 2.2)
+        })
+        .collect();
+    v.sort_by(f32::total_cmp);
+    ps.iter()
+        .map(|p| v[((v.len() - 1) as f32 * p) as usize])
+        .collect()
+}
+
+#[test]
+fn proxy_keeps_color_and_size() {
+    let f = flat_frame(2400, 1600, [0.2, 0.5, 0.7]);
+    let p = AnalysisProxy::from_frame(&f);
+    let (w, h) = p.size();
+    assert!((PROXY_LONG_EDGE / 2..=PROXY_LONG_EDGE).contains(&w), "{w}");
+    assert_eq!(p.pixels.len(), (w * h) as usize);
+    for px in &p.pixels {
+        assert!((px.cam[0] - 0.2).abs() < 1e-3 && (px.cam[1] - 0.5).abs() < 1e-3);
+        assert!((px.cam[2] - 0.7).abs() < 1e-3 && px.clipped == 0.0);
+        assert!((0.0..=1.0).contains(&px.uv[0]) && (0.0..=1.0).contains(&px.uv[1]));
+    }
+}
+
+#[test]
+fn proxy_marks_clipped_photosites() {
+    let p = AnalysisProxy::from_frame(&flat_frame(64, 64, [1.0, 1.0, 1.0]));
+    assert!(p.pixels.iter().all(|px| px.clipped == 1.0));
+}
+
+#[test]
+fn no_sensor_data_changes_nothing() {
+    let f = scene(64, 64, 0.5, 6.0, 0.2).into_metadata();
+    let p = AnalysisProxy::from_frame(&f);
+    assert!(p.is_empty());
+    assert_eq!(
+        auto_settings(&p, &f, &EditRecipe::default()),
+        AutoSettings::default()
+    );
+    assert_eq!(auto_white_balance(&p, &f), WhiteBalance::AsShot);
+}
+
+#[test]
+fn exposure_follows_brightness() {
+    let dark = auto(&scene(256, 192, 0.25, 4.0, 0.2));
+    let darker = auto(&scene(256, 192, 0.0625, 4.0, 0.2));
+    let bright = auto(&scene(256, 192, 1.0, 2.0, 0.2));
+    assert!(dark.exposure > 0.5, "{dark:?}");
+    assert!(
+        (darker.exposure - dark.exposure - 2.0).abs() < 0.15,
+        "{dark:?} {darker:?}"
+    );
+    assert!(bright.exposure < 0.0, "{bright:?}");
+}
+
+#[test]
+fn result_lands_in_range() {
+    for f in [scene(256, 192, 0.15, 6.0, 0.2), scene(256, 192, 0.8, 6.0, 0.2)] {
+        let s = auto(&f);
+        let [p1, p50, p995] = rendered_percentiles(&f, &with(&s), &[0.01, 0.5, 0.995])[..] else {
+            unreachable!()
+        };
+        assert!((0.3..0.65).contains(&p50), "median {p50} {s:?}");
+        assert!(
+            (0.88..=1.0).contains(&p995) && p995 < 0.995,
+            "bright end {p995} {s:?}"
+        );
+        assert!(p1 < 0.25, "dark end {p1} {s:?}");
+    }
+}
+
+#[test]
+fn clipped_highlights_get_recovered() {
+    // Left third a blown sky, the rest a normal scene.
+    let f = pattern_frame(240, 160, |x, y| {
+        if x < 80 {
+            [1.0; 3]
+        } else {
+            let l = 0.2 * (-5.0 * noise(x / 8, y / 8)).exp2();
+            [l; 3]
+        }
+    });
+    let s = auto(&f);
+    assert!(s.highlights <= -30.0, "{s:?}");
+    // The clipped sky does not drag the bright end target: Whites stays modest.
+    assert!(s.whites.abs() <= 60.0, "{s:?}");
+}
+
+#[test]
+fn flat_photos_get_more_contrast() {
+    let flat = auto(&scene(256, 192, 0.2, 1.0, 0.1));
+    let punchy = auto(&scene(256, 192, 0.5, 9.0, 0.1));
+    assert!(flat.contrast > 0.0, "{flat:?}");
+    assert!(punchy.contrast < flat.contrast, "{flat:?} {punchy:?}");
+    // A foggy photo is not forced to pure white, but its range does open up.
+    let f = scene(256, 192, 0.2, 2.0, 0.1);
+    let ps = [0.005, 0.5, 0.995];
+    let before = rendered_percentiles(&f, &EditRecipe::default(), &ps);
+    let after = rendered_percentiles(&f, &with(&auto(&f)), &ps);
+    assert!(
+        after[2] - after[0] > before[2] - before[0] + 0.15,
+        "{before:?} {after:?}"
+    );
+    assert!((0.3..0.65).contains(&after[1]) && after[2] > 0.8, "{after:?}");
+}
+
+#[test]
+fn muted_photos_get_more_vibrance() {
+    let muted = auto(&scene(256, 192, 0.2, 4.0, 0.02));
+    let vivid = auto(&scene(256, 192, 0.2, 4.0, 0.6));
+    assert!(muted.vibrance > 0.0 && muted.vibrance <= 30.0, "{muted:?}");
+    assert!(vivid.vibrance < muted.vibrance, "{muted:?} {vivid:?}");
+    assert!(vivid.saturation <= muted.saturation);
+}
+
+#[test]
+fn auto_ignores_earlier_tone_edits() {
+    let f = scene(200, 150, 0.1, 6.0, 0.2);
+    let p = AnalysisProxy::from_frame(&f);
+    let first = auto_settings(&p, &f, &EditRecipe::default());
+    let mut edited = with(&first);
+    edited.exposure = -2.0;
+    edited.shadows = 90.0;
+    assert_eq!(auto_settings(&p, &f, &with(&first)), first);
+    assert_eq!(auto_settings(&p, &f, &edited), first);
+}
+
+#[test]
+fn auto_keeps_white_balance_and_respects_it() {
+    let f = scene(200, 150, 0.1, 6.0, 0.2);
+    let p = AnalysisProxy::from_frame(&f);
+    let warm = EditRecipe {
+        white_balance: WhiteBalance::Custom {
+            temperature: 3000.0,
+            tint: 0.0,
+        },
+        ..Default::default()
+    };
+    let s = auto_settings(&p, &f, &warm);
+    let mut r = warm.clone();
+    s.write(&mut r);
+    assert_eq!(r.white_balance, warm.white_balance);
+}
+
+#[test]
+fn auto_white_balance_finds_the_light() {
+    // A gray-world scene lit by tungsten-ish light: camera sees scene / multipliers.
+    let base = scene(240, 160, 0.4, 4.0, 0.25);
+    let xyz_to_cam = base.xyz_to_cam;
+    let m = color::multipliers_for_temp_tint(&xyz_to_cam, 3200.0, 10.0);
+    let f = pattern_frame(240, 160, |x, y| {
+        let l = 0.4 * (-4.0 * noise(x / 8, y / 8)).exp2();
+        let hue = noise(y / 8 + 7, x / 8 + 3) * std::f32::consts::TAU;
+        std::array::from_fn(|c| (l * (1.0 + 0.25 * (hue + c as f32 * 2.1).cos()) / m[c]).clamp(0.0, 1.0))
+    });
+    match auto_white_balance(&AnalysisProxy::from_frame(&f), &f) {
+        WhiteBalance::Custom { temperature, tint } => {
+            assert!((temperature - 3200.0).abs() < 200.0, "{temperature}");
+            assert!((tint - 10.0).abs() < 8.0, "{tint}");
+        }
+        WhiteBalance::AsShot => panic!("expected a custom white balance"),
+    }
+}
+
+#[test]
+fn a_big_colored_area_does_not_pull_white_balance_far() {
+    // Top 40 % a strongly blue sky, the rest gray surfaces, lit by 5000 K light. (At exactly
+    // half and half, gray world sits midway and both halves look equally off.)
+    let xyz_to_cam = flat_frame(2, 2, [0.0; 3]).xyz_to_cam;
+    let m = color::multipliers_for_temp_tint(&xyz_to_cam, 5000.0, 0.0);
+    let f = pattern_frame(240, 160, |x, y| {
+        let scene = if y < 64 {
+            [0.15, 0.3, 0.6]
+        } else {
+            [0.3 * (-3.0 * noise(x / 8, y / 8)).exp2(); 3]
+        };
+        std::array::from_fn(|c| (scene[c] / m[c]).clamp(0.0, 1.0))
+    });
+    match auto_white_balance(&AnalysisProxy::from_frame(&f), &f) {
+        WhiteBalance::Custom { temperature, .. } => {
+            assert!((temperature - 5000.0).abs() < 500.0, "{temperature}")
+        }
+        WhiteBalance::AsShot => panic!("expected a custom white balance"),
+    }
+}
+
+#[test]
+fn auto_white_balance_keeps_as_shot_when_nothing_qualifies() {
+    let f = flat_frame(64, 64, [1.0, 1.0, 1.0]);
+    assert_eq!(
+        auto_white_balance(&AnalysisProxy::from_frame(&f), &f),
+        WhiteBalance::AsShot
+    );
+}
+
+/// Timing on a 24 MP frame: `cargo test --release -p rawlab-core auto_timing -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn auto_timing_24mp() {
+    let f = scene(6000, 4000, 0.1, 6.0, 0.2);
+    let t = std::time::Instant::now();
+    let p = AnalysisProxy::from_frame(&f);
+    let proxy_time = t.elapsed();
+    let t = std::time::Instant::now();
+    let s = auto_settings(&p, &f, &EditRecipe::default());
+    let solve_time = t.elapsed();
+    let t = std::time::Instant::now();
+    let _ = auto_white_balance(&p, &f);
+    println!(
+        "proxy {proxy_time:?}, auto {solve_time:?}, white balance {:?}: {s:?}",
+        t.elapsed()
+    );
+}

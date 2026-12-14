@@ -144,7 +144,7 @@ fn lookup(at: impl Fn(usize) -> f32, r: f32) -> f32 {
 
 /// Where the output pixel whose source position is (`u`, `v`) reads red, green and blue, and
 /// the brightness gain for it.
-pub(super) fn lens_map(p: &LensParams, u: f32, v: f32) -> ([[f32; 2]; 3], f32) {
+pub(crate) fn lens_map(p: &LensParams, u: f32, v: f32) -> ([[f32; 2]; 3], f32) {
     let (du, dv) = (u - 0.5, v - 0.5);
     let r = (du * p.aspect[0]).hypot(dv * p.aspect[1]);
     let t: [f32; 4] = std::array::from_fn(|c| lookup(|i| p.remap[i][c], r));
