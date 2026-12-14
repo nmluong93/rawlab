@@ -8,6 +8,7 @@ pub mod curve;
 pub mod decode;
 pub mod develop;
 pub mod export;
+pub mod histogram;
 pub mod lens;
 pub mod local;
 pub mod recipe;
@@ -16,6 +17,7 @@ pub mod synthetic;
 pub use catalog::{Catalog, CatalogError, CatalogPhoto, PhotoId};
 pub use decode::{DecodeError, Orientation, PhotoSummary, RawDecoder, RawFrame, decode_file};
 pub use develop::{DevelopParams, ViewOptions, as_shot_temp_tint, render_cpu, render_cpu_view};
+pub use histogram::Histogram;
 pub use lens::{LensProfile, PhotoLens, ProfileSource};
 pub use recipe::{
     Crop, CurvePoint, EditRecipe, HslBand, LensCorrection, NoiseReduction, ProcessVersion, ProfileLens,

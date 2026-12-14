@@ -12,8 +12,10 @@ use rawlab_gpu::Engine;
 use super::develop::Photo;
 use super::view::PreviewKey;
 use crate::jobs::{Job, Jobs};
-use crate::state::{LibraryState, Module, THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open};
-use crate::ui::{PanelResponse, PanelState, develop_panel, view_bar};
+use crate::state::{
+    HistogramRequests, LibraryState, Module, THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open,
+};
+use crate::ui::{PanelResponse, PanelState, develop_panel, histogram_view, view_bar};
 
 pub struct RawlabApp {
     pub(super) engine: Engine,
@@ -26,6 +28,11 @@ pub struct RawlabApp {
     pub(super) rendered: Option<PreviewKey>,
     /// Zoom, Before/After and clipping overlay of the photo view.
     pub(super) view: ViewState,
+    /// Photos opened so far; each open photo's generation.
+    pub(super) opened: u64,
+    /// The Develop histogram of the current photo, once counted.
+    pub(super) histogram: Option<rawlab_core::Histogram>,
+    pub(super) histogram_requests: HistogramRequests,
     /// Time from submitting a render until the GPU finished it.
     pub(super) last_render: Arc<Mutex<Option<Duration>>>,
     pub(super) jobs: Jobs,
@@ -72,6 +79,9 @@ impl RawlabApp {
             preview_id: None,
             rendered: None,
             view: ViewState::default(),
+            opened: 0,
+            histogram: None,
+            histogram_requests: HistogramRequests::default(),
             last_render: Arc::new(Mutex::new(None)),
             jobs: Jobs::new(),
             opening: None,
@@ -116,6 +126,7 @@ impl RawlabApp {
                 Job::Thumbnails(thumbs) => self.thumbnails_loaded(thumbs, ctx),
                 Job::ThumbnailRendered(id, result) => self.thumbnail_rendered(id, result),
                 Job::RecipeSaved(id, ticket, result) => self.recipe_saved(id, ticket, result),
+                Job::Histogram(key, result) => self.histogram_counted(key, result),
             }
         }
     }
@@ -266,11 +277,13 @@ impl RawlabApp {
     }
 
     fn develop_module(&mut self, ui: &mut egui::Ui) {
+        self.update_histogram(ui.ctx());
         let mut panel_response = PanelResponse::default();
         egui::Panel::right("develop")
             .resizable(true)
             .default_size(320.0)
             .show(ui, |ui| {
+                histogram_view(ui, self.histogram.as_ref(), &mut self.view.clipping);
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     panel_response = develop_panel(
                         ui,

@@ -6,7 +6,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use rawlab_core::catalog::{ImportReport, Thumbnail};
-use rawlab_core::{EditRecipe, PhotoId, RawFrame};
+use rawlab_core::{EditRecipe, Histogram, PhotoId, RawFrame};
+
+use crate::state::HistogramKey;
 
 /// A photo to open in Develop: its original, its catalog entry (none when the catalog could not
 /// be opened) and the edits to start from.
@@ -33,6 +35,8 @@ pub enum Job {
     /// Edits saved by a worker after the catalog was busy, with the hand-off's ticket;
     /// `Ok(edited)` on success.
     RecipeSaved(PhotoId, u64, Result<bool, String>),
+    /// A histogram counted on a small render of the developed photo.
+    Histogram(HistogramKey, Result<Box<Histogram>, String>),
 }
 
 /// Spawns background jobs and collects their results.

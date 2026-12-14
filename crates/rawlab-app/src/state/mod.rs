@@ -8,12 +8,14 @@
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
 //! - `thumb_cache`: which grid thumbnails are loaded.
 //! - `view`: zoom, Before/After and the clipping overlay of the photo view.
+//! - `histogram`: when to count the Develop histogram.
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
 
 mod curve_edit;
 mod editor;
 mod export_dialog;
 mod files;
+mod histogram;
 mod lens;
 mod library;
 mod slider;
@@ -29,6 +31,7 @@ pub use export_dialog::{
     ResizeKind, can_start_export, dialog_stays_open, export_status, export_summary, set_resize,
 };
 pub use files::{default_export_path, open_dialog_extensions};
+pub use histogram::{HistogramKey, HistogramRequests};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
     AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, default_catalog_path, grid_columns,

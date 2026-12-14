@@ -29,6 +29,8 @@ pub(super) struct Photo {
     pub(super) autosave: Autosave,
     /// Recipe revision the catalog thumbnail shows; `None` when it shows none of them.
     pub(super) thumb_revision: Option<u64>,
+    /// Which opening this is (a counter), so results for an earlier photo are recognised.
+    pub(super) generation: u64,
 }
 
 impl Photo {
@@ -112,7 +114,10 @@ impl RawlabApp {
             decode_time,
             autosave: Autosave::new(0, Instant::now()),
             thumb_revision: has_thumbnail.then_some(0),
+            generation: self.opened,
         });
+        self.opened += 1;
+        self.histogram = None;
         self.rendered = None;
         self.panel.photo_changed();
         self.view.photo_changed();
