@@ -15,7 +15,9 @@ use crate::jobs::{Job, Jobs};
 use crate::state::{
     HistogramRequests, LibraryState, Module, THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open,
 };
-use crate::ui::{PanelResponse, PanelState, develop_panel, histogram_view, view_bar};
+use crate::ui::{
+    PanelResponse, PanelState, develop_panel, filmstrip, histogram_view, shortcuts_window, view_bar,
+};
 
 pub struct RawlabApp {
     pub(super) engine: Engine,
@@ -33,6 +35,8 @@ pub struct RawlabApp {
     /// The Develop histogram of the current photo, once counted.
     pub(super) histogram: Option<rawlab_core::Histogram>,
     pub(super) histogram_requests: HistogramRequests,
+    /// The keyboard shortcuts window is open.
+    pub(super) show_shortcuts: bool,
     /// Time from submitting a render until the GPU finished it.
     pub(super) last_render: Arc<Mutex<Option<Duration>>>,
     pub(super) jobs: Jobs,
@@ -82,6 +86,7 @@ impl RawlabApp {
             opened: 0,
             histogram: None,
             histogram_requests: HistogramRequests::default(),
+            show_shortcuts: false,
             last_render: Arc::new(Mutex::new(None)),
             jobs: Jobs::new(),
             opening: None,
@@ -132,83 +137,6 @@ impl RawlabApp {
         }
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context) {
-        let typing = ctx.egui_wants_keyboard_input();
-        if self.module == Module::Develop && self.photo.is_some() && !typing {
-            self.crop_shortcuts(ctx);
-            if !self.panel.crop.active {
-                self.view_shortcuts(ctx);
-            }
-        }
-        let (open, import, export, redo, undo, library, develop) = ctx.input_mut(|i| {
-            use egui::{Key, KeyboardShortcut, Modifiers};
-            let cmd = Modifiers::COMMAND;
-            // Lightroom's G (grid) and D (develop), only while no text field has focus.
-            let mut letter = |k| !typing && i.consume_key(Modifiers::NONE, k);
-            let (g, d) = (letter(Key::G), letter(Key::D));
-            (
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::O)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::I)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::E)),
-                // Redo first: egui matches Cmd+Z even when Shift is also held.
-                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::Z)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Z)),
-                g,
-                d,
-            )
-        });
-        if open {
-            self.pick_and_open(ctx);
-        }
-        if import {
-            self.pick_and_import(false, ctx);
-        }
-        if library {
-            self.show_library(ctx);
-        }
-        if develop {
-            self.show_develop();
-        }
-        if export && self.photo.is_some() {
-            self.export_dialog = true;
-        }
-        if let Some(p) = &mut self.photo
-            && self.module == Module::Develop
-        {
-            if redo {
-                p.state.redo();
-            } else if undo {
-                p.state.undo();
-            }
-        }
-    }
-
-    /// Lightroom's photo view keys: Z zoom, \ Before/After, J clipping, Cmd+= and Cmd+- zoom
-    /// steps.
-    fn view_shortcuts(&mut self, ctx: &egui::Context) {
-        use egui::{Key, KeyboardShortcut, Modifiers};
-        let cmd = Modifiers::COMMAND;
-        ctx.input_mut(|i| {
-            if i.consume_key(Modifiers::NONE, Key::Z) {
-                self.view.toggle_zoom(None);
-            }
-            if i.consume_key(Modifiers::NONE, Key::Backslash) {
-                self.view.before = !self.view.before;
-            }
-            if i.consume_key(Modifiers::NONE, Key::J) {
-                self.view.clipping = !self.view.clipping;
-            }
-            if i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Equals))
-                || i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Plus))
-            {
-                self.view.step_zoom(1);
-            }
-            if i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Minus)) {
-                self.view.step_zoom(-1);
-            }
-        });
-    }
-
     fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             if ui
@@ -247,6 +175,13 @@ impl RawlabApp {
             {
                 self.export_dialog = true;
             }
+            if ui
+                .button("?")
+                .on_hover_text("Keyboard shortcuts (Cmd+/)")
+                .clicked()
+            {
+                self.show_shortcuts = true;
+            }
             for b in [&self.importing, &self.opening, &self.exporting]
                 .into_iter()
                 .flatten()
@@ -263,6 +198,9 @@ impl RawlabApp {
             if self.module == Module::Library {
                 ui.separator();
                 ui.label(format!("{} photos in the catalog", self.library.photos().len()));
+                return;
+            }
+            if !self.panel.technical {
                 return;
             }
             if let Some(d) = *self.last_render.lock().expect("timing lock") {
@@ -310,6 +248,16 @@ impl RawlabApp {
         if self.photo.is_some() {
             egui::Panel::top("view bar").show(ui, |ui| view_bar(ui, &mut self.view));
         }
+        if !self.library.photos().is_empty() {
+            let current = self.photo.as_ref().and_then(|p| p.id);
+            let out = egui::Panel::bottom("filmstrip")
+                .show(ui, |ui| filmstrip(ui, &self.library, &mut self.thumbs, current))
+                .inner;
+            self.load_thumbnails(&out.want_thumbs, ui.ctx());
+            if let Some(id) = out.open {
+                self.open_photo(id, ui.ctx());
+            }
+        }
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
     }
 }
@@ -327,6 +275,7 @@ impl eframe::App for RawlabApp {
             Module::Library => self.library_module(ui, &ctx),
             Module::Develop => self.develop_module(ui),
         }
+        shortcuts_window(&ctx, &mut self.show_shortcuts);
         if self.export_dialog && self.show_export_dialog(&ctx) {
             let started = self.export(&ctx);
             self.export_dialog = dialog_stays_open(self.export_dialog, started);

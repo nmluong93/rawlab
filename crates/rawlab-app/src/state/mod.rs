@@ -1,5 +1,6 @@
 //! Editor state and UI logic that does not draw anything, so it can be unit tested.
 //!
+//! - `shortcuts`: the list of keyboard shortcuts.
 //! - `slider`: the Develop controls and the recipe field each one edits.
 //! - `editor`: the recipe being edited and its undo history.
 //! - `crop_edit`: the Crop & Straighten tool.
@@ -20,6 +21,7 @@ mod files;
 mod histogram;
 mod lens;
 mod library;
+mod shortcuts;
 mod slider;
 mod thumb_cache;
 mod view;
@@ -42,6 +44,7 @@ pub use library::{
     AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, default_catalog_path, grid_columns,
     import_status,
 };
+pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use slider::{CurveChannel, HslChannel, Slider};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache};
 pub use view::{ViewLayout, ViewState, Zoom, before_recipe, picture_point};

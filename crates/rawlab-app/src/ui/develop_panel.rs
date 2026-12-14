@@ -19,6 +19,8 @@ pub struct PanelState {
     lens_maker: Option<String>,
     /// The Crop & Straighten tool.
     pub crop: CropTool,
+    /// Show technical details (render time, GPU memory, the recipe as JSON).
+    pub technical: bool,
 }
 
 impl Default for PanelState {
@@ -29,6 +31,7 @@ impl Default for PanelState {
             curve_drag: None,
             lens_maker: None,
             crop: CropTool::default(),
+            technical: false,
         }
     }
 }
@@ -186,9 +189,11 @@ pub fn develop_panel(
             st.reset_all();
         }
     });
-    ui.add_space(8.0);
-    ui.collapsing("Edit recipe (JSON)", |ui| {
-        ui.monospace(st.recipe().to_json());
-    });
+    if panel.technical {
+        ui.add_space(8.0);
+        ui.collapsing("Edit recipe (JSON)", |ui| {
+            ui.monospace(st.recipe().to_json());
+        });
+    }
     response
 }

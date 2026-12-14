@@ -152,7 +152,7 @@ impl RawlabApp {
     }
 
     /// Open a catalog photo in Develop with its saved edits.
-    fn open_photo(&mut self, id: PhotoId, ctx: &egui::Context) {
+    pub(super) fn open_photo(&mut self, id: PhotoId, ctx: &egui::Context) {
         self.library.select(Some(id));
         if self.photo.as_ref().is_some_and(|p| p.id == Some(id)) {
             self.module = Module::Develop;
