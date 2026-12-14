@@ -12,12 +12,13 @@ use super::settings::AutoSettings;
 /// Linear luminance the centre-weighted log-average is brought to: middle gray.
 const KEY_TARGET: f32 = 0.18;
 /// Positive exposure stops before the 99.5th percentile of unclipped pixels passes this
-/// (linear): about half a stop over white, which Highlights and Whites can still bring back.
-const BRIGHT_CAP: f32 = 1.5;
+/// (linear): white. Letting it go further made a Sony A7 II sunset look like daylight, with
+/// Whites pulled hard to compensate.
+const BRIGHT_CAP: f32 = 1.0;
 /// The 99.5th percentile should reach at least this (linear) after exposure.
 const BRIGHT_FLOOR: f32 = 0.6;
 /// Where the bright and dark percentiles should land after Auto (perceptual, 0..1).
-const WHITE_TARGET: f32 = 0.97;
+const WHITE_TARGET: f32 = 0.95;
 const BLACK_TARGET: f32 = 0.03;
 /// Wanted spread between the 10th and 90th percentiles of the result (perceptual).
 const SPREAD_TARGET: f32 = 0.55;

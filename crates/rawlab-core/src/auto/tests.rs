@@ -136,6 +136,24 @@ fn exposure_follows_brightness() {
 }
 
 #[test]
+fn exposure_does_not_push_the_brights_past_white() {
+    // A dim dusk scene with a small bright glow (2 % of the frame) at 0.1 linear.
+    let f = pattern_frame(250, 200, |x, y| {
+        if x < 25 && y < 40 {
+            [0.1; 3]
+        } else {
+            [0.004 * (-3.0 * noise(x / 8, y / 8)).exp2(); 3]
+        }
+    });
+    let s = auto(&f);
+    // Middle gray alone would ask for far more; the glow caps it at about white.
+    assert!(
+        s.exposure > 2.0 && s.exposure <= (1.0f32 / 0.1).log2() + 0.05,
+        "{s:?}"
+    );
+}
+
+#[test]
 fn result_lands_in_range() {
     for f in [scene(256, 192, 0.15, 6.0, 0.2), scene(256, 192, 0.8, 6.0, 0.2)] {
         let s = auto(&f);
