@@ -1,8 +1,10 @@
-//! The Develop panel's controls: which sliders exist, their labels, ranges and defaults, and
-//! which recipe field each one edits.
+//! Which sliders exist, their labels, ranges and defaults, and which recipe field each one
+//! edits.
 
 use rawlab_core::recipe::{HSL_BANDS, limits};
-use rawlab_core::{CurvePoint, EditRecipe, ToneCurve};
+use rawlab_core::{EditRecipe, ToneCurve};
+
+use super::channels::HslChannel;
 
 /// A parametric tone curve control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,71 +16,6 @@ pub enum CurveParam {
     SplitShadows,
     SplitMidtones,
     SplitHighlights,
-}
-
-/// Which property of a color mixer range a slider changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HslChannel {
-    Hue,
-    Saturation,
-    Luminance,
-}
-
-impl HslChannel {
-    pub const ALL: [HslChannel; 3] = [HslChannel::Hue, HslChannel::Saturation, HslChannel::Luminance];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            HslChannel::Hue => "Hue",
-            HslChannel::Saturation => "Saturation",
-            HslChannel::Luminance => "Luminance",
-        }
-    }
-}
-
-/// Which point curve the curve editor shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CurveChannel {
-    Rgb,
-    Red,
-    Green,
-    Blue,
-}
-
-impl CurveChannel {
-    pub const ALL: [CurveChannel; 4] = [
-        CurveChannel::Rgb,
-        CurveChannel::Red,
-        CurveChannel::Green,
-        CurveChannel::Blue,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            CurveChannel::Rgb => "RGB",
-            CurveChannel::Red => "Red",
-            CurveChannel::Green => "Green",
-            CurveChannel::Blue => "Blue",
-        }
-    }
-
-    pub(super) fn points(self, c: &ToneCurve) -> &Vec<CurvePoint> {
-        match self {
-            CurveChannel::Rgb => &c.point,
-            CurveChannel::Red => &c.red,
-            CurveChannel::Green => &c.green,
-            CurveChannel::Blue => &c.blue,
-        }
-    }
-
-    pub(super) fn points_mut(self, c: &mut ToneCurve) -> &mut Vec<CurvePoint> {
-        match self {
-            CurveChannel::Rgb => &mut c.point,
-            CurveChannel::Red => &mut c.red,
-            CurveChannel::Green => &mut c.green,
-            CurveChannel::Blue => &mut c.blue,
-        }
-    }
 }
 
 /// Every slider in the Develop panel.
@@ -303,7 +240,7 @@ impl Slider {
     }
 
     /// Value after a reset (double-click). White balance resets to As Shot separately.
-    pub(super) fn default_value(self) -> f32 {
+    pub(in crate::state) fn default_value(self) -> f32 {
         let d = ToneCurve::default();
         if let Slider::Lens(_) | Slider::Detail(_) = self {
             return *self
@@ -395,12 +332,12 @@ macro_rules! slider_field {
 
 impl Slider {
     /// The recipe field this slider edits; `None` for white balance.
-    pub(super) fn field(self, r: &EditRecipe) -> Option<&f32> {
+    pub(in crate::state) fn field(self, r: &EditRecipe) -> Option<&f32> {
         slider_field!(self, r)
     }
 
     /// The recipe field this slider edits, for writing; `None` for white balance.
-    pub(super) fn field_mut(self, r: &mut EditRecipe) -> Option<&mut f32> {
+    pub(in crate::state) fn field_mut(self, r: &mut EditRecipe) -> Option<&mut f32> {
         slider_field!(self, r, mut)
     }
 }

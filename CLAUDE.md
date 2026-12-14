@@ -161,7 +161,7 @@ Follow these in every change. A PR that breaks one says why in its description.
   version that changes per-pixel math must also carry the version in `DevelopParams` and the
   develop uniform, so the stage modules and the shader can branch on it.
 - **Single mapping table:** a slider maps to its recipe field in one place
-  (`slider_field!` in `state/slider.rs`). Do not add parallel `match` blocks for get and set.
+  (`slider_field!` in `state/slider/controls.rs`). Do not add parallel `match` blocks for get and set.
 - **Test oracle:** the CPU pipeline is the specification. Every GPU stage has a CPU twin in
   `rawlab-core/src/develop/` and a GPU-vs-CPU test.
 - **Message passing for background work:** spawn with `Jobs::spawn` and handle results in
