@@ -68,7 +68,10 @@ pub(crate) fn sample_camera_rgb(
         .map_err(|e| GpuError::Readback(e.to_string()))?;
     let mut sum = [0.0f64; 3];
     for row in data.chunks_exact(padded_row as usize) {
-        for texel in row[..(w * TEXEL_BYTES) as usize].chunks_exact(TEXEL_BYTES as usize) {
+        for texel in row[..(w * TEXEL_BYTES) as usize]
+            .as_chunks::<{ TEXEL_BYTES as usize }>()
+            .0
+        {
             for (c, s) in sum.iter_mut().enumerate() {
                 *s += f16_to_f32(u16::from_le_bytes([texel[2 * c], texel[2 * c + 1]])) as f64;
             }
