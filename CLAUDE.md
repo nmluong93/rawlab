@@ -93,6 +93,11 @@ crates/
 - Slider ranges and defaults match Lightroom's where one exists (exposure -5..+5 EV, others
   -100..+100), so imported presets and catalog edits map one to one.
 - Keep dependencies few. Ask before adding a large one.
+- **Test with every change.** Whoever writes the code (a person, Claude or another agent)
+  adds at least one unit test when implementing a feature or fixing a bug, in the same
+  commit series and PR. For a bug fix, write the failing test first, then the fix. Run
+  `cargo test --workspace` before committing. A change without a covering test is not done
+  (see Testing below).
 
 ## Architecture rules and design patterns
 
@@ -152,9 +157,11 @@ Follow these in every change. A PR that breaks one says why in its description.
 
 ## Testing
 
-- **Every feature ships with tests in the same PR.** A new adjustment, decoder path, export
-  option or UI action is not done until a test covers it. Bug fixes add a test that fails
-  without the fix.
+- **Every feature and bug fix ships with at least one unit test in the same PR.** A new
+  adjustment, decoder path, export option or UI action is not done until a test covers it.
+  Bug fixes add a test that fails without the fix. Code review (`.claude/agents/code-reviewer.md`)
+  flags a missing test as a blocking finding. Only PRs with no behaviour change (docs,
+  formatting, CI config, pure renames) are exempt.
 - **Tests must run in parallel.** `cargo test` runs tests on many threads, and CI runs them with
   `cargo nextest` (one process per test). So tests never share mutable state: no fixed temp-file
   names (use a unique name per test), no global settings, no reliance on test order. Shared

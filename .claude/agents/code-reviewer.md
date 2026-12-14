@@ -58,9 +58,17 @@ Check, in this order:
    - *Best practice:* clear names, small functions with one job, no dead code or commented-out
      code, no `unwrap`/`expect` on user-reachable paths without a stated invariant, errors
      carry context, comments explain why rather than what.
-4. **Tests (required for every feature).**
+4. **Tests (required for every feature and bug fix).**
+   - Every PR that adds a feature or fixes a bug must include at least one unit test that
+     covers that change. A missing test is always a **blocking** finding, even when the code
+     looks right; the PR description cannot waive it. Name the function or behaviour that
+     needs the test and suggest where it goes (inline `mod tests` or the module's `tests.rs`).
    - Each new feature, adjustment, decoder path, export option or UI action has a test in the
-     same PR. A bug fix has a test that would fail without it.
+     same PR. A bug fix has a test that would fail without the fix.
+   - A test only counts if it exercises the changed code: a test that passes before and after
+     the change, or only touches unrelated code, does not cover it.
+   - Only PRs with no behaviour change (docs, comments, formatting, CI config, pure renames)
+     are exempt; say so in the review when you apply the exemption.
    - Tests can run in parallel: no fixed temp-file names, no shared mutable state, no order
      dependence. Shared setup is behind `OnceLock`.
    - GPU changes are compared against the CPU reference within 2/255.
