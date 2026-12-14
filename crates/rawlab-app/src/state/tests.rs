@@ -1,6 +1,7 @@
 //! Unit tests for the editor state and UI logic.
 
 use super::editor::MAX_UNDO;
+use super::files::preview_size;
 use super::slider::{CurveParam, LensParam};
 use super::*;
 use rawlab_core::export::{JpegSettings, Resize};

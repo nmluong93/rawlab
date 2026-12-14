@@ -6,23 +6,27 @@
 //! One module per stage, in pipeline order, each matching a block of `develop.wgsl`:
 //! `params` (recipe to numbers, dispatched on process version), `demosaic`, `lens` (distortion,
 //! chromatic aberration and vignetting), `local_adjust`
-//! (Texture, Clarity, Dehaze), `tone`, `color_adjust`, and `pixel` (the chain for one pixel and the full CPU render).
+//! (Texture, Clarity, Dehaze), `tone`, `color_adjust`, `geometry` (crop, straighten and the
+//! zoomed window), `view` (preview-only options: window, clipping overlay), and `pixel` (the chain for one pixel and the full CPU render).
 
 mod color_adjust;
 mod demosaic;
+pub mod geometry;
 mod lens;
 mod local_adjust;
 mod params;
 mod pixel;
 mod tone;
+mod view;
 
 pub use color_adjust::{HSL_CENTERS_DEG, adjust_color, hsl_weights, sin_cos_small};
 pub use demosaic::{demosaic_bilinear, round_to_f16};
 pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;
 pub use params::{DevelopParams, as_shot_temp_tint};
-pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu};
+pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_view};
 pub use tone::tone_v1;
+pub use view::{SHADOW_CLIP_LEVEL, ViewOptions, clip_overlay, highlight_clip_level};
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);

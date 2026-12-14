@@ -11,10 +11,12 @@ use crate::local::{self, LocalSample};
 
 use super::color_adjust::adjust_color;
 use super::demosaic::demosaic_bilinear;
+use super::geometry;
 use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
 use super::params::DevelopParams;
 use super::tone::{TONE_GAMMA, tone_v1};
+use super::view::{ViewOptions, clip_overlay};
 
 /// Develop one demosaiced camera-RGB pixel (normalized 0..1, before white balance) into
 /// linear sRGB 0..1.
@@ -76,32 +78,55 @@ pub struct Rgb8Image {
     pub pixels: Vec<u8>,
 }
 
-/// Full CPU reference render: demosaic, develop, orient, encode to 8-bit sRGB.
+/// Full CPU reference render: demosaic, develop, crop, orient, encode to 8-bit sRGB.
 pub fn render_cpu(frame: &RawFrame, recipe: &EditRecipe) -> Rgb8Image {
+    render_cpu_view(frame, recipe, &ViewOptions::default())
+}
+
+/// [`render_cpu`] of the part of the picture `view.window` covers, at full resolution (one
+/// output pixel per cropped-picture pixel), with the preview's clipping overlay when asked.
+pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions) -> Rgb8Image {
     let p = DevelopParams::resolve(frame, recipe);
     let cam = demosaic_bilinear(frame);
     let guides = p
         .local_on
         .then(|| local::build_guides(&cam, frame.width, frame.height, frame.as_shot_wb));
     let (sw, sh) = (frame.width, frame.height);
-    let (dw, dh) = frame.display_size();
+    let win = view.window;
+    let (ow, oh) = (
+        (((win[2] - win[0]) * p.output_size.0 as f32).round() as u32).max(1),
+        (((win[3] - win[1]) * p.output_size.1 as f32).round() as u32).max(1),
+    );
+    let to_display = geometry::compose(&p.geometry, &geometry::window(win));
+    // Without lens corrections or a crop every output pixel centre lands on a sensor pixel
+    // centre; otherwise filter like the GPU does.
+    let filtered = p.lens.on || p.geometry != geometry::IDENTITY;
     let m = frame.orientation.display_to_source();
-    let mut pixels = vec![0u8; (dw * dh * 3) as usize];
+    let mut pixels = vec![0u8; (ow * oh * 3) as usize];
     pixels
-        .par_chunks_mut((dw * 3) as usize)
+        .par_chunks_mut((ow * 3) as usize)
         .enumerate()
-        .for_each(|(dy, row)| {
-            for dx in 0..dw {
-                // Map pixel centres through the orientation transform.
-                let u = (dx as f32 + 0.5) / dw as f32;
-                let v = (dy as f32 + 0.5) / dh as f32;
-                let su = m[0][0] * u + m[0][1] * v + m[0][2];
-                let sv = m[1][0] * u + m[1][1] * v + m[1][2];
+        .for_each(|(oy, row)| {
+            for ox in 0..ow {
+                // Map pixel centres through crop, then the orientation transform.
+                let u = (ox as f32 + 0.5) / ow as f32;
+                let v = (oy as f32 + 0.5) / oh as f32;
+                let d = geometry::apply(&to_display, u, v);
+                let i = (ox * 3) as usize;
+                if !geometry::on_photo(d) {
+                    row[i..i + 3].fill(0);
+                    continue;
+                }
+                let su = m[0][0] * d[0] + m[0][1] * d[1] + m[0][2];
+                let sv = m[1][0] * d[0] + m[1][1] * d[1] + m[1][2];
                 let (px, guide_uv, gain) = if p.lens.on {
-                    // Lens corrections move where each channel is read: filter like the GPU.
+                    // Lens corrections move where each channel is read.
                     let (uv, gain) = lens_map(&p.lens, su, sv);
                     let px = std::array::from_fn(|c| sample_bilinear(&cam, sw, sh, uv[c], c));
                     (px, uv[1], gain)
+                } else if filtered {
+                    let px = std::array::from_fn(|c| sample_bilinear(&cam, sw, sh, [su, sv], c));
+                    (px, [su, sv], 1.0)
                 } else {
                     let sx = ((su * sw as f32) as u32).min(sw - 1);
                     let sy = ((sv * sh as f32) as u32).min(sh - 1);
@@ -111,16 +136,18 @@ pub fn render_cpu(frame: &RawFrame, recipe: &EditRecipe) -> Rgb8Image {
                     .as_ref()
                     .map(|(c, t)| local::sample_guides(c, t, guide_uv[0], guide_uv[1]))
                     .unwrap_or_default();
-                let out = develop_pixel_with_gain(px, ls, gain, &p);
-                let i = (dx * 3) as usize;
+                let mut out = develop_pixel_with_gain(px, ls, gain, &p);
+                if view.show_clipping {
+                    out = clip_overlay(out);
+                }
                 for c in 0..3 {
                     row[i + c] = (color::srgb_encode(out[c]) * 255.0 + 0.5) as u8;
                 }
             }
         });
     Rgb8Image {
-        width: dw,
-        height: dh,
+        width: ow,
+        height: oh,
         pixels,
     }
 }

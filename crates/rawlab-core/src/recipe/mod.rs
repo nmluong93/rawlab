@@ -1,0 +1,32 @@
+//! The non-destructive edit recipe: every adjustment the user makes to one photo.
+//!
+//! - `version`: process versions (which develop math a recipe asks for).
+//! - `panels`: white balance, tone curve, color mixer and lens corrections.
+//! - `crop`: crop rectangle and straighten angle.
+//! - `detail`: sharpening and noise reduction.
+//! - `edit`: [`EditRecipe`] itself, slider limits, clamping and JSON.
+
+mod crop;
+mod detail;
+mod edit;
+mod panels;
+mod version;
+
+pub use crop::{Crop, MIN_CROP_SIDE};
+pub use detail::{NoiseReduction, Sharpening};
+pub use edit::{EditRecipe, RecipeError, limits};
+pub use panels::{CurvePoint, HSL_BANDS, HslBand, LensCorrection, ProfileLens, ToneCurve, WhiteBalance};
+pub use version::{CURRENT_PROCESS_VERSION, ProcessVersion};
+
+/// `v` clamped to `range`, or `neutral` when `v` is NaN or infinite (`f32::clamp` would pass
+/// NaN through to the render).
+pub(crate) fn clamp_or(v: f32, range: (f32, f32), neutral: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(range.0, range.1)
+    } else {
+        neutral
+    }
+}
+
+#[cfg(test)]
+mod tests;

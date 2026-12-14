@@ -10,6 +10,8 @@ use rawlab_core::{
 };
 
 use super::*;
+
+mod view;
 use crate::device::Headless;
 use crate::pipelines::{MAX_PREVIEWS_IN_FLIGHT, Pipelines, create_output_texture};
 use crate::readback::{EXPORT_ATTEMPTS, readback_is_complete, retry_incomplete};

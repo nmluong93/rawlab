@@ -2,6 +2,8 @@
 //! field for field (std140-style 16-byte rows).
 
 use rawlab_core::develop::LENS_TABLE;
+use rawlab_core::develop::geometry::Affine;
+use rawlab_core::develop::{SHADOW_CLIP_LEVEL, highlight_clip_level};
 use rawlab_core::{DevelopParams, Orientation};
 
 #[repr(C)]
@@ -22,6 +24,8 @@ pub(crate) struct DevelopUniform {
     cam_to_rgb: [[f32; 4]; 3],
     rgb_to_out: [[f32; 4]; 3],
     orient: [[f32; 4]; 2],
+    geom: [[f32; 4]; 2],
+    view: [f32; 4],
     tone_a: [f32; 4],
     tone_b: [f32; 4],
     color: [f32; 4],
@@ -34,11 +38,24 @@ pub(crate) struct DevelopUniform {
 }
 
 /// Size of `struct DevelopParams` in `shaders/develop.wgsl`, in 16-byte rows: wb 1, cam_to_rgb 3,
-/// rgb_to_out 3, orient 2, tone_a 1, tone_b 1, color 1, local 1, hsl 8, lens_info 1, lens_remap
+/// rgb_to_out 3, orient 2, geom 2, view 1, tone_a 1, tone_b 1, color 1, local 1, hsl 8, lens_info 1, lens_remap
 /// LENS_TABLE, lens_vignette LENS_TABLE / 4, curve LUT_SIZE. Change this together with both
 /// structs; a mismatch otherwise shows up only as wrong colors.
-const DEVELOP_UNIFORM_ROWS: usize =
-    1 + 3 + 3 + 2 + 1 + 1 + 1 + 1 + 8 + 1 + LENS_TABLE + LENS_TABLE / 4 + rawlab_core::curve::LUT_SIZE;
+const DEVELOP_UNIFORM_ROWS: usize = 1
+    + 3
+    + 3
+    + 2
+    + 2
+    + 1
+    + 1
+    + 1
+    + 1
+    + 1
+    + 8
+    + 1
+    + LENS_TABLE
+    + LENS_TABLE / 4
+    + rawlab_core::curve::LUT_SIZE;
 /// The shader indexes the lens tables with these sizes.
 const _: () = assert!(LENS_TABLE == 64);
 const _: () = assert!(std::mem::size_of::<DevelopUniform>() == 16 * DEVELOP_UNIFORM_ROWS);
@@ -48,13 +65,26 @@ fn rows(m: &[[f32; 3]; 3]) -> [[f32; 4]; 3] {
 }
 
 impl DevelopUniform {
-    pub(crate) fn new(p: &DevelopParams, orientation: Orientation, lod: f32) -> Self {
+    pub(crate) fn new(
+        p: &DevelopParams,
+        orientation: Orientation,
+        lod: f32,
+        to_display: &Affine,
+        show_clipping: bool,
+    ) -> Self {
         let o = orientation.display_to_source();
         Self {
             wb: [p.wb[0], p.wb[1], p.wb[2], 0.0],
             cam_to_rgb: rows(&p.cam_to_rgb),
             rgb_to_out: rows(&p.rgb_to_out),
             orient: [[o[0][0], o[0][1], o[0][2], 0.0], [o[1][0], o[1][1], o[1][2], 0.0]],
+            geom: to_display.map(|r| [r[0], r[1], r[2], 0.0]),
+            view: [
+                if show_clipping { 1.0 } else { 0.0 },
+                highlight_clip_level(),
+                SHADOW_CLIP_LEVEL,
+                0.0,
+            ],
             tone_a: [p.exposure_gain, p.contrast, p.highlights, p.shadows],
             tone_b: [p.whites, p.blacks, lod, 0.0],
             color: [

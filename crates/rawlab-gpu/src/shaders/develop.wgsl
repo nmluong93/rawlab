@@ -8,6 +8,10 @@ struct DevelopParams {
     rgb_to_out: array<vec4<f32>, 3>,
     // Display (u, v, 1) -> source uv, two rows.
     orient: array<vec4<f32>, 2>,
+    // Output (u, v, 1) -> upright-photo uv (crop, straighten, zoomed window), two rows.
+    geom: array<vec4<f32>, 2>,
+    // clipping overlay on (0/1), highlight clip level, shadow clip level, unused
+    view: vec4<f32>,
     // exposure gain, contrast, highlights, shadows
     tone_a: vec4<f32>,
     // whites, blacks, mip level, unused
@@ -287,11 +291,30 @@ fn srgb_encode(x: f32) -> f32 {
     return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
 }
 
+// Must match rawlab_core::develop::clip_overlay; the levels come from the uniform.
+fn clip_overlay(out: vec3<f32>) -> vec3<f32> {
+    if (max(out.x, max(out.y, out.z)) >= P.view.y) {
+        return vec3<f32>(1.0, 0.0, 0.0);
+    }
+    if (min(out.x, min(out.y, out.z)) < P.view.z) {
+        return vec3<f32>(0.0, 0.0, 1.0);
+    }
+    return out;
+}
+
 @fragment
 fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    // Must match rawlab_core::develop::geometry::{apply, on_photo}.
+    let disp = vec2<f32>(
+        dot(P.geom[0].xyz, vec3<f32>(uv, 1.0)),
+        dot(P.geom[1].xyz, vec3<f32>(uv, 1.0)),
+    );
+    if (any(disp < vec2<f32>(-1e-4)) || any(disp > vec2<f32>(1.0 + 1e-4))) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
     let src_uv = vec2<f32>(
-        dot(P.orient[0].xyz, vec3<f32>(uv, 1.0)),
-        dot(P.orient[1].xyz, vec3<f32>(uv, 1.0)),
+        dot(P.orient[0].xyz, vec3<f32>(disp, 1.0)),
+        dot(P.orient[1].xyz, vec3<f32>(disp, 1.0)),
     );
     var cam: vec3<f32>;
     var gain = 1.0;
@@ -341,6 +364,9 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     if (P.color.w > 0.5) {
         lin = adjust_color(lin);
     }
-    let out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
+    var out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (P.view.x > 0.5) {
+        out = clip_overlay(out);
+    }
     return vec4<f32>(srgb_encode(out.x), srgb_encode(out.y), srgb_encode(out.z), 1.0);
 }

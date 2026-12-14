@@ -3,10 +3,10 @@
 use crate::GpuError;
 use crate::image::{DevelopBinding, GpuImage};
 use crate::pipelines::{Pipelines, create_output_texture};
-use rawlab_core::DevelopParams;
+use rawlab_core::{DevelopParams, ViewOptions};
 
 impl Pipelines {
-    /// Render at full resolution and read the pixels back as tightly packed RGBA8 (sRGB).
+    /// Render the cropped picture at full resolution and read the pixels back as tightly packed RGBA8 (sRGB).
     /// Blocks until the GPU is done, so call it off the UI thread. Safe to run while other
     /// threads render previews of the same image.
     pub fn render_full_rgba(
@@ -16,7 +16,7 @@ impl Pipelines {
         image: &GpuImage,
         params: &DevelopParams,
     ) -> Result<(u32, u32, Vec<u8>), GpuError> {
-        self.render_rgba(device, queue, image, params, image.display_size())
+        self.render_rgba(device, queue, image, params, params.output_size)
     }
 
     /// Render at `size` (for a resized export) and read the pixels back as tightly packed RGBA8.
@@ -62,7 +62,7 @@ impl Pipelines {
         // slider change leak into the file. Filling it at creation also leaves no staged
         // `queue.write_buffer` to interleave with the UI thread's submits; on macOS CI an
         // export rendered next to concurrent previews once came back completely wrong.
-        let uniform = Self::develop_uniform(image, params, &target);
+        let uniform = Self::develop_uniform(image, params, &ViewOptions::default(), &target);
         let guides = image.guides_for(device, queue, self, params);
         let binding = DevelopBinding::with_contents(device, self, &image.base, guides, &uniform);
         self.encode_pass(&mut encoder, &binding, &target);

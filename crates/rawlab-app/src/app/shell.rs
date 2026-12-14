@@ -10,9 +10,10 @@ use rawlab_core::export::JpegSettings;
 use rawlab_gpu::Engine;
 
 use super::develop::Photo;
+use super::view::PreviewKey;
 use crate::jobs::{Job, Jobs};
-use crate::state::{LibraryState, Module, THUMB_CACHE_CAPACITY, ThumbCache, dialog_stays_open};
-use crate::ui::{PanelResponse, PanelState, develop_panel};
+use crate::state::{LibraryState, Module, THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open};
+use crate::ui::{PanelResponse, PanelState, develop_panel, view_bar};
 
 pub struct RawlabApp {
     pub(super) engine: Engine,
@@ -21,8 +22,10 @@ pub struct RawlabApp {
     pub(super) photo: Option<Photo>,
     pub(super) preview: Option<wgpu::Texture>,
     pub(super) preview_id: Option<egui::TextureId>,
-    /// Revision and size the preview was last rendered for.
-    pub(super) rendered: Option<(u64, (u32, u32))>,
+    /// What the preview was last rendered for.
+    pub(super) rendered: Option<PreviewKey>,
+    /// Zoom, Before/After and clipping overlay of the photo view.
+    pub(super) view: ViewState,
     /// Time from submitting a render until the GPU finished it.
     pub(super) last_render: Arc<Mutex<Option<Duration>>>,
     pub(super) jobs: Jobs,
@@ -68,6 +71,7 @@ impl RawlabApp {
             preview: None,
             preview_id: None,
             rendered: None,
+            view: ViewState::default(),
             last_render: Arc::new(Mutex::new(None)),
             jobs: Jobs::new(),
             opening: None,
@@ -118,6 +122,9 @@ impl RawlabApp {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
+        if self.module == Module::Develop && self.photo.is_some() && !typing {
+            self.view_shortcuts(ctx);
+        }
         let (open, import, export, redo, undo, library, develop) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             let cmd = Modifiers::COMMAND;
@@ -159,6 +166,32 @@ impl RawlabApp {
                 p.state.undo();
             }
         }
+    }
+
+    /// Lightroom's photo view keys: Z zoom, \ Before/After, J clipping, Cmd+= and Cmd+- zoom
+    /// steps.
+    fn view_shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let cmd = Modifiers::COMMAND;
+        ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::Z) {
+                self.view.toggle_zoom(None);
+            }
+            if i.consume_key(Modifiers::NONE, Key::Backslash) {
+                self.view.before = !self.view.before;
+            }
+            if i.consume_key(Modifiers::NONE, Key::J) {
+                self.view.clipping = !self.view.clipping;
+            }
+            if i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Equals))
+                || i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Plus))
+            {
+                self.view.step_zoom(1);
+            }
+            if i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Minus)) {
+                self.view.step_zoom(-1);
+            }
+        });
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -251,6 +284,9 @@ impl RawlabApp {
             && let Some(photo) = &self.photo
         {
             self.engine.prepare_guides(&photo.image);
+        }
+        if self.photo.is_some() {
+            egui::Panel::top("view bar").show(ui, |ui| view_bar(ui, &mut self.view));
         }
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
     }

@@ -7,6 +7,7 @@
 //! - `files`: export naming, Open dialog formats, preview sizing.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
 //! - `thumb_cache`: which grid thumbnails are loaded.
+//! - `view`: zoom, Before/After and the clipping overlay of the photo view.
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
 
 mod curve_edit;
@@ -17,6 +18,7 @@ mod lens;
 mod library;
 mod slider;
 mod thumb_cache;
+mod view;
 
 pub use curve_edit::{
     add_curve_point, curve_display, drag_move_begins_edit, move_curve_point, nearest_curve_point,
@@ -26,7 +28,7 @@ pub use editor::EditorState;
 pub use export_dialog::{
     ResizeKind, can_start_export, dialog_stays_open, export_status, export_summary, set_resize,
 };
-pub use files::{default_export_path, open_dialog_extensions, preview_size};
+pub use files::{default_export_path, open_dialog_extensions};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
     AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, default_catalog_path, grid_columns,
@@ -34,6 +36,7 @@ pub use library::{
 };
 pub use slider::{CurveChannel, HslChannel, Slider};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache};
+pub use view::{ViewLayout, ViewState, Zoom, before_recipe, picture_point};
 
 #[cfg(test)]
 mod tests;

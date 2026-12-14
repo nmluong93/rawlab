@@ -1,6 +1,6 @@
 //! [`Engine`]: the one handle the app uses for everything on the GPU.
 
-use rawlab_core::{DevelopParams, RawFrame};
+use rawlab_core::{DevelopParams, RawFrame, ViewOptions};
 
 use crate::GpuError;
 use crate::device::Headless;
@@ -46,17 +46,31 @@ impl Engine {
         target: &mut Option<wgpu::Texture>,
         size: (u32, u32),
     ) -> bool {
+        self.render_view(image, params, &ViewOptions::default(), target, size)
+    }
+
+    /// [`Self::render_preview`] of the part `view.window` of the cropped picture (zoom), with
+    /// the clipping overlay when `view` asks for it. At 1:1 the window covers as many photo
+    /// pixels as `size`, so only the visible part is rendered, at full resolution.
+    pub fn render_view(
+        &self,
+        image: &GpuImage,
+        params: &DevelopParams,
+        view: &ViewOptions,
+        target: &mut Option<wgpu::Texture>,
+        size: (u32, u32),
+    ) -> bool {
         let recreate = target.as_ref().is_none_or(|t| (t.width(), t.height()) != size);
         if recreate {
             *target = Some(create_output_texture(&self.device, size.0, size.1));
         }
         let tex = target.as_ref().expect("created above");
         self.pipelines
-            .render(&self.device, &self.queue, image, params, tex);
+            .render_view(&self.device, &self.queue, image, params, view, tex);
         recreate
     }
 
-    /// Render at full resolution and return tightly packed RGBA8 sRGB pixels.
+    /// Render the cropped picture at full resolution and return tightly packed RGBA8 sRGB pixels.
     pub fn render_full_rgba(
         &self,
         image: &GpuImage,

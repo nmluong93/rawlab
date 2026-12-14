@@ -15,9 +15,9 @@ pub mod synthetic;
 
 pub use catalog::{Catalog, CatalogError, CatalogPhoto, PhotoId};
 pub use decode::{DecodeError, Orientation, PhotoSummary, RawDecoder, RawFrame, decode_file};
-pub use develop::{DevelopParams, as_shot_temp_tint, render_cpu};
+pub use develop::{DevelopParams, ViewOptions, as_shot_temp_tint, render_cpu, render_cpu_view};
 pub use lens::{LensProfile, PhotoLens, ProfileSource};
 pub use recipe::{
-    CurvePoint, EditRecipe, HslBand, LensCorrection, ProcessVersion, ProfileLens, RecipeError, ToneCurve,
-    WhiteBalance,
+    Crop, CurvePoint, EditRecipe, HslBand, LensCorrection, NoiseReduction, ProcessVersion, ProfileLens,
+    RecipeError, Sharpening, ToneCurve, WhiteBalance,
 };

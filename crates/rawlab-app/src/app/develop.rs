@@ -12,9 +12,7 @@ use rawlab_gpu::{Engine, GpuImage};
 
 use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
-use crate::state::{
-    Autosave, EditorState, Module, can_start_export, default_export_path, export_status, preview_size,
-};
+use crate::state::{Autosave, EditorState, Module, can_start_export, default_export_path, export_status};
 use crate::ui::export_dialog;
 
 /// The photo open in Develop.
@@ -34,7 +32,7 @@ pub(super) struct Photo {
 }
 
 impl Photo {
-    fn params(&self) -> DevelopParams {
+    pub(super) fn params(&self) -> DevelopParams {
         DevelopParams::resolve(&self.frame, self.state.recipe())
     }
 
@@ -45,7 +43,7 @@ impl Photo {
 
 /// Render the developed photo at thumbnail size and encode it for the catalog.
 fn render_thumbnail(engine: &Engine, image: &GpuImage, params: &DevelopParams) -> Result<Vec<u8>, String> {
-    let size = thumbnail_size(image.display_size(), THUMBNAIL_SIDE);
+    let size = thumbnail_size(params.output_size, THUMBNAIL_SIDE);
     let (w, h, px) = engine
         .render_rgba(image, params, size)
         .map_err(|e| e.to_string())?;
@@ -117,6 +115,7 @@ impl RawlabApp {
         });
         self.rendered = None;
         self.panel.photo_changed();
+        self.view.photo_changed();
         self.module = Module::Develop;
     }
 
@@ -157,7 +156,8 @@ impl RawlabApp {
         let Some(photo) = &self.photo else { return false };
         let settings = self.export_settings;
         // Check the size first, so an impossible size fails before the save dialog or render.
-        let size = match export_size(photo.image.display_size(), &settings) {
+        let params = photo.params();
+        let size = match export_size(params.output_size, &settings) {
             Ok(size) => size,
             Err(e) => {
                 self.status = format!("Export failed: {e}");
@@ -173,7 +173,6 @@ impl RawlabApp {
         else {
             return false;
         };
-        let params = photo.params();
         let image = photo.image.clone();
         let engine = self.engine.clone();
         self.exporting = Some(export_status(&file_name(&target), &settings));
@@ -213,7 +212,7 @@ impl RawlabApp {
             self.export_dialog = false;
             return false;
         };
-        let full = photo.image.display_size();
+        let full = photo.params().output_size;
         let busy = self.exporting.is_some();
         export_dialog(
             ctx,
@@ -227,55 +226,6 @@ impl RawlabApp {
     pub(super) fn show_develop(&mut self) {
         if self.photo.is_some() {
             self.module = Module::Develop;
-        }
-    }
-
-    pub(super) fn photo_view(&mut self, ui: &mut egui::Ui) {
-        let Some(photo) = &self.photo else {
-            ui.centered_and_justified(|ui| ui.label("Open a photo from the Library"));
-            return;
-        };
-        let avail = ui.available_size();
-        let size = preview_size(
-            (avail.x, avail.y),
-            ui.ctx().pixels_per_point(),
-            photo.image.display_size(),
-        );
-        let key = (photo.state.revision(), size);
-        if self.rendered != Some(key) {
-            let params = photo.params();
-            let started = Instant::now();
-            let recreated = self
-                .engine
-                .render_preview(&photo.image, &params, &mut self.preview, size);
-            let timing = self.last_render.clone();
-            self.engine.on_work_done(move || {
-                *timing.lock().expect("timing lock") = Some(started.elapsed());
-            });
-            let view = self
-                .preview
-                .as_ref()
-                .expect("rendered")
-                .create_view(&Default::default());
-            let mut r = self.renderer.write();
-            match (recreated, self.preview_id) {
-                (false, Some(id)) | (true, Some(id)) => r.update_egui_texture_from_wgpu_texture(
-                    &self.engine.device,
-                    &view,
-                    wgpu::FilterMode::Linear,
-                    id,
-                ),
-                (_, None) => {
-                    self.preview_id =
-                        Some(r.register_native_texture(&self.engine.device, &view, wgpu::FilterMode::Linear))
-                }
-            }
-            self.rendered = Some(key);
-        }
-        if let Some(id) = self.preview_id {
-            let ppp = ui.ctx().pixels_per_point();
-            let points = egui::vec2(size.0 as f32 / ppp, size.1 as f32 / ppp);
-            ui.centered_and_justified(|ui| ui.image((id, points)));
         }
     }
 }
