@@ -25,6 +25,16 @@ pub struct PhotoLens {
     pub auto_ca: Option<[f32; 2]>,
 }
 
+/// The EXIF lens name `raw`, or `None` when it is a placeholder rather than a name. Cameras
+/// write placeholders such as `----` (Sony) or `0` when the lens has no electronics, as with
+/// manual and most adapted lenses.
+pub(crate) fn lens_name(raw: &str) -> Option<String> {
+    let name = raw.trim().trim_matches(char::from(0)).trim();
+    let placeholder = ["unknown", "none", "n/a", "na", "0"];
+    (name.chars().any(|c| c.is_alphanumeric()) && !placeholder.contains(&name.to_ascii_lowercase().as_str()))
+        .then(|| name.to_string())
+}
+
 impl PhotoLens {
     /// Match the lens against lensfun for a camera `make` / `model`. Called once at decode.
     pub(crate) fn match_lensfun(&mut self, make: &str, model: &str) {
@@ -63,6 +73,18 @@ impl PhotoLens {
 mod tests {
     use super::*;
     use crate::lens::ProfileSource;
+
+    #[test]
+    fn lens_name_drops_placeholders_of_manual_lenses() {
+        for raw in ["----", "", "  ", "0", "Unknown", "N/A", "\0\0"] {
+            assert_eq!(lens_name(raw), None, "{raw:?}");
+        }
+        assert_eq!(
+            lens_name(" FE 28-70mm F3.5-5.6 OSS ").as_deref(),
+            Some("FE 28-70mm F3.5-5.6 OSS")
+        );
+        assert_eq!(lens_name("E 16mm F2.8").as_deref(), Some("E 16mm F2.8"));
+    }
 
     fn kit_lens() -> ProfileLens {
         ProfileLens {

@@ -431,14 +431,22 @@ fn lens_sliders_reset_to_their_own_defaults() {
 #[test]
 fn lens_summary_explains_the_profile_in_use() {
     use rawlab_core::{LensCorrection, PhotoLens};
-    // A manual lens: nothing in the file.
-    let manual = PhotoLens {
-        lens_model: Some("----".into()),
-        ..Default::default()
-    };
+    // A manual lens: the decoder drops the "----" placeholder, so nothing names the lens.
+    let manual = PhotoLens::default();
     let none = lens_summary(&manual, &LensCorrection::default());
     assert!(!none.available);
-    assert!(none.text.contains("Pick the lens"), "{}", none.text);
+    assert!(
+        none.text.contains("recorded no lens") && none.text.contains("Pick the lens"),
+        "{}",
+        none.text
+    );
+    // A named lens lensfun does not know.
+    let odd = PhotoLens {
+        lens_model: Some("Mystery 35mm".into()),
+        ..Default::default()
+    };
+    let s = lens_summary(&odd, &LensCorrection::default());
+    assert!(s.text.contains("\"Mystery 35mm\""), "{}", s.text);
     assert_eq!(picker_maker(&manual, &LensCorrection::default()), None);
 
     let chosen = LensCorrection {

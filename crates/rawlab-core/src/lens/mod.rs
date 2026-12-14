@@ -18,5 +18,6 @@ mod sony;
 pub use auto_ca::estimate_lateral_ca;
 pub use lensfun::{LENSFUN_ATTRIBUTION, lens_makers, lens_models};
 pub use photo::PhotoLens;
+pub(crate) use photo::lens_name;
 pub use profile::{LensProfile, ProfileSource};
 pub(crate) use sony::read_sony_profile;
