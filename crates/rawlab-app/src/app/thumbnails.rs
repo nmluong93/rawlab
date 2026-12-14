@@ -6,25 +6,26 @@ use rawlab_core::catalog::{Thumbnail, decode_thumbnail};
 
 use super::RawlabApp;
 use crate::jobs::Job;
+use crate::state::ThumbLoad;
 
 impl RawlabApp {
     /// Start loading the grid thumbnails that are on screen and not loaded yet: read from the
     /// catalog here (fast), decode on a worker.
     pub(super) fn load_thumbnails(&mut self, wanted: &[PhotoId], ctx: &egui::Context) {
         let Some(catalog) = &self.catalog else { return };
-        let ids = self.thumbs.start_loading(wanted);
-        if ids.is_empty() {
+        let loads = self.thumbs.start_loading(wanted);
+        if loads.is_empty() {
             return;
         }
-        let blobs: Vec<(PhotoId, Option<Vec<u8>>)> = ids
+        let blobs: Vec<(ThumbLoad, Option<Vec<u8>>)> = loads
             .into_iter()
-            .map(|id| (id, catalog.thumbnail(id).ok().flatten()))
+            .map(|load| (load, catalog.thumbnail(load.id).ok().flatten()))
             .collect();
         self.jobs.spawn(ctx, move || {
             Job::Thumbnails(
                 blobs
                     .into_iter()
-                    .map(|(id, jpeg)| (id, jpeg.and_then(|j| decode_thumbnail(&j).ok())))
+                    .map(|(load, jpeg)| (load, jpeg.and_then(|j| decode_thumbnail(&j).ok())))
                     .collect(),
             )
         });
@@ -32,16 +33,20 @@ impl RawlabApp {
 
     pub(super) fn thumbnails_loaded(
         &mut self,
-        thumbs: Vec<(PhotoId, Option<Thumbnail>)>,
+        thumbs: Vec<(ThumbLoad, Option<Thumbnail>)>,
         ctx: &egui::Context,
     ) {
-        for (id, thumb) in thumbs {
+        for (load, thumb) in thumbs {
             let texture = thumb.map(|t| {
                 let image =
                     egui::ColorImage::from_rgba_unmultiplied([t.width as usize, t.height as usize], &t.rgba);
-                ctx.load_texture(format!("thumb-{}", id.0), image, egui::TextureOptions::LINEAR)
+                ctx.load_texture(
+                    format!("thumb-{}", load.id.0),
+                    image,
+                    egui::TextureOptions::LINEAR,
+                )
             });
-            self.thumbs.finish(id, texture);
+            self.thumbs.finish(load, texture);
         }
     }
 

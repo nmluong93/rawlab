@@ -11,8 +11,16 @@ use rawlab_core::PhotoId;
 /// screens of grid, so scrolling back is instant without breaking the idle memory budget.
 pub const THUMB_CACHE_CAPACITY: usize = 200;
 
+/// One request to load a photo's thumbnail. Its result is kept only if no newer request for
+/// the photo started meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThumbLoad {
+    pub id: PhotoId,
+    generation: u64,
+}
+
 enum Slot<T> {
-    Loading,
+    Loading(u64),
     Ready { value: T, used: u64 },
     Failed,
 }
@@ -22,6 +30,7 @@ pub struct ThumbCache<T> {
     slots: HashMap<PhotoId, Slot<T>>,
     capacity: usize,
     clock: u64,
+    loads: u64,
 }
 
 impl<T> ThumbCache<T> {
@@ -30,6 +39,7 @@ impl<T> ThumbCache<T> {
             slots: HashMap::new(),
             capacity: capacity.max(1),
             clock: 0,
+            loads: 0,
         }
     }
 
@@ -46,22 +56,28 @@ impl<T> ThumbCache<T> {
     }
 
     /// Of `wanted`, the ids nobody has asked to load yet; they are marked loading, so each is
-    /// requested once.
-    pub fn start_loading(&mut self, wanted: &[PhotoId]) -> Vec<PhotoId> {
+    /// requested once. Pass each returned load back to [`ThumbCache::finish`].
+    pub fn start_loading(&mut self, wanted: &[PhotoId]) -> Vec<ThumbLoad> {
         let mut new = Vec::new();
         for &id in wanted {
             if let Entry::Vacant(e) = self.slots.entry(id) {
-                e.insert(Slot::Loading);
-                new.push(id);
+                self.loads += 1;
+                e.insert(Slot::Loading(self.loads));
+                new.push(ThumbLoad {
+                    id,
+                    generation: self.loads,
+                });
             }
         }
         new
     }
 
-    /// Store a load result (`None`: it failed, do not retry). A result for a photo that was
-    /// invalidated meanwhile is dropped, so a stale thumbnail never replaces a newer one.
-    pub fn finish(&mut self, id: PhotoId, value: Option<T>) {
-        if !matches!(self.slots.get(&id), Some(Slot::Loading)) {
+    /// Store a load result (`None`: it failed, do not retry). The result of a load that was
+    /// overtaken (the photo was invalidated, and maybe requested again) is dropped, so a stale
+    /// thumbnail never replaces a newer one.
+    pub fn finish(&mut self, load: ThumbLoad, value: Option<T>) {
+        let id = load.id;
+        if !matches!(self.slots.get(&id), Some(Slot::Loading(g)) if *g == load.generation) {
             return;
         }
         self.clock += 1;

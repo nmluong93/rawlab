@@ -36,7 +36,7 @@ pub use library::{
 };
 pub use pending_saves::{PendingSaves, SaveTicket};
 pub use slider::{CurveChannel, HslChannel, Slider};
-pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache};
+pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
 
 #[cfg(test)]
 mod tests;

@@ -8,6 +8,8 @@ use std::time::Duration;
 use rawlab_core::catalog::{ImportReport, Thumbnail};
 use rawlab_core::{EditRecipe, PhotoId, RawFrame};
 
+use crate::state::ThumbLoad;
+
 /// A photo to open in Develop: its original, its catalog entry (none when the catalog could not
 /// be opened) and the edits to start from.
 pub struct OpenRequest {
@@ -27,7 +29,7 @@ pub enum Job {
         result: Result<ImportReport, String>,
     },
     /// Decoded grid thumbnails; `None` for one that could not be read.
-    Thumbnails(Vec<(PhotoId, Option<Thumbnail>)>),
+    Thumbnails(Vec<(ThumbLoad, Option<Thumbnail>)>),
     /// A thumbnail rendered from the developed photo, as JPEG bytes for the catalog.
     ThumbnailRendered(PhotoId, Result<Vec<u8>, String>),
     /// Edits saved by a worker after the catalog was busy, with the hand-off's ticket;

@@ -651,33 +651,53 @@ mod library {
         assert!(import_status(&r).ends_with("2 could not be imported (first: bad.arw: broken)"));
     }
 
+    fn ids(loads: &[ThumbLoad]) -> Vec<PhotoId> {
+        loads.iter().map(|l| l.id).collect()
+    }
+
     #[test]
     fn thumb_cache_loads_each_once_and_drops_the_least_recent() {
         let mut c: ThumbCache<u32> = ThumbCache::new(2);
-        let ids = [PhotoId(1), PhotoId(2), PhotoId(3)];
-        assert_eq!(c.start_loading(&ids[..2]), ids[..2]);
-        assert!(c.start_loading(&ids[..2]).is_empty());
-        c.finish(PhotoId(1), Some(10));
-        c.finish(PhotoId(2), Some(20));
+        let all = [PhotoId(1), PhotoId(2), PhotoId(3)];
+        let first = c.start_loading(&all[..2]);
+        assert_eq!(ids(&first), all[..2]);
+        assert!(c.start_loading(&all[..2]).is_empty());
+        c.finish(first[0], Some(10));
+        c.finish(first[1], Some(20));
         assert_eq!(c.get(PhotoId(1)), Some(&10)); // 1 is now more recent than 2
-        assert_eq!(c.start_loading(&ids), [PhotoId(3)]);
-        c.finish(PhotoId(3), Some(30));
+        let third = c.start_loading(&all);
+        assert_eq!(ids(&third), [PhotoId(3)]);
+        c.finish(third[0], Some(30));
         assert_eq!(c.loaded(), 2);
         assert_eq!(c.get(PhotoId(2)), None);
         assert_eq!(c.get(PhotoId(1)), Some(&10));
         // Dropped thumbnails load again when scrolled back into view.
-        assert_eq!(c.start_loading(&[PhotoId(2)]), [PhotoId(2)]);
+        assert_eq!(ids(&c.start_loading(&[PhotoId(2)])), [PhotoId(2)]);
     }
 
     #[test]
     fn thumb_cache_ignores_stale_results_and_remembers_failures() {
         let mut c: ThumbCache<u32> = ThumbCache::new(10);
-        c.start_loading(&[PhotoId(1), PhotoId(2)]);
+        let loads = c.start_loading(&[PhotoId(1), PhotoId(2)]);
         c.invalidate(PhotoId(1));
-        c.finish(PhotoId(1), Some(1)); // arrived after the photo changed: dropped
+        c.finish(loads[0], Some(1)); // arrived after the photo changed: dropped
         assert_eq!(c.get(PhotoId(1)), None);
-        c.finish(PhotoId(2), None);
+        c.finish(loads[1], None);
         assert!(c.start_loading(&[PhotoId(2)]).is_empty());
         assert_eq!(c.get(PhotoId(2)), None);
+    }
+
+    #[test]
+    fn thumb_cache_keeps_the_reload_when_the_old_load_arrives_late() {
+        let mut c: ThumbCache<u32> = ThumbCache::new(10);
+        let old = c.start_loading(&[PhotoId(1)])[0];
+        // The photo was edited: its thumbnail is invalidated and requested again before the
+        // first load came back.
+        c.invalidate(PhotoId(1));
+        let new = c.start_loading(&[PhotoId(1)])[0];
+        c.finish(old, Some(1));
+        assert_eq!(c.get(PhotoId(1)), None);
+        c.finish(new, Some(2));
+        assert_eq!(c.get(PhotoId(1)), Some(&2));
     }
 }
