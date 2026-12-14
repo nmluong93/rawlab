@@ -104,6 +104,13 @@ fn proxy_follows_the_cfa_layout_and_black_levels() {
 }
 
 #[test]
+fn a_fourth_cfa_color_gives_an_empty_proxy_not_a_panic() {
+    let mut f = flat_frame(64, 48, [0.3; 3]);
+    f.cfa = [0, 1, 3, 2];
+    assert!(AnalysisProxy::from_frame(&f).is_empty());
+}
+
+#[test]
 fn no_sensor_data_changes_nothing() {
     let f = scene(64, 64, 0.5, 6.0, 0.2).into_metadata();
     let p = AnalysisProxy::from_frame(&f);

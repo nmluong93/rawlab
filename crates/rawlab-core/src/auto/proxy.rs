@@ -32,11 +32,14 @@ pub struct AnalysisProxy {
 impl AnalysisProxy {
     /// Bin `frame`'s Bayer tiles into one camera-RGB pixel each (no demosaic needed), averaged
     /// down to about [`PROXY_LONG_EDGE`] pixels on the long edge. A frame without sensor data
-    /// gives an empty proxy, for which Auto leaves the photo unchanged.
+    /// gives an empty proxy, for which Auto leaves the photo unchanged; so does a CFA with a
+    /// fourth color.
     pub fn from_frame(frame: &RawFrame) -> Self {
         let (tiles_w, tiles_h) = (frame.width / 2, frame.height / 2);
         let expected = frame.width as usize * frame.height as usize;
-        if tiles_w == 0 || tiles_h == 0 || frame.data.len() < expected {
+        // The decoder rejects non-RGB CFAs, but `RawFrame` is public: never index past blue.
+        let rgb_cfa = frame.cfa.iter().all(|&c| c <= 2);
+        if tiles_w == 0 || tiles_h == 0 || frame.data.len() < expected || !rgb_cfa {
             return Self::default();
         }
         let step = tiles_w.max(tiles_h).div_ceil(PROXY_LONG_EDGE).max(1);
