@@ -1,28 +1,148 @@
-//! The Export JPEG settings window, laid out like Lightroom's export dialog.
+//! The Export JPEG window, laid out like Lightroom's export dialog: presets, location, file
+//! naming, file settings and image sizing.
 
-use rawlab_core::export::{JpegSettings, MEGAPIXELS_RANGE, PERCENTAGE_RANGE, Resize};
+use rawlab_core::export::{MEGAPIXELS_RANGE, PERCENTAGE_RANGE, Resize};
+use rawlab_core::naming::{TEMPLATES, TOKENS};
+use rawlab_core::presets::{ExportFolder, ExportOptions, ExportPreset};
 
-use crate::state::{ResizeKind, can_start_export, export_summary, set_resize};
+use crate::state::{ResizeKind, batch_summary, can_start_export, export_summary, set_resize};
 
-/// Draw the export settings window while `open` is true. `full` is the photo's full size and
-/// `busy` whether an export is still running. Returns true when the user pressed Export;
+/// What the dialog shows about the export it would start.
+pub struct ExportDialogInfo {
+    /// How many photos are exported.
+    pub count: usize,
+    /// The full size of the one photo exported, when it is known.
+    pub full: Option<(u32, u32)>,
+    /// The naming example line.
+    pub example: String,
+    /// Another export is still running.
+    pub busy: bool,
+}
+
+/// What the user asked for in the dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportDialogAction {
+    Export,
+    ChooseFolder,
+    /// Save the options as a preset under the typed name.
+    SavePreset,
+    DeletePreset(usize),
+}
+
+/// Draw the export window while `open` is true. Choosing a preset copies its options in.
 /// Cancel or the close button sets `open` to false.
 pub fn export_dialog(
     ctx: &egui::Context,
-    s: &mut JpegSettings,
-    full: (u32, u32),
-    busy: bool,
+    options: &mut ExportOptions,
+    info: &ExportDialogInfo,
+    presets: &[ExportPreset],
+    preset_name: &mut String,
     open: &mut bool,
-) -> bool {
+) -> Option<ExportDialogAction> {
     let mut window_open = *open;
-    let mut go = false;
+    let mut action = None;
     let mut cancel = false;
-    egui::Window::new("Export JPEG")
+    let title = if info.count > 1 {
+        format!("Export {} photos", info.count)
+    } else {
+        "Export JPEG".to_string()
+    };
+    egui::Window::new(title)
+        .id(egui::Id::unique("export-dialog"))
         .open(&mut window_open)
         .collapsible(false)
         .resizable(false)
         .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Preset:");
+                egui::ComboBox::from_id_salt("export preset")
+                    .selected_text(
+                        presets
+                            .iter()
+                            .find(|p| p.options == *options)
+                            .map_or("Custom", |p| p.name.as_str()),
+                    )
+                    .show_ui(ui, |ui| {
+                        for (i, p) in presets.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.selectable_label(p.options == *options, &p.name).clicked() {
+                                    *options = p.options.clone();
+                                }
+                                if ui.small_button("🗑").on_hover_text("Delete this preset").clicked() {
+                                    action = Some(ExportDialogAction::DeletePreset(i));
+                                }
+                            });
+                        }
+                        if presets.is_empty() {
+                            ui.weak("No export presets yet");
+                        }
+                    });
+                ui.add(
+                    egui::TextEdit::singleline(preset_name)
+                        .hint_text("New preset name")
+                        .desired_width(120.0),
+                );
+                if ui
+                    .add_enabled(!preset_name.trim().is_empty(), egui::Button::new("Save"))
+                    .on_hover_text("Save these settings as an export preset")
+                    .clicked()
+                {
+                    action = Some(ExportDialogAction::SavePreset);
+                }
+            });
+
+            ui.separator();
+            ui.heading("Export Location");
+            let mut same = options.folder == ExportFolder::SameAsOriginal;
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut same, true, "Same folder as the original");
+                ui.radio_value(&mut same, false, "Folder:");
+                if let ExportFolder::Folder(dir) = &options.folder {
+                    let text = if dir.as_os_str().is_empty() {
+                        "(choose)".to_string()
+                    } else {
+                        dir.display().to_string()
+                    };
+                    ui.label(egui::RichText::new(text).monospace());
+                }
+                if !same && ui.button("Choose...").clicked() {
+                    action = Some(ExportDialogAction::ChooseFolder);
+                }
+            });
+            match (&options.folder, same) {
+                (ExportFolder::Folder(_), true) => options.folder = ExportFolder::SameAsOriginal,
+                (ExportFolder::SameAsOriginal, false) => {
+                    options.folder = ExportFolder::Folder(Default::default())
+                }
+                _ => {}
+            }
+            ui.label(
+                egui::RichText::new("Existing files are never replaced: a number is added.")
+                    .small()
+                    .weak(),
+            );
+
+            ui.separator();
+            ui.heading("File Naming");
+            ui.horizontal(|ui| {
+                ui.label("Template:");
+                ui.add(egui::TextEdit::singleline(&mut options.template).desired_width(180.0));
+                egui::ComboBox::from_id_salt("naming templates")
+                    .selected_text("Presets")
+                    .show_ui(ui, |ui| {
+                        for (t, label) in TEMPLATES {
+                            if ui.selectable_label(options.template == *t, *label).clicked() {
+                                options.template = t.to_string();
+                            }
+                        }
+                    });
+            });
+            ui.label(egui::RichText::new(format!("Tokens: {TOKENS}")).small().weak());
+            ui.label(&info.example);
+
+            ui.separator();
             ui.heading("File Settings");
+            let s = &mut options.settings;
             ui.horizontal(|ui| {
                 ui.label("Quality:");
                 ui.add(egui::Slider::new(&mut s.quality, 0..=100));
@@ -98,14 +218,17 @@ pub fn export_dialog(
             });
 
             ui.separator();
-            ui.label(export_summary(s, full));
+            ui.label(match info.full {
+                Some(full) if info.count == 1 => export_summary(s, full),
+                _ => batch_summary(s, info.count),
+            });
             ui.horizontal(|ui| {
-                let ready = can_start_export(true, busy);
+                let ready = can_start_export(info.count > 0, info.busy);
                 let export = ui
-                    .add_enabled(ready, egui::Button::new("Export..."))
+                    .add_enabled(ready, egui::Button::new("Export"))
                     .on_disabled_hover_text("Wait for the current export to finish");
                 if export.clicked() {
-                    go = true;
+                    action = Some(ExportDialogAction::Export);
                 }
                 if ui.button("Cancel").clicked() {
                     cancel = true;
@@ -114,7 +237,7 @@ pub fn export_dialog(
         });
     // Pressing Export does not close the window yet: it closes once the export starts.
     *open = window_open && !cancel;
-    go
+    action
 }
 
 fn px_value(v: &mut u32) -> egui::DragValue<'_> {

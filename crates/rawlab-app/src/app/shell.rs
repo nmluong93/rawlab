@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rawlab_core::Catalog;
-use rawlab_core::export::JpegSettings;
-use rawlab_core::presets::Preset;
+use rawlab_core::presets::{ExportOptions, ExportPreset, Preset};
 use rawlab_gpu::Engine;
 
 use super::develop::Photo;
+use super::export::ExportQueue;
 use super::view::PreviewKey;
 use crate::jobs::{Job, Jobs};
 use crate::state::{
@@ -55,8 +55,12 @@ pub struct RawlabApp {
     pub(super) exporting: Option<String>,
     pub(super) importing: Option<String>,
     pub(super) status: String,
-    /// JPEG export settings, kept for the session.
-    pub(super) export_settings: JpegSettings,
+    /// Export settings, folder and file naming, kept for the session.
+    pub(super) export_options: ExportOptions,
+    pub(super) export_presets: Vec<ExportPreset>,
+    /// The name typed for a new export preset.
+    pub(super) export_preset_name: String,
+    pub(super) export_queue: ExportQueue,
     pub(super) export_dialog: bool,
     /// Develop panel choices that are not part of the recipe.
     pub(super) panel: PanelState,
@@ -105,7 +109,10 @@ impl RawlabApp {
             exporting: None,
             importing: None,
             status: String::new(),
-            export_settings: JpegSettings::default(),
+            export_options: ExportOptions::default(),
+            export_presets: Vec::new(),
+            export_preset_name: String::new(),
+            export_queue: ExportQueue::default(),
             export_dialog: false,
             panel: PanelState::default(),
             catalog: None,
@@ -118,6 +125,7 @@ impl RawlabApp {
         };
         app.open_catalog();
         app.reload_presets();
+        app.reload_export_presets();
         if let Some(path) = initial_file {
             app.import(vec![path], true, &cc.egui_ctx);
         }
@@ -132,10 +140,7 @@ impl RawlabApp {
                     self.opening = None;
                     self.photo_decoded(request, result, ctx);
                 }
-                Job::Exported(result) => {
-                    self.exporting = None;
-                    self.export_finished(result);
-                }
+                Job::Exported(name, result) => self.export_finished(name, result, ctx),
                 Job::Imported { open_first, result } => {
                     self.importing = None;
                     self.import_finished(open_first, result, ctx);
@@ -182,8 +187,14 @@ impl RawlabApp {
             {
                 self.pick_and_import(true, ctx);
             }
+            let to_export = self.export_sources().len();
+            let label = match (self.module, to_export) {
+                (Module::Library, n) if n > 1 => format!("Export {n} photos..."),
+                _ => "Export JPEG...".to_string(),
+            };
             if ui
-                .add_enabled(self.photo.is_some(), egui::Button::new("Export JPEG..."))
+                .add_enabled(to_export > 0, egui::Button::new(label))
+                .on_hover_text("Export the open photo, or the selected photos in the Library (Cmd+E)")
                 .clicked()
             {
                 self.export_dialog = true;
@@ -307,7 +318,7 @@ impl eframe::App for RawlabApp {
         shortcuts_window(&ctx, &mut self.show_shortcuts);
         self.show_settings_dialog(&ctx);
         if self.export_dialog && self.show_export_dialog(&ctx) {
-            let started = self.export(&ctx);
+            let started = self.start_export(&ctx);
             self.export_dialog = dialog_stays_open(self.export_dialog, started);
         }
     }

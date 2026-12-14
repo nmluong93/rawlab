@@ -1,19 +1,18 @@
-//! The Develop module's photo: decoding it, the preview, JPEG export, and the thumbnail that
-//! shows its edits in the Library.
+//! The Develop module's photo: decoding it, the preview, and the thumbnail that shows its
+//! edits in the Library.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rawlab_core::catalog::{THUMBNAIL_SIDE, encode_thumbnail, thumbnail_size};
-use rawlab_core::export::{PixelLayout, export_size, lightroom_quality_to_encoder, write_jpeg_with_settings};
+use rawlab_core::export::PixelLayout;
 use rawlab_core::{DevelopParams, PhotoId, RawFrame, as_shot_temp_tint};
 use rawlab_gpu::{Engine, GpuImage};
 
 use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
-use crate::state::{Autosave, EditorState, Module, can_start_export, default_export_path, export_status};
-use crate::ui::export_dialog;
+use crate::state::{Autosave, EditorState, Module};
 
 /// The photo open in Develop.
 pub(super) struct Photo {
@@ -150,82 +149,6 @@ impl RawlabApp {
             let result = render_thumbnail(&self.engine, &photo.image, &params);
             self.thumbnail_rendered(id, result);
         }
-    }
-
-    /// Ask where to save and start the export. Returns true when the export job started, so the
-    /// settings dialog can stay open after a cancelled save dialog or a size error.
-    pub(super) fn export(&mut self, ctx: &egui::Context) -> bool {
-        if !can_start_export(self.photo.is_some(), self.exporting.is_some()) {
-            return false;
-        }
-        let Some(photo) = &self.photo else { return false };
-        let settings = self.export_settings;
-        // Check the size first, so an impossible size fails before the save dialog or render.
-        let params = photo.params();
-        let size = match export_size(params.output_size, &settings) {
-            Ok(size) => size,
-            Err(e) => {
-                self.status = format!("Export failed: {e}");
-                return false;
-            }
-        };
-        let suggested = default_export_path(&photo.path);
-        let Some(target) = rfd::FileDialog::new()
-            .set_directory(suggested.parent().unwrap_or(Path::new(".")))
-            .set_file_name(file_name(&suggested))
-            .add_filter("JPEG", &["jpg", "jpeg"])
-            .save_file()
-        else {
-            return false;
-        };
-        let image = photo.image.clone();
-        let engine = self.engine.clone();
-        self.exporting = Some(export_status(&file_name(&target), &settings));
-        // The render waits for the GPU and reads back every pixel, so it runs on the worker
-        // thread with the JPEG encode. The UI keeps drawing and shows the spinner.
-        self.jobs.spawn(ctx, move || {
-            let r = engine
-                .render_rgba(&image, &params, size)
-                .map_err(|e| e.to_string())
-                .and_then(|(w, h, px)| {
-                    write_jpeg_with_settings(&target, w, h, &px, PixelLayout::Rgba8, &settings)
-                        .map_err(|e| e.to_string())
-                })
-                .map(|q| {
-                    let lowered = q < lightroom_quality_to_encoder(settings.quality);
-                    (target, lowered.then_some(q))
-                });
-            Job::Exported(r)
-        });
-        true
-    }
-
-    pub(super) fn export_finished(&mut self, result: Result<(PathBuf, Option<u8>), String>) {
-        self.status = match result {
-            Ok((path, None)) => format!("Exported {}", path.display()),
-            Ok((path, Some(q))) => format!(
-                "Exported {} (quality lowered to {q} to fit the size limit)",
-                path.display()
-            ),
-            Err(e) => format!("Export failed: {e}"),
-        };
-    }
-
-    /// Show the export settings window. Returns true when the user pressed Export.
-    pub(super) fn show_export_dialog(&mut self, ctx: &egui::Context) -> bool {
-        let Some(photo) = &self.photo else {
-            self.export_dialog = false;
-            return false;
-        };
-        let full = photo.params().output_size;
-        let busy = self.exporting.is_some();
-        export_dialog(
-            ctx,
-            &mut self.export_settings,
-            full,
-            busy,
-            &mut self.export_dialog,
-        )
     }
 
     pub(super) fn show_develop(&mut self) {

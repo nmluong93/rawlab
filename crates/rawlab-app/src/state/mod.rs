@@ -7,6 +7,7 @@
 //! - `crop_edit`: the Crop & Straighten tool.
 //! - `curve_edit`: point curve editing.
 //! - `export_dialog`: export dialog choices and messages.
+//! - `batch_export`: export targets, file naming and batch progress.
 //! - `files`: export naming, Open dialog formats, preview sizing.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
 //! - `library_filter`: star / flag marks and the Library filter.
@@ -16,6 +17,7 @@
 //! - `histogram`: when to count the Develop histogram.
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
 
+mod batch_export;
 mod crop_edit;
 mod curve_edit;
 mod editor;
@@ -32,6 +34,7 @@ mod slider;
 mod thumb_cache;
 mod view;
 
+pub use batch_export::{BatchProgress, ExportSource, naming_example, plan_targets};
 pub use crop_edit::{
     Aspect, CropDrag, CropTool, Handle, apply_aspect, canvas_recipe, hit_handle, set_angle, thirds,
 };
@@ -41,9 +44,9 @@ pub use curve_edit::{
 };
 pub use editor::EditorState;
 pub use export_dialog::{
-    ResizeKind, can_start_export, dialog_stays_open, export_status, export_summary, set_resize,
+    ResizeKind, batch_summary, can_start_export, dialog_stays_open, export_summary, set_resize,
 };
-pub use files::{default_export_path, open_dialog_extensions};
+pub use files::open_dialog_extensions;
 pub use histogram::{HistogramKey, HistogramRequests};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{

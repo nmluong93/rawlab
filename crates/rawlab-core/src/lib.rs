@@ -11,6 +11,7 @@ pub mod export;
 pub mod histogram;
 pub mod lens;
 pub mod local;
+pub mod naming;
 pub mod presets;
 pub mod recipe;
 pub mod straighten;

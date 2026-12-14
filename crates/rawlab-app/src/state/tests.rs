@@ -133,17 +133,6 @@ fn open_dialog_offers_decodable_formats_in_both_cases() {
 }
 
 #[test]
-fn export_path_never_overwrites() {
-    let dir = std::env::temp_dir().join(format!("rawlab-export-path-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let raw = dir.join("DSC01234.ARW");
-    assert_eq!(default_export_path(&raw), dir.join("DSC01234.jpg"));
-    std::fs::write(dir.join("DSC01234.jpg"), b"x").unwrap();
-    assert_eq!(default_export_path(&raw), dir.join("DSC01234-1.jpg"));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn slider_lists_cover_every_control_once() {
     let all = Slider::every();
     assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 2 + 3 + 4 + 6);
@@ -315,17 +304,6 @@ fn export_summary_shows_size_quality_and_limit() {
     assert_eq!(
         export_summary(&s, (20000, 10000)),
         "80000 x 40000 px, quality 80 (too large for JPEG, max 65535 px)"
-    );
-}
-
-#[test]
-fn export_status_mentions_the_size_limit_search() {
-    let mut s = JpegSettings::default();
-    assert_eq!(export_status("a.jpg", &s), "Exporting a.jpg...");
-    s.limit_kb = Some(500);
-    assert_eq!(
-        export_status("a.jpg", &s),
-        "Exporting a.jpg, finding the best quality under 500 KB..."
     );
 }
 

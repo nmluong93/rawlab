@@ -23,8 +23,9 @@ pub struct OpenRequest {
 /// The result of one piece of background work.
 pub enum Job {
     Decoded(Box<OpenRequest>, Result<(Box<RawFrame>, Duration), String>),
-    /// The written file, and the encoder quality used when a size limit lowered it.
-    Exported(Result<(PathBuf, Option<u8>), String>),
+    /// One photo of an export: its original's file name, then the written file and the
+    /// encoder quality used when a size limit lowered it.
+    Exported(String, Result<(PathBuf, Option<u8>), String>),
     /// An import finished; `open_first` asks to open its first photo in Develop.
     Imported {
         open_first: bool,
@@ -82,13 +83,15 @@ mod tests {
     fn spawned_job_result_arrives() {
         let jobs = Jobs::new();
         let ctx = egui::Context::default();
-        jobs.spawn(&ctx, || Job::Exported(Ok((PathBuf::from("out.jpg"), None))));
+        jobs.spawn(&ctx, || {
+            Job::Exported("a.arw".into(), Ok((PathBuf::from("out.jpg"), None)))
+        });
         let job = jobs
             .rx
             .recv_timeout(Duration::from_secs(10))
             .expect("job finished");
         assert!(
-            matches!(job, Job::Exported(Ok((p, None))) if p.as_path() == std::path::Path::new("out.jpg"))
+            matches!(job, Job::Exported(_, Ok((p, None))) if p.as_path() == std::path::Path::new("out.jpg"))
         );
         assert!(jobs.finished().next().is_none());
     }

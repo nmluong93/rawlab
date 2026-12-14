@@ -16,7 +16,7 @@ mod slider_row;
 mod view_bar;
 
 pub use develop_panel::{PanelResponse, PanelState, develop_panel};
-pub use export_dialog::export_dialog;
+pub use export_dialog::{ExportDialogAction, ExportDialogInfo, export_dialog};
 pub use filmstrip::filmstrip;
 pub use histogram::histogram_view;
 pub use library::{LibraryAction, confirm_remove, library_grid, photo_info};

@@ -73,7 +73,7 @@ impl RawlabApp {
         if develop {
             self.show_develop();
         }
-        if export && self.photo.is_some() {
+        if export && !self.export_sources().is_empty() {
             self.export_dialog = true;
         }
         if let Some(p) = &mut self.photo

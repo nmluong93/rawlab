@@ -2,7 +2,8 @@
 //! `rawlab_gpu::Engine`, all decisions worth testing through `crate::state`.
 //!
 //! - `shell`: [`RawlabApp`], the toolbar, status bar, shortcuts and background job results.
-//! - `develop`: the open photo: decoding, the preview, export, thumbnails of edits.
+//! - `develop`: the open photo: decoding, the preview, thumbnails of edits.
+//! - `export`: JPEG export of one photo or a batch, and export presets.
 //! - `view`: the photo view: rendering the preview, zoom and pan, Before/After.
 //! - `histogram`: counting the Develop histogram in the background.
 //! - `crop`: the Crop & Straighten overlay, its keys and Auto straighten.
@@ -15,6 +16,7 @@
 
 mod crop;
 mod develop;
+mod export;
 mod histogram;
 mod keys;
 mod library;

@@ -91,12 +91,22 @@ pub fn export_summary(settings: &JpegSettings, full_size: (u32, u32)) -> String 
     format!("{w} x {h} px, quality {}{limit}{too_large}", settings.quality)
 }
 
-/// Toolbar text while an export runs. A size limit can take several encodes, so it says so.
-pub fn export_status(file: &str, settings: &JpegSettings) -> String {
-    match settings.limit_kb {
-        Some(kb) => format!("Exporting {file}, finding the best quality under {kb} KB..."),
-        None => format!("Exporting {file}..."),
-    }
+/// One line for the export dialog when several photos (sizes differ) are exported.
+pub fn batch_summary(settings: &JpegSettings, count: usize) -> String {
+    let size = match settings.resize {
+        Resize::None => "full size".to_string(),
+        Resize::WidthHeight { width, height } => format!("fit in {width} x {height} px"),
+        Resize::Dimensions { long, short } => format!("fit in {long} x {short} px"),
+        Resize::LongEdge(n) => format!("long edge {n} px"),
+        Resize::ShortEdge(n) => format!("short edge {n} px"),
+        Resize::Megapixels(mp) => format!("{mp} MP"),
+        Resize::Percentage(p) => format!("{p}%"),
+    };
+    let limit = settings
+        .limit_kb
+        .map(|kb| format!(", at most {kb} KB"))
+        .unwrap_or_default();
+    format!("{count} photos, {size}, quality {}{limit}", settings.quality)
 }
 
 /// Whether the export settings window stays open after Export was pressed. It closes only
@@ -106,8 +116,30 @@ pub fn dialog_stays_open(open: bool, export_started: bool) -> bool {
     open && !export_started
 }
 
-/// An export can start when a photo is open and no other export is still running. Two at
+/// An export can start when there is a photo to export and no other export is still running. Two at
 /// once would race on the toolbar status and could both write the same file.
-pub fn can_start_export(photo_open: bool, exporting: bool) -> bool {
-    photo_open && !exporting
+pub fn can_start_export(has_photos: bool, exporting: bool) -> bool {
+    has_photos && !exporting
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_summary_describes_the_resize() {
+        let mut s = JpegSettings {
+            quality: 80,
+            ..JpegSettings::default()
+        };
+        assert_eq!(batch_summary(&s, 3), "3 photos, full size, quality 80");
+        s.resize = Resize::LongEdge(2048);
+        s.limit_kb = Some(900);
+        assert_eq!(
+            batch_summary(&s, 2),
+            "2 photos, long edge 2048 px, quality 80, at most 900 KB"
+        );
+        s.resize = Resize::Percentage(50.0);
+        assert_eq!(batch_summary(&s, 2), "2 photos, 50%, quality 80, at most 900 KB");
+    }
 }
