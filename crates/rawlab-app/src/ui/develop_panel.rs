@@ -66,26 +66,41 @@ pub fn develop_panel(
     response.auto_straighten = crop_section(ui, st, &mut panel.crop, display);
     ui.separator();
 
-    ui.horizontal(|ui| {
-        ui.label("White balance:");
-        let label = if st.is_as_shot() { "As Shot" } else { "Custom" };
-        if ui.selectable_label(st.is_as_shot(), label).clicked() {
-            st.set_as_shot();
-        }
-    });
-    for s in Slider::BASIC {
-        if s == Slider::Exposure {
-            ui.separator();
-            ui.label("Tone");
-        }
-        slider_row(ui, st, s);
-    }
-    ui.separator();
-    ui.label("Presence");
-    for s in Slider::PRESENCE {
-        response.prepare_guides |= slider_row(ui, st, s) && s.needs_guides();
-    }
-
+    egui::CollapsingHeader::new("Basic")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("White balance:");
+                let label = if st.is_as_shot() { "As Shot" } else { "Custom" };
+                if ui.selectable_label(st.is_as_shot(), label).clicked() {
+                    st.set_as_shot();
+                }
+                if ui
+                    .small_button("Reset")
+                    .on_hover_text("Reset white balance and tone")
+                    .clicked()
+                {
+                    st.reset_group(&Slider::BASIC);
+                }
+            });
+            for s in Slider::BASIC {
+                if s == Slider::Exposure {
+                    ui.separator();
+                    ui.label("Tone");
+                }
+                slider_row(ui, st, s);
+            }
+        });
+    egui::CollapsingHeader::new("Presence")
+        .default_open(true)
+        .show(ui, |ui| {
+            if ui.small_button("Reset").clicked() {
+                st.reset_group(&Slider::PRESENCE);
+            }
+            for s in Slider::PRESENCE {
+                response.prepare_guides |= slider_row(ui, st, s) && s.needs_guides();
+            }
+        });
     ui.separator();
     egui::CollapsingHeader::new("Tone Curve")
         .default_open(true)
@@ -106,7 +121,12 @@ pub fn develop_panel(
             });
             curve_editor(ui, st, panel.curve_channel, &mut panel.curve_drag);
             ui.small("Click to add a point, drag to move it, double-click to remove it.");
-            ui.label("Region");
+            ui.horizontal(|ui| {
+                ui.label("Region");
+                if ui.small_button("Reset").clicked() {
+                    st.reset_group(&Slider::CURVE_REGIONS);
+                }
+            });
             for s in Slider::CURVE_REGIONS {
                 slider_row(ui, st, s);
             }

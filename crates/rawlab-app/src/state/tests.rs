@@ -730,3 +730,32 @@ fn detail_sliders_map_to_the_recipe_and_reset() {
     );
     assert_eq!(Slider::Detail(DetailParam::Radius).decimals(), 1);
 }
+
+#[test]
+fn nudges_step_and_clamp() {
+    let mut st = state();
+    st.nudge(Slider::Exposure, 1.0);
+    assert!((st.value(Slider::Exposure) - 0.05).abs() < 1e-6);
+    st.nudge(Slider::Contrast, -10.0);
+    assert_eq!(st.value(Slider::Contrast), -10.0);
+    st.nudge(Slider::Contrast, -1000.0);
+    assert_eq!(st.value(Slider::Contrast), -100.0);
+    // Each nudge is its own undo step.
+    st.undo();
+    assert_eq!(st.value(Slider::Contrast), -10.0);
+}
+
+#[test]
+fn panel_reset_is_one_undo_step_and_touches_only_its_group() {
+    let mut st = state();
+    st.set(Slider::Temperature, 6500.0, true);
+    st.set(Slider::Exposure, 1.0, true);
+    st.set(Slider::Clarity, 20.0, true);
+    st.reset_group(&Slider::BASIC);
+    assert!(st.is_as_shot());
+    assert_eq!(st.value(Slider::Exposure), 0.0);
+    assert_eq!(st.value(Slider::Clarity), 20.0);
+    st.undo();
+    assert_eq!(st.value(Slider::Exposure), 1.0);
+    assert!(!st.is_as_shot());
+}

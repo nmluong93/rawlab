@@ -110,6 +110,26 @@ impl EditorState {
         self.apply(next, true);
     }
 
+    /// Move a slider by `steps` of its fine step (arrow keys over a slider; Shift gives 10).
+    pub fn nudge(&mut self, s: Slider, steps: f32) {
+        self.set(s, self.value(s) + steps * s.step(), true);
+    }
+
+    /// Reset a group of sliders (a panel's Reset) as one undo step.
+    pub fn reset_group(&mut self, sliders: &[Slider]) {
+        let mut next = self.recipe.clone();
+        for &s in sliders {
+            match s {
+                Slider::Temperature | Slider::Tint => next.white_balance = WhiteBalance::AsShot,
+                _ => {
+                    *s.field_mut(&mut next)
+                        .expect("only white balance has no single field") = s.default_value()
+                }
+            }
+        }
+        self.apply(next, true);
+    }
+
     pub fn curve_points(&self, ch: CurveChannel) -> &[CurvePoint] {
         ch.points(&self.recipe.tone_curve)
     }
