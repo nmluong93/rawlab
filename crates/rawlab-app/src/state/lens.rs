@@ -3,6 +3,11 @@
 use rawlab_core::lens::LENSFUN_ATTRIBUTION;
 use rawlab_core::{LensCorrection, PhotoLens, ProfileSource};
 
+/// Shown when the camera recorded no lens, as with manual and adapted lenses.
+const NO_LENS_RECORDED: &str = "The camera recorded no lens (usual for manual or adapted \
+     lenses), so it can't be detected automatically. Pick the lens below. Remove Chromatic \
+     Aberration still works: it is measured from the photo.";
+
 /// The profile line of the Lens Corrections panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LensSummary {
@@ -35,7 +40,7 @@ pub fn lens_summary(lens: &PhotoLens, lc: &LensCorrection) -> LensSummary {
                 Some(l) => format!("No profile named {} {}", l.maker, l.model),
                 None => match &lens.lens_model {
                     Some(m) => format!("No profile found for \"{m}\". Pick the lens below."),
-                    None => "The file does not name its lens. Pick the lens below.".into(),
+                    None => NO_LENS_RECORDED.into(),
                 },
             },
             available: false,

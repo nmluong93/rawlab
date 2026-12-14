@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::color::Mat3;
-use crate::lens::{PhotoLens, read_sony_profile};
+use crate::lens::{PhotoLens, lens_name, read_sony_profile};
 
 use super::{
     DecodeError, Orientation, PhotoSummary, PreviewImage, RawDecoder, RawFrame, Samples, SensorImage,
@@ -135,10 +135,7 @@ fn lens_from_rawler(source: &rawler::rawsource::RawSource, make: &str) -> PhotoL
             .eq_ignore_ascii_case("sony")
             .then(|| read_sony_profile(source.buf()))
             .flatten(),
-        lens_model: exif
-            .lens_model
-            .map(|m| m.trim().to_string())
-            .filter(|m| !m.is_empty()),
+        lens_model: exif.lens_model.as_deref().and_then(lens_name),
         focal_mm: positive(exif.focal_length.map(|r| r.as_f32())),
         f_number: positive(exif.fnumber.map(|r| r.as_f32())),
         ..Default::default()
