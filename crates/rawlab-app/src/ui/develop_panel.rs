@@ -3,7 +3,7 @@
 
 use rawlab_core::PhotoLens;
 
-use crate::state::{CurveChannel, EditorState, HslChannel, Slider};
+use crate::state::{AutoTarget, CurveChannel, EditorState, HslChannel, Slider};
 
 use super::curve_editor::curve_editor;
 use super::lens_panel::lens_section;
@@ -35,6 +35,8 @@ pub struct PanelResponse {
     /// The pointer reached a Texture, Clarity or Dehaze slider: build their guides now, so the
     /// first drag does not pay for them.
     pub prepare_guides: bool,
+    /// The user asked for Auto (button, or Shift+double-click on a slider).
+    pub auto: Option<AutoTarget>,
 }
 
 impl PanelState {
@@ -63,18 +65,39 @@ pub fn develop_panel(
         if ui.selectable_label(st.is_as_shot(), label).clicked() {
             st.set_as_shot();
         }
+        if ui
+            .button("Auto")
+            .on_hover_text("Neutralize the light from the photo itself (Cmd+Shift+U)")
+            .clicked()
+        {
+            response.auto = Some(AutoTarget::WhiteBalance);
+        }
     });
     for s in Slider::BASIC {
         if s == Slider::Exposure {
             ui.separator();
-            ui.label("Tone");
+            ui.horizontal(|ui| {
+                ui.label("Tone");
+                if ui
+                    .button("Auto")
+                    .on_hover_text(
+                        "Set exposure, tone and color from the photo (Cmd+U). \
+                         Shift+double-click a slider for just that one.",
+                    )
+                    .clicked()
+                {
+                    response.auto = Some(AutoTarget::Tone);
+                }
+            });
         }
-        slider_row(ui, st, s);
+        response.auto = response.auto.or(slider_row(ui, st, s).auto);
     }
     ui.separator();
     ui.label("Presence");
     for s in Slider::PRESENCE {
-        response.prepare_guides |= slider_row(ui, st, s) && s.needs_guides();
+        let row = slider_row(ui, st, s);
+        response.prepare_guides |= row.hovered && s.needs_guides();
+        response.auto = response.auto.or(row.auto);
     }
 
     ui.separator();

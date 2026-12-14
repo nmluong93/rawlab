@@ -8,13 +8,13 @@ use std::time::{Duration, Instant};
 use rawlab_core::export::{
     JpegSettings, PixelLayout, export_size, lightroom_quality_to_encoder, write_jpeg_with_settings,
 };
-use rawlab_core::{DevelopParams, RawFrame, as_shot_temp_tint};
+use rawlab_core::{AnalysisProxy, DevelopParams, RawFrame, as_shot_temp_tint};
 use rawlab_gpu::{Engine, GpuImage};
 
 use crate::jobs::{Job, Jobs};
 use crate::state::{
-    EditorState, can_start_export, default_export_path, dialog_stays_open, export_status,
-    open_dialog_extensions, preview_size,
+    AutoTarget, EditorState, can_start_export, default_export_path, dialog_stays_open, export_status,
+    open_dialog_extensions, preview_size, run_auto,
 };
 use crate::ui::{PanelResponse, PanelState, develop_panel, export_dialog};
 
@@ -22,6 +22,8 @@ struct Photo {
     path: PathBuf,
     /// Metadata only: the sensor samples are dropped once the photo is on the GPU.
     frame: RawFrame,
+    /// Small linear copy of the photo that Auto analyses.
+    proxy: Arc<AnalysisProxy>,
     /// Shared with the export thread, which renders the full-size image off the UI thread.
     image: Arc<GpuImage>,
     state: EditorState,
@@ -43,6 +45,8 @@ pub struct RawlabApp {
     /// tracked separately so one finishing does not hide the other.
     opening: Option<String>,
     exporting: Option<String>,
+    /// An Auto request is running; further requests wait until it reports back.
+    auto_running: bool,
     status: String,
     /// JPEG export settings, kept for the session.
     export_settings: JpegSettings,
@@ -68,6 +72,7 @@ impl RawlabApp {
             jobs: Jobs::new(),
             opening: None,
             exporting: None,
+            auto_running: false,
             status: "Open a RAW file to start (Cmd+O).".into(),
             export_settings: JpegSettings::default(),
             export_dialog: false,
@@ -84,7 +89,11 @@ impl RawlabApp {
         self.jobs.spawn(ctx, move || {
             let t = Instant::now();
             let result = rawlab_core::decode_file(&path)
-                .map(|f| (Box::new(f), t.elapsed()))
+                .map(|f| {
+                    // Built here, while the sensor data is still in memory.
+                    let proxy = Arc::new(AnalysisProxy::from_frame(&f));
+                    (Box::new(f), proxy, t.elapsed())
+                })
                 .map_err(|e| e.to_string());
             Job::Decoded(path, result)
         });
@@ -160,9 +169,10 @@ impl RawlabApp {
             match &job {
                 Job::Decoded(..) => self.opening = None,
                 Job::Exported(..) => self.exporting = None,
+                Job::Auto { .. } => self.auto_running = false,
             }
             match job {
-                Job::Decoded(path, Ok((frame, decode_time))) => match self.engine.load(&frame) {
+                Job::Decoded(path, Ok((frame, proxy, decode_time))) => match self.engine.load(&frame) {
                     Ok(image) => {
                         let (temp, tint) = as_shot_temp_tint(&frame);
                         self.status = format!(
@@ -175,6 +185,7 @@ impl RawlabApp {
                         self.photo = Some(Photo {
                             path,
                             frame: (*frame).into_metadata(),
+                            proxy,
                             image: Arc::new(image),
                             state: EditorState::new(temp, tint),
                             decode_time,
@@ -195,12 +206,22 @@ impl RawlabApp {
                     )
                 }
                 Job::Exported(Err(e)) => self.status = format!("Export failed: {e}"),
+                Job::Auto {
+                    path,
+                    revision,
+                    target,
+                    result,
+                } => {
+                    if let Some(p) = self.photo.as_mut().filter(|p| p.path == path) {
+                        p.state.apply_auto(revision, target, result);
+                    }
+                }
             }
         }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let (open, export, redo, undo) = ctx.input_mut(|i| {
+        let (open, export, redo, undo, auto_wb, auto) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             let cmd = Modifiers::COMMAND;
             (
@@ -209,8 +230,16 @@ impl RawlabApp {
                 // Redo first: egui matches Cmd+Z even when Shift is also held.
                 i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::Z)),
                 i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Z)),
+                // Auto white balance first, for the same reason.
+                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::U)),
+                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::U)),
             )
         });
+        if auto_wb {
+            self.start_auto(AutoTarget::WhiteBalance, ctx);
+        } else if auto {
+            self.start_auto(AutoTarget::Tone, ctx);
+        }
         if open {
             self.pick_and_open(ctx);
         }
@@ -224,6 +253,27 @@ impl RawlabApp {
                 p.state.undo();
             }
         }
+    }
+
+    /// Start an Auto request on a worker thread, unless one is already running.
+    fn start_auto(&mut self, target: AutoTarget, ctx: &egui::Context) {
+        let Some(photo) = &self.photo else { return };
+        if self.auto_running {
+            return;
+        }
+        self.auto_running = true;
+        let (path, revision) = (photo.path.clone(), photo.state.revision());
+        let (proxy, frame, recipe) = (
+            photo.proxy.clone(),
+            photo.frame.clone(),
+            photo.state.recipe().clone(),
+        );
+        self.jobs.spawn(ctx, move || Job::Auto {
+            path,
+            revision,
+            target,
+            result: run_auto(target, &proxy, &frame, &recipe),
+        });
     }
 
     fn pick_and_open(&mut self, ctx: &egui::Context) {
@@ -349,6 +399,9 @@ impl eframe::App for RawlabApp {
             && let Some(photo) = &self.photo
         {
             self.engine.prepare_guides(&photo.image);
+        }
+        if let Some(target) = panel_response.auto {
+            self.start_auto(target, &ctx);
         }
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
         if self.export_dialog && self.show_export_dialog(&ctx) {

@@ -58,6 +58,18 @@ impl EditorState {
         }
     }
 
+    /// As-shot white balance as temperature and tint.
+    pub(super) fn as_shot(&self) -> (f32, f32) {
+        self.as_shot
+    }
+
+    /// Replace the whole recipe as one undo step (Auto). Returns whether anything changed.
+    pub(super) fn replace(&mut self, next: EditRecipe) -> bool {
+        let rev = self.revision;
+        self.apply(next, true);
+        rev != self.revision
+    }
+
     pub fn is_as_shot(&self) -> bool {
         self.recipe.white_balance == WhiteBalance::AsShot
     }

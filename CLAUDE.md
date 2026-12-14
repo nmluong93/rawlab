@@ -46,13 +46,15 @@ crates/
                   their guide images
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
                   data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
+    src/auto/     Auto: analysis proxy built at decode, histogram tone solve (same tone
+                  function as the pipeline), vibrance/saturation, auto white balance
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
     src/          engine (public facade), image (per-photo upload), guides (local-control
                   guide images), pipelines (shaders, develop pass, preview pacing),
                   readback (export), uniforms (WGSL layouts), device
   rawlab-app    egui / eframe UI only
     src/          app (window shell), jobs (background work), state/ (testable logic:
-                  slider, editor, curve_edit, export_dialog, files), ui/ (panels and
+                  slider, editor, auto, curve_edit, export_dialog, files), ui/ (panels and
                   widgets)
 ```
 
