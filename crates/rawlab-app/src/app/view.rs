@@ -121,10 +121,12 @@ impl RawlabApp {
         self.engine.on_work_done(move || {
             *timing.lock().expect("timing lock") = Some(started.elapsed());
         });
+        // `render_view` always leaves `self.preview` filled: it creates the target when the slot
+        // is empty or the wrong size.
         let view = self
             .preview
             .as_ref()
-            .expect("rendered")
+            .expect("render_view fills the preview")
             .create_view(&Default::default());
         let mut r = self.renderer.write();
         match (recreated, self.preview_id) {
