@@ -197,3 +197,17 @@ Follow these in every change. A PR that breaks one says why in its description.
 cargo run --release -p rawlab-app            # open the app (binary: rawlab)
 cargo run --release -p rawlab-app -- <file>  # open a RAW directly
 ```
+
+## Packaging and releases (macOS)
+
+- `tools/macos/bundle.sh` builds `target/macos/rawlab.app` and `rawlab-<version>-arm64.dmg`
+  (ad-hoc signed; `--install` copies the app to /Applications). Bundle facts live in
+  `packaging/macos/` (Info.plist template, 1024 px icon).
+- `Casks/rawlab.rb` makes this repository a Homebrew tap. Its `version` must equal the
+  workspace version; `crates/rawlab-app/tests/packaging.rs` checks it.
+- `tools/release.sh X.Y.Z` bumps the version on a branch. Merging it to main runs
+  `.github/workflows/release.yml`, which publishes the GitHub Release. Updates come only from
+  `brew upgrade`; the app never checks for updates itself (offline rule).
+- User data (catalogs, settings) never lives inside the .app, because every update replaces
+  the whole bundle. Launched from Finder the working directory is `/`, so never resolve a
+  relative path.
