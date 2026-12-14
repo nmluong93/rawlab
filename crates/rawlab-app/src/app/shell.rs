@@ -127,6 +127,7 @@ impl RawlabApp {
                 Job::ThumbnailRendered(id, result) => self.thumbnail_rendered(id, result),
                 Job::RecipeSaved(id, ticket, result) => self.recipe_saved(id, ticket, result),
                 Job::Histogram(key, result) => self.histogram_counted(key, result),
+                Job::Straightened(generation, angle) => self.straightened(generation, angle),
             }
         }
     }
@@ -134,7 +135,10 @@ impl RawlabApp {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
         if self.module == Module::Develop && self.photo.is_some() && !typing {
-            self.view_shortcuts(ctx);
+            self.crop_shortcuts(ctx);
+            if !self.panel.crop.active {
+                self.view_shortcuts(ctx);
+            }
         }
         let (open, import, export, redo, undo, library, develop) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
@@ -287,11 +291,16 @@ impl RawlabApp {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     panel_response = develop_panel(
                         ui,
-                        self.photo.as_mut().map(|p| (&mut p.state, &p.frame.lens)),
+                        self.photo
+                            .as_mut()
+                            .map(|p| (&mut p.state, &p.frame.lens, p.frame.display_size())),
                         &mut self.panel,
                     );
                 });
             });
+        if panel_response.auto_straighten {
+            self.auto_straighten(ui.ctx());
+        }
         // Once per photo; the engine does nothing when the guides already exist.
         if panel_response.prepare_guides
             && let Some(photo) = &self.photo

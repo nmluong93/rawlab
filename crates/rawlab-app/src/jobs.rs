@@ -37,6 +37,8 @@ pub enum Job {
     RecipeSaved(PhotoId, u64, Result<bool, String>),
     /// A histogram counted on a small render of the developed photo.
     Histogram(HistogramKey, Result<Box<Histogram>, String>),
+    /// Auto straighten's angle for the photo of this generation, if it found one.
+    Straightened(u64, Option<f32>),
 }
 
 /// Spawns background jobs and collects their results.

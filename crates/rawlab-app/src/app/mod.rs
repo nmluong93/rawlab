@@ -5,10 +5,12 @@
 //! - `develop`: the open photo: decoding, the preview, export, thumbnails of edits.
 //! - `view`: the photo view: rendering the preview, zoom and pan, Before/After.
 //! - `histogram`: counting the Develop histogram in the background.
+//! - `crop`: the Crop & Straighten overlay, its keys and Auto straighten.
 //! - `library`: the catalog: import, the grid, opening and removing photos.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
 
+mod crop;
 mod develop;
 mod histogram;
 mod library;

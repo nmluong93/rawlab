@@ -6,7 +6,7 @@ use std::time::Instant;
 use rawlab_core::DevelopParams;
 
 use super::RawlabApp;
-use crate::state::{ViewLayout, Zoom, before_recipe, picture_point};
+use crate::state::{ViewLayout, ViewState, Zoom, before_recipe, canvas_recipe, picture_point};
 
 /// Everything a preview render depends on; the preview is redrawn only when it changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -15,6 +15,7 @@ pub(super) struct PreviewKey {
     layout: ViewLayout,
     before: bool,
     clipping: bool,
+    cropping: bool,
 }
 
 impl RawlabApp {
@@ -25,19 +26,31 @@ impl RawlabApp {
         };
         let ppp = ui.ctx().pixels_per_point();
         let area = ui.available_rect_before_wrap();
-        let params = if self.view.before {
+        let cropping = self.panel.crop.active;
+        let params = if cropping {
+            DevelopParams::resolve(&photo.frame, &canvas_recipe(photo.state.recipe()))
+        } else if self.view.before {
             DevelopParams::resolve(&photo.frame, &before_recipe(photo.state.recipe()))
         } else {
             photo.params()
         };
-        let layout = self
-            .view
-            .layout((area.width(), area.height()), ppp, params.output_size);
+        // The Crop tool always shows the whole straightened photo.
+        let view = if cropping {
+            ViewState {
+                zoom: Zoom::Fit,
+                before: false,
+                ..self.view
+            }
+        } else {
+            self.view
+        };
+        let layout = view.layout((area.width(), area.height()), ppp, params.output_size);
         let key = PreviewKey {
             revision: photo.state.revision(),
             layout,
-            before: self.view.before,
-            clipping: self.view.clipping,
+            before: view.before,
+            clipping: view.clipping,
+            cropping,
         };
         if self.rendered != Some(key) {
             self.render_preview(&params, &layout);
@@ -53,6 +66,10 @@ impl RawlabApp {
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        if cropping {
+            self.crop_overlay(ui, &response, rect);
+            return;
+        }
         if self.view.before {
             ui.painter().text(
                 rect.left_top() + egui::vec2(8.0, 8.0),

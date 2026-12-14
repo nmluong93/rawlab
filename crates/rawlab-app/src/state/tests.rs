@@ -682,3 +682,29 @@ mod library {
         assert_eq!(c.get(PhotoId(2)), None);
     }
 }
+
+#[test]
+fn crop_drag_is_one_undo_step_and_clamped() {
+    let mut st = state();
+    let c1 = rawlab_core::Crop {
+        left: 0.1,
+        ..Default::default()
+    };
+    let c2 = rawlab_core::Crop {
+        left: 0.2,
+        ..Default::default()
+    };
+    st.set_crop(c1, true);
+    st.set_crop(c2, false);
+    assert_eq!(st.recipe().crop, c2);
+    st.undo();
+    assert!(st.recipe().crop.is_identity());
+    st.set_crop(
+        rawlab_core::Crop {
+            angle: 90.0,
+            ..Default::default()
+        },
+        true,
+    );
+    assert_eq!(st.recipe().crop.angle, 45.0);
+}

@@ -2,6 +2,7 @@
 //!
 //! - `slider`: the Develop controls and the recipe field each one edits.
 //! - `editor`: the recipe being edited and its undo history.
+//! - `crop_edit`: the Crop & Straighten tool.
 //! - `curve_edit`: point curve editing.
 //! - `export_dialog`: export dialog choices and messages.
 //! - `files`: export naming, Open dialog formats, preview sizing.
@@ -11,6 +12,7 @@
 //! - `histogram`: when to count the Develop histogram.
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
 
+mod crop_edit;
 mod curve_edit;
 mod editor;
 mod export_dialog;
@@ -22,6 +24,9 @@ mod slider;
 mod thumb_cache;
 mod view;
 
+pub use crop_edit::{
+    Aspect, CropDrag, CropTool, Handle, apply_aspect, canvas_recipe, hit_handle, set_angle, thirds,
+};
 pub use curve_edit::{
     add_curve_point, curve_display, drag_move_begins_edit, move_curve_point, nearest_curve_point,
     remove_curve_point,

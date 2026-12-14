@@ -1,7 +1,7 @@
 //! The photo's recipe and its undo history. Every change goes through [`EditorState::apply`],
 //! which records undo steps (memento: whole recipe snapshots) and bumps the revision.
 
-use rawlab_core::{CurvePoint, EditRecipe, LensCorrection, ProfileLens, ToneCurve, WhiteBalance};
+use rawlab_core::{Crop, CurvePoint, EditRecipe, LensCorrection, ProfileLens, ToneCurve, WhiteBalance};
 
 use super::slider::{CurveChannel, Slider};
 
@@ -162,6 +162,13 @@ impl EditorState {
         let mut next = self.recipe.clone();
         next.lens = LensCorrection::default();
         self.apply(next, true);
+    }
+
+    /// Replace the crop and straighten angle. `begin_edit` as in [`EditorState::set`].
+    pub fn set_crop(&mut self, crop: Crop, begin_edit: bool) {
+        let mut next = self.recipe.clone();
+        next.crop = crop.clamped();
+        self.apply(next, begin_edit);
     }
 
     pub fn set_as_shot(&mut self) {

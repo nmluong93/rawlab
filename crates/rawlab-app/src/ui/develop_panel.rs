@@ -3,8 +3,9 @@
 
 use rawlab_core::PhotoLens;
 
-use crate::state::{CurveChannel, EditorState, HslChannel, Slider};
+use crate::state::{CropTool, CurveChannel, EditorState, HslChannel, Slider};
 
+use super::crop_panel::crop_section;
 use super::curve_editor::curve_editor;
 use super::lens_panel::lens_section;
 use super::slider_row::slider_row;
@@ -16,6 +17,8 @@ pub struct PanelState {
     curve_drag: Option<usize>,
     /// Maker chosen in the lens profile picker.
     lens_maker: Option<String>,
+    /// The Crop & Straighten tool.
+    pub crop: CropTool,
 }
 
 impl Default for PanelState {
@@ -25,6 +28,7 @@ impl Default for PanelState {
             hsl_channel: HslChannel::Hue,
             curve_drag: None,
             lens_maker: None,
+            crop: CropTool::default(),
         }
     }
 }
@@ -35,27 +39,32 @@ pub struct PanelResponse {
     /// The pointer reached a Texture, Clarity or Dehaze slider: build their guides now, so the
     /// first drag does not pay for them.
     pub prepare_guides: bool,
+    /// Auto straighten was pressed.
+    pub auto_straighten: bool,
 }
 
 impl PanelState {
     /// Forget choices tied to the previous photo.
     pub fn photo_changed(&mut self) {
         self.lens_maker = None;
+        self.crop.close();
     }
 }
 
 pub fn develop_panel(
     ui: &mut egui::Ui,
-    photo: Option<(&mut EditorState, &PhotoLens)>,
+    photo: Option<(&mut EditorState, &PhotoLens, (u32, u32))>,
     panel: &mut PanelState,
 ) -> PanelResponse {
     let mut response = PanelResponse::default();
     ui.heading("Develop");
     ui.add_space(4.0);
-    let Some((st, lens)) = photo else {
+    let Some((st, lens, display)) = photo else {
         ui.label("No photo open.");
         return response;
     };
+    response.auto_straighten = crop_section(ui, st, &mut panel.crop, display);
+    ui.separator();
 
     ui.horizontal(|ui| {
         ui.label("White balance:");

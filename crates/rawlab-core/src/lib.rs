@@ -12,6 +12,7 @@ pub mod histogram;
 pub mod lens;
 pub mod local;
 pub mod recipe;
+pub mod straighten;
 pub mod synthetic;
 
 pub use catalog::{Catalog, CatalogError, CatalogPhoto, PhotoId};
