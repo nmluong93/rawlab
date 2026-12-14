@@ -64,7 +64,8 @@ impl Pipelines {
         // export rendered next to concurrent previews once came back completely wrong.
         let uniform = Self::develop_uniform(image, params, &ViewOptions::default(), &target);
         let guides = image.guides_for(device, queue, self, params);
-        let binding = DevelopBinding::with_contents(device, self, &image.base, guides, &uniform);
+        let binding =
+            DevelopBinding::with_contents(device, self, &image.base, guides, &uniform, &params.masks.dabs);
         self.encode_pass(&mut encoder, &binding, &target);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),

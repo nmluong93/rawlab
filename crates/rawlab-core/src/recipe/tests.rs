@@ -279,3 +279,29 @@ fn inverted_or_tiny_crop_becomes_full_frame() {
     .clamped();
     assert!(nan.is_identity());
 }
+
+#[test]
+fn masks_default_to_none_and_round_trip() {
+    let old = EditRecipe::from_json(r#"{"process_version": 1, "exposure": 0.5}"#).unwrap();
+    assert!(old.masks.is_empty());
+    let r = EditRecipe {
+        masks: vec![Mask {
+            name: "Sky".into(),
+            shape: MaskShape::Radial {
+                centre: [0.4, 0.3],
+                radius: [0.2, 0.1],
+                angle: 15.0,
+                feather: 0.4,
+                invert: false,
+            },
+            amounts: LocalAmounts {
+                exposure: -0.5,
+                saturation: 20.0,
+                ..LocalAmounts::default()
+            },
+        }],
+        ..Default::default()
+    };
+    assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
+    assert_eq!(r.clamped(), r);
+}

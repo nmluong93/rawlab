@@ -21,10 +21,12 @@ pub enum SettingGroup {
     LensCorrections,
     /// Crop and straighten angle.
     Crop,
+    /// Local adjustments.
+    Masks,
 }
 
 impl SettingGroup {
-    pub const ALL: [SettingGroup; 8] = [
+    pub const ALL: [SettingGroup; 9] = [
         SettingGroup::WhiteBalance,
         SettingGroup::Tone,
         SettingGroup::Presence,
@@ -33,6 +35,7 @@ impl SettingGroup {
         SettingGroup::Detail,
         SettingGroup::LensCorrections,
         SettingGroup::Crop,
+        SettingGroup::Masks,
     ];
 
     /// Groups ticked by default: everything except those that belong to one photo's framing
@@ -40,7 +43,12 @@ impl SettingGroup {
     pub fn default_selection() -> Vec<SettingGroup> {
         Self::ALL
             .into_iter()
-            .filter(|g| !matches!(g, SettingGroup::Crop | SettingGroup::WhiteBalance))
+            .filter(|g| {
+                !matches!(
+                    g,
+                    SettingGroup::Crop | SettingGroup::WhiteBalance | SettingGroup::Masks
+                )
+            })
             .collect()
     }
 
@@ -54,6 +62,7 @@ impl SettingGroup {
             SettingGroup::Detail => "Detail",
             SettingGroup::LensCorrections => "Lens Corrections",
             SettingGroup::Crop => "Crop & Straighten",
+            SettingGroup::Masks => "Masks",
         }
     }
 }
@@ -88,6 +97,7 @@ pub fn copy_settings(from: &EditRecipe, onto: &EditRecipe, groups: &[SettingGrou
             }
             SettingGroup::LensCorrections => r.lens = from.lens.clone(),
             SettingGroup::Crop => r.crop = from.crop,
+            SettingGroup::Masks => r.masks = from.masks.clone(),
         }
     }
     r
@@ -146,7 +156,11 @@ mod tests {
     fn default_selection_leaves_out_crop_and_white_balance() {
         let d = SettingGroup::default_selection();
         assert!(!d.contains(&SettingGroup::Crop) && !d.contains(&SettingGroup::WhiteBalance));
-        assert_eq!(d.len(), SettingGroup::ALL.len() - 2);
+        assert!(
+            !d.contains(&SettingGroup::Masks),
+            "masks belong to one photo's content"
+        );
+        assert_eq!(d.len(), SettingGroup::ALL.len() - 3);
     }
 
     #[test]

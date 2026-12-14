@@ -129,7 +129,7 @@ fn new_controls_at_default_change_nothing() {
     let p = params(EditRecipe::default());
     assert!(!p.curve_on && !p.color_on);
     // With the stages forced on, neutral settings still give the same pixel.
-    let mut forced = p;
+    let mut forced = p.clone();
     forced.curve_on = true;
     forced.color_on = true;
     for cam in [[0.1, 0.2, 0.3], [0.5, 0.5, 0.5], [0.9, 0.4, 0.05]] {

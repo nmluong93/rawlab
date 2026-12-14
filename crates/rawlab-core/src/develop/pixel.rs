@@ -15,6 +15,7 @@ use super::detail::apply_detail;
 use super::geometry;
 use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
+use super::masks::{MaskSum, apply_masks};
 use super::params::DevelopParams;
 use super::tone::{TONE_GAMMA, tone_v1};
 use super::view::{ViewOptions, clip_overlay};
@@ -28,12 +29,19 @@ pub fn develop_pixel(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
 /// [`develop_pixel`] with the guide values for this pixel, used when Texture, Clarity or
 /// Dehaze is set.
 pub fn develop_pixel_local(cam: [f32; 3], ls: LocalSample, p: &DevelopParams) -> [f32; 3] {
-    develop_pixel_with_gain(cam, ls, 1.0, p)
+    develop_pixel_with_gain(cam, ls, 1.0, &MaskSum::default(), p)
 }
 
-/// [`develop_pixel_local`] with a brightness `gain` from lens vignetting correction. The gain
-/// scales like exposure, after the white balance clip, so clipped highlights stay neutral.
-fn develop_pixel_with_gain(cam: [f32; 3], ls: LocalSample, gain: f32, p: &DevelopParams) -> [f32; 3] {
+/// [`develop_pixel_local`] with a brightness `gain` from lens vignetting correction and the
+/// summed mask settings at this pixel. The gain scales like exposure, after the white balance
+/// clip, so clipped highlights stay neutral.
+fn develop_pixel_with_gain(
+    cam: [f32; 3],
+    ls: LocalSample,
+    gain: f32,
+    masks: &MaskSum,
+    p: &DevelopParams,
+) -> [f32; 3] {
     // White balance, then clip so saturated highlights stay neutral instead of turning pink.
     let wb = [
         (cam[0] * p.wb[0]).min(1.0),
@@ -43,6 +51,9 @@ fn develop_pixel_with_gain(cam: [f32; 3], ls: LocalSample, gain: f32, p: &Develo
     let mut rgb = color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0) * p.exposure_gain * gain);
     if p.local_on {
         rgb = apply_local(rgb, cam, ls, p);
+    }
+    if p.masks.on() {
+        rgb = apply_masks(rgb, masks);
     }
 
     let l =
@@ -144,7 +155,12 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
                     .as_ref()
                     .map(|(c, t)| local::sample_guides(c, t, guide_uv[0], guide_uv[1]))
                     .unwrap_or_default();
-                let mut out = develop_pixel_with_gain(px, ls, gain, &p);
+                let masks = if p.masks.on() {
+                    p.masks.sum_at(d)
+                } else {
+                    MaskSum::default()
+                };
+                let mut out = develop_pixel_with_gain(px, ls, gain, &masks, &p);
                 if view.show_clipping {
                     out = clip_overlay(out);
                 }

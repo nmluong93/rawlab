@@ -10,9 +10,10 @@ use super::detail::DetailParams;
 use super::geometry::{Affine, crop_output_size, crop_to_display};
 use super::lens::{LensParams, resolve_lens};
 use super::local_adjust::{CLARITY_STRENGTH, TEXTURE_STRENGTH};
+use super::masks::MaskParams;
 
 /// Recipe values resolved into the numbers the pipeline uses directly.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DevelopParams {
     /// Multipliers applied to camera RGB, scaled so the smallest is 1.
     pub wb: [f32; 3],
@@ -54,6 +55,8 @@ pub struct DevelopParams {
     pub geometry: Affine,
     /// Full-resolution size of the cropped picture, in pixels.
     pub output_size: (u32, u32),
+    /// Local adjustments.
+    pub masks: MaskParams,
 }
 
 impl DevelopParams {
@@ -105,6 +108,7 @@ impl DevelopParams {
             detail: DetailParams::resolve(&r.sharpening, &r.noise_reduction),
             geometry: crop_to_display(&r.crop, frame.display_size()),
             output_size: crop_output_size(&r.crop, frame.display_size()),
+            masks: MaskParams::resolve(&r.masks, frame.display_size()),
         }
     }
 }

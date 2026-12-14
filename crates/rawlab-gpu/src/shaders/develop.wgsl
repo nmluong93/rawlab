@@ -37,11 +37,19 @@ struct DevelopParams {
     lens_vignette: array<vec4<f32>, 16>,
     // Tone curve table: r, g, b, unused for 256 input levels
     curve: array<vec4<f32>, 256>,
+    // Masks: count, photo aspect (width / height), unused, unused
+    mask_info: vec4<f32>,
+    // Four rows per mask (rawlab_core::develop::MaskParams::rows): shape A; kind (0 linear,
+    // 1 radial, 2 brush), angle, feather, invert; exposure, contrast, temperature, tint;
+    // saturation, unused x3
+    masks: array<vec4<f32>, 32>,
 };
 
 @group(0) @binding(0) var base: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> P: DevelopParams;
+// Brush dabs, two rows each: (x, y, radius, feather), (flow, erase, unused, unused).
+@group(0) @binding(5) var<storage, read> dabs: array<vec4<f32>>;
 // Guides for Texture, Clarity and Dehaze (rawlab_core::local), in source orientation.
 @group(0) @binding(3) var clarity_guide: texture_2d<f32>;
 @group(0) @binding(4) var texture_guide: texture_2d<f32>;
@@ -401,6 +409,85 @@ fn clip_overlay(out: vec3<f32>) -> vec3<f32> {
     return out;
 }
 
+// Must match rawlab_core::develop::masks::soft_disc.
+fn soft_disc(dist: f32, radius: f32, feather: f32) -> f32 {
+    return 1.0 - smoothstep(1.0 - max(feather, 1e-3), 1.0, dist / radius);
+}
+
+// Must match rawlab_core::develop::mask_weight.
+fn mask_weight(i: u32, disp: vec2<f32>) -> f32 {
+    let a = P.masks[4u * i];
+    let b = P.masks[4u * i + 1u];
+    let aspect = vec2<f32>(P.mask_info.y, 1.0);
+    let q = disp * aspect;
+    if (b.x < 0.5) {
+        let s = a.xy * aspect;
+        let v = a.zw * aspect - s;
+        let len2 = dot(v, v);
+        if (len2 < 1e-10) {
+            return 0.0;
+        }
+        let t = dot(q - s, v) / len2;
+        return 1.0 - smoothstep(0.0, 1.0, t);
+    }
+    if (b.x < 1.5) {
+        let d = q - a.xy * aspect;
+        let sn = sin(b.y);
+        let cs = cos(b.y);
+        let local = vec2<f32>(d.x * cs + d.y * sn, -d.x * sn + d.y * cs);
+        let n = length(local / a.zw);
+        let w = soft_disc(n, 1.0, b.z);
+        if (b.w > 0.5) {
+            return 1.0 - w;
+        }
+        return w;
+    }
+    var w = 0.0;
+    let start = u32(a.x);
+    let count = u32(a.y);
+    for (var k = start; k < start + count; k++) {
+        let d0 = dabs[2u * k];
+        let d1 = dabs[2u * k + 1u];
+        let dist = length(q - d0.xy * aspect);
+        let paint = soft_disc(dist, d0.z, d0.w) * d1.x;
+        if (d1.y > 0.5) {
+            w = w * (1.0 - paint);
+        } else {
+            w = max(w, paint);
+        }
+    }
+    return w;
+}
+
+// Must match rawlab_core::develop::{MaskParams::sum_at, apply_masks}.
+fn apply_masks(rgb_in: vec3<f32>, disp: vec2<f32>) -> vec3<f32> {
+    var exposure = 0.0;
+    var contrast = 0.0;
+    var temperature = 0.0;
+    var tint = 0.0;
+    var saturation = 0.0;
+    let count = u32(P.mask_info.x);
+    for (var i = 0u; i < count; i++) {
+        let w = mask_weight(i, disp);
+        let c = P.masks[4u * i + 2u];
+        exposure += w * c.x;
+        contrast += w * c.y;
+        temperature += w * c.z;
+        tint += w * c.w;
+        saturation += w * P.masks[4u * i + 3u].x;
+    }
+    var c = rgb_in * vec3<f32>(exp2(0.5 * temperature), exp2(-0.25 * tint), exp2(-0.5 * temperature));
+    c = c * exp2(exposure);
+    let l = dot(c, LUMA);
+    if (l > 1e-6) {
+        let k = max(1.0 + 0.6 * contrast, 0.1);
+        let l2 = 0.18 * pow(l / 0.18, k);
+        c = c * (l2 / l);
+    }
+    let l3 = dot(c, LUMA);
+    return max(vec3<f32>(l3) + (c - vec3<f32>(l3)) * (1.0 + saturation), vec3<f32>(0.0));
+}
+
 @fragment
 fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     // Must match rawlab_core::develop::geometry::{apply, on_photo}.
@@ -443,6 +530,9 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     var rgb = max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0)) * P.tone_a.x * gain;
     if (P.local.w > 0.5) {
         rgb = apply_local(rgb, cam, guide_uv);
+    }
+    if (P.mask_info.x > 0.5) {
+        rgb = apply_masks(rgb, disp);
     }
 
     let l = dot(rgb, LUMA);

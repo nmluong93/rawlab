@@ -166,6 +166,10 @@ impl Pipelines {
         let binding = image.preview_binding(device, queue, self, params);
         let uniform = Self::develop_uniform(image, params, view, target);
         queue.write_buffer(&binding.uniform, 0, bytemuck::bytes_of(&uniform));
+        if !params.masks.dabs.is_empty() {
+            // `MaskParams` keeps at most MAX_DABS, which the buffer holds.
+            queue.write_buffer(&binding.dabs, 0, bytemuck::cast_slice(&params.masks.dabs));
+        }
         self.encode_pass(&mut encoder, binding, target);
         let mut in_flight = self.previews_in_flight.lock().unwrap_or_else(|e| e.into_inner());
         // Wait for the oldest previews before queuing another, so at most

@@ -6,7 +6,7 @@
 //! One module per stage, in pipeline order, each matching a block of `develop.wgsl`:
 //! `params` (recipe to numbers, dispatched on process version), `demosaic`, `detail` (noise reduction and sharpening), `lens` (distortion,
 //! chromatic aberration and vignetting), `local_adjust`
-//! (Texture, Clarity, Dehaze), `tone`, `color_adjust`, `geometry` (crop, straighten and the
+//! (Texture, Clarity, Dehaze), `masks` (local adjustments), `tone`, `color_adjust`, `geometry` (crop, straighten and the
 //! zoomed window), `view` (preview-only options: window, clipping overlay), `white_balance` (presets and
 //! the eyedropper), and `pixel` (the chain for one pixel and the full CPU render).
 
@@ -16,6 +16,7 @@ mod detail;
 pub mod geometry;
 mod lens;
 mod local_adjust;
+mod masks;
 mod params;
 mod pixel;
 mod tone;
@@ -27,6 +28,7 @@ pub use demosaic::{demosaic_bilinear, round_to_f16};
 pub use detail::{DetailParams, apply_detail};
 pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;
+pub use masks::{MaskParams, MaskSum, apply_masks, mask_weight};
 pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_view};
 pub use tone::tone_v1;

@@ -12,6 +12,7 @@ use rawlab_core::{
 use super::*;
 
 mod detail;
+mod masks;
 mod sample;
 mod view;
 use crate::device::Headless;

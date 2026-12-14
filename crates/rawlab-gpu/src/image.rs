@@ -1,5 +1,6 @@
 //! A photo on the GPU: the once-per-photo upload, demosaic and mip chain.
 
+use rawlab_core::recipe::MAX_DABS;
 use rawlab_core::{Orientation, RawFrame};
 use wgpu::util::DeviceExt;
 
@@ -30,8 +31,13 @@ pub struct GpuImage {
 /// Updated in place with `queue.write_buffer`, so a render allocates nothing on the GPU.
 pub(crate) struct DevelopBinding {
     pub(crate) uniform: wgpu::Buffer,
+    /// Brush dabs of the masks, [`DAB_ROWS`] 16-byte rows each, room for `MAX_DABS`.
+    pub(crate) dabs: wgpu::Buffer,
     pub(crate) bind: wgpu::BindGroup,
 }
+
+/// 16-byte rows per brush dab in the dab buffer.
+pub(crate) const DAB_ROWS: u64 = 2;
 
 impl DevelopBinding {
     pub(crate) fn new(
@@ -46,7 +52,13 @@ impl DevelopBinding {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self::from_buffer(device, pipelines, base, guides, uniform)
+        let dabs = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mask dabs"),
+            size: MAX_DABS as u64 * DAB_ROWS * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self::from_buffers(device, pipelines, base, guides, uniform, dabs)
     }
 
     /// A binding whose buffer already holds `contents`, with no staged write to wait for.
@@ -56,21 +68,30 @@ impl DevelopBinding {
         base: &wgpu::Texture,
         guides: &Guides,
         contents: &DevelopUniform,
+        dab_rows: &[[[f32; 4]; 2]],
     ) -> Self {
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("develop params (export)"),
             contents: bytemuck::bytes_of(contents),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        Self::from_buffer(device, pipelines, base, guides, uniform)
+        // A storage buffer may not be empty: one unused dab when there are none.
+        let empty = [[[0.0f32; 4]; 2]];
+        let dabs = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mask dabs (export)"),
+            contents: bytemuck::cast_slice(if dab_rows.is_empty() { &empty } else { dab_rows }),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        Self::from_buffers(device, pipelines, base, guides, uniform, dabs)
     }
 
-    fn from_buffer(
+    fn from_buffers(
         device: &wgpu::Device,
         pipelines: &Pipelines,
         base: &wgpu::Texture,
         guides: &Guides,
         uniform: wgpu::Buffer,
+        dabs: wgpu::Buffer,
     ) -> Self {
         let base_view = base.create_view(&Default::default());
         let clarity_view = guides.clarity.create_view(&Default::default());
@@ -99,9 +120,13 @@ impl DevelopBinding {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(&texture_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: dabs.as_entire_binding(),
+                },
             ],
         });
-        Self { uniform, bind }
+        Self { uniform, dabs, bind }
     }
 }
 

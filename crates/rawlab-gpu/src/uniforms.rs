@@ -4,6 +4,7 @@
 use rawlab_core::develop::LENS_TABLE;
 use rawlab_core::develop::geometry::Affine;
 use rawlab_core::develop::{SHADOW_CLIP_LEVEL, highlight_clip_level};
+use rawlab_core::recipe::MAX_MASKS;
 use rawlab_core::{DevelopParams, Orientation};
 
 #[repr(C)]
@@ -38,11 +39,13 @@ pub(crate) struct DevelopUniform {
     lens_remap: [[f32; 4]; LENS_TABLE],
     lens_vignette: [[f32; 4]; LENS_TABLE / 4],
     curve: [[f32; 4]; rawlab_core::curve::LUT_SIZE],
+    mask_info: [f32; 4],
+    masks: [[[f32; 4]; 4]; MAX_MASKS],
 }
 
 /// Size of `struct DevelopParams` in `shaders/develop.wgsl`, in 16-byte rows: wb 1, cam_to_rgb 3,
 /// rgb_to_out 3, orient 2, geom 2, detail 3, view 1, tone_a 1, tone_b 1, color 1, local 1, hsl 8, lens_info 1, lens_remap
-/// LENS_TABLE, lens_vignette LENS_TABLE / 4, curve LUT_SIZE. Change this together with both
+/// LENS_TABLE, lens_vignette LENS_TABLE / 4, curve LUT_SIZE, mask_info 1, masks 4 per mask. Change this together with both
 /// structs; a mismatch otherwise shows up only as wrong colors.
 const DEVELOP_UNIFORM_ROWS: usize = 1
     + 3
@@ -59,7 +62,11 @@ const DEVELOP_UNIFORM_ROWS: usize = 1
     + 1
     + LENS_TABLE
     + LENS_TABLE / 4
-    + rawlab_core::curve::LUT_SIZE;
+    + rawlab_core::curve::LUT_SIZE
+    + 1
+    + 4 * MAX_MASKS;
+/// The shader's mask array holds this many masks.
+const _: () = assert!(MAX_MASKS == 8);
 /// The shader indexes the lens tables with these sizes.
 const _: () = assert!(LENS_TABLE == 64);
 const _: () = assert!(std::mem::size_of::<DevelopUniform>() == 16 * DEVELOP_UNIFORM_ROWS);
@@ -117,6 +124,8 @@ impl DevelopUniform {
             lens_remap: p.lens.remap,
             lens_vignette: std::array::from_fn(|i| std::array::from_fn(|k| p.lens.vignette[4 * i + k])),
             curve: p.curve.map(|e| [e[0], e[1], e[2], 0.0]),
+            mask_info: [p.masks.rows.len().min(MAX_MASKS) as f32, p.masks.aspect, 0.0, 0.0],
+            masks: std::array::from_fn(|i| p.masks.rows.get(i).copied().unwrap_or_default()),
         }
     }
 }
