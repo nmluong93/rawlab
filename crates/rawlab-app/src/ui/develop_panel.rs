@@ -134,6 +134,24 @@ pub fn develop_panel(
                 slider_row(ui, st, s);
             }
         });
+    egui::CollapsingHeader::new("Detail")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Sharpening");
+                if ui.small_button("Reset").clicked() {
+                    st.reset_detail();
+                }
+            });
+            for s in Slider::SHARPENING {
+                slider_row(ui, st, s);
+            }
+            ui.label("Noise Reduction");
+            for s in Slider::NOISE_REDUCTION {
+                slider_row(ui, st, s);
+            }
+            ui.small("Zoom to 1:1 (Z) to judge sharpening and noise.");
+        });
     lens_section(ui, st, lens, &mut panel.lens_maker);
 
     ui.separator();

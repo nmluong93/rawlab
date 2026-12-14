@@ -10,6 +10,12 @@ struct DevelopParams {
     orient: array<vec4<f32>, 2>,
     // Output (u, v, 1) -> upright-photo uv (crop, straighten, zoomed window), two rows.
     geom: array<vec4<f32>, 2>,
+    // Detail: sharpen gain, radius (px), halo limit, masking 0..1
+    detail_a: vec4<f32>,
+    // Detail: luminance strength, luminance mix, luminance contrast, color strength
+    detail_b: vec4<f32>,
+    // Detail: color sigma, color tap spacing (px), flags (1 sharpen, 2 luminance, 4 color), unused
+    detail_c: vec4<f32>,
     // clipping overlay on (0/1), highlight clip level, shadow clip level, unused
     view: vec4<f32>,
     // exposure gain, contrast, highlights, shadows
@@ -291,6 +297,99 @@ fn srgb_encode(x: f32) -> f32 {
     return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
 }
 
+// Noise reduction and sharpening. Must match rawlab_core::develop::apply_detail.
+const D_LUMA = vec3<f32>(0.25, 0.5, 0.25);
+const D_MASK_EDGE: f32 = 0.3;
+const D_LUM_SIGMA: f32 = 0.08;
+const D_SPATIAL_SIGMA: f32 = 1.5;
+const D_EPS: f32 = 1e-4;
+
+fn d_at(uv: vec2<f32>, texel: vec2<f32>, dx: f32, dy: f32) -> vec3<f32> {
+    return textureSampleLevel(base, samp, uv + vec2<f32>(dx, dy) * texel, P.tone_b.z).rgb;
+}
+
+fn apply_detail(uv: vec2<f32>, cam: vec3<f32>) -> vec3<f32> {
+    let flags = u32(P.detail_c.z + 0.5);
+    let texel = exp2(P.tone_b.z) / vec2<f32>(textureDimensions(base, 0));
+    let centre = d_at(uv, texel, 0.0, 0.0);
+    let yc = dot(D_LUMA, centre);
+    var y = yc;
+    var chroma = vec3<f32>(0.0);
+    var has_chroma = false;
+
+    if ((flags & 2u) != 0u) {
+        let s = P.detail_b.x;
+        let sigma = max(s * s * D_LUM_SIGMA * sqrt(max(yc, 0.0) + 0.001), D_EPS);
+        var sum = 0.0;
+        var wsum = 0.0;
+        for (var j = -2; j <= 2; j++) {
+            for (var i = -2; i <= 2; i++) {
+                let t = dot(D_LUMA, d_at(uv, texel, f32(i), f32(j)));
+                let ds = f32(i * i + j * j) / (2.0 * D_SPATIAL_SIGMA * D_SPATIAL_SIGMA);
+                let dr = (t - yc) * (t - yc) / (2.0 * sigma * sigma);
+                let w = exp(-ds - dr);
+                sum += w * t;
+                wsum += w;
+            }
+        }
+        let smoothed = sum / wsum;
+        y = yc + (smoothed - yc) * P.detail_b.y;
+        y += (yc - smoothed) * P.detail_b.z * 0.5 * s;
+    }
+
+    if ((flags & 4u) != 0u && yc > D_EPS) {
+        let cc = centre / yc;
+        var sum = vec3<f32>(0.0);
+        var wsum = 0.0;
+        let spread = P.detail_c.y;
+        let cs = P.detail_c.x;
+        for (var j = -2; j <= 2; j++) {
+            for (var i = -2; i <= 2; i++) {
+                let t = d_at(uv, texel, f32(i) * spread, f32(j) * spread);
+                let ty = max(dot(D_LUMA, t), D_EPS);
+                let tc = t / ty;
+                let diff = dot(tc - cc, tc - cc);
+                let ds = f32(i * i + j * j) / (2.0 * D_SPATIAL_SIGMA * D_SPATIAL_SIGMA);
+                let w = exp(-ds - diff / (2.0 * cs * cs));
+                sum += w * tc;
+                wsum += w;
+            }
+        }
+        chroma = cc + (sum / wsum - cc) * P.detail_b.w;
+        has_chroma = true;
+    }
+
+    if ((flags & 1u) != 0u) {
+        let r = P.detail_a.y;
+        let l = dot(D_LUMA, d_at(uv, texel, -r, 0.0));
+        let rt = dot(D_LUMA, d_at(uv, texel, r, 0.0));
+        let u = dot(D_LUMA, d_at(uv, texel, 0.0, -r));
+        let dn = dot(D_LUMA, d_at(uv, texel, 0.0, r));
+        let diag = dot(D_LUMA, d_at(uv, texel, -r, -r)) + dot(D_LUMA, d_at(uv, texel, r, -r))
+            + dot(D_LUMA, d_at(uv, texel, -r, r)) + dot(D_LUMA, d_at(uv, texel, r, r));
+        let blur = (4.0 * yc + 2.0 * (l + rt + u + dn) + diag) / 16.0;
+        let limit = P.detail_a.z * (max(yc, 0.0) + 0.05);
+        let high = clamp(yc - blur, -limit, limit);
+        var mask = 1.0;
+        if (P.detail_a.w > 0.0) {
+            let edge = (abs(rt - l) + abs(dn - u)) / (max(yc, 0.0) + 0.05);
+            let m = P.detail_a.w * D_MASK_EDGE;
+            let t = clamp((edge - m * 0.5) / max(m - m * 0.5, 1e-6), 0.0, 1.0);
+            mask = t * t * (3.0 - 2.0 * t);
+        }
+        y += P.detail_a.x * high * mask;
+    }
+
+    y = max(y, 0.0);
+    if (has_chroma) {
+        return max(chroma * y, vec3<f32>(0.0));
+    }
+    if (yc > D_EPS) {
+        return max(cam * (y / yc), vec3<f32>(0.0));
+    }
+    return cam;
+}
+
 // Must match rawlab_core::develop::clip_overlay; the levels come from the uniform.
 fn clip_overlay(out: vec3<f32>) -> vec3<f32> {
     if (max(out.x, max(out.y, out.z)) >= P.view.y) {
@@ -335,6 +434,9 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         guide_uv = uv_g;
     } else {
         cam = textureSampleLevel(base, samp, src_uv, P.tone_b.z).rgb;
+    }
+    if (P.detail_c.z > 0.5) {
+        cam = apply_detail(guide_uv, cam);
     }
 
     let balanced = min(cam * P.wb.xyz, vec3<f32>(1.0));

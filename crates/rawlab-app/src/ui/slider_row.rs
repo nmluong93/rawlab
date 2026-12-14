@@ -9,12 +9,9 @@ pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> bool {
     ui.horizontal(|ui| {
         ui.add_sized([80.0, 18.0], egui::Label::new(s.label()));
         let mut slider = egui::Slider::new(&mut v, lo..=hi).step_by(s.step() as f64);
+        slider = slider.fixed_decimals(s.decimals());
         if s == Slider::Temperature {
-            slider = slider.logarithmic(true).suffix(" K").fixed_decimals(0);
-        } else if s == Slider::Exposure {
-            slider = slider.fixed_decimals(2);
-        } else {
-            slider = slider.fixed_decimals(0);
+            slider = slider.logarithmic(true).suffix(" K");
         }
         let resp = ui.add(slider);
         if resp.changed() {

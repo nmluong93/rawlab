@@ -25,6 +25,9 @@ pub(crate) struct DevelopUniform {
     rgb_to_out: [[f32; 4]; 3],
     orient: [[f32; 4]; 2],
     geom: [[f32; 4]; 2],
+    detail_a: [f32; 4],
+    detail_b: [f32; 4],
+    detail_c: [f32; 4],
     view: [f32; 4],
     tone_a: [f32; 4],
     tone_b: [f32; 4],
@@ -38,7 +41,7 @@ pub(crate) struct DevelopUniform {
 }
 
 /// Size of `struct DevelopParams` in `shaders/develop.wgsl`, in 16-byte rows: wb 1, cam_to_rgb 3,
-/// rgb_to_out 3, orient 2, geom 2, view 1, tone_a 1, tone_b 1, color 1, local 1, hsl 8, lens_info 1, lens_remap
+/// rgb_to_out 3, orient 2, geom 2, detail 3, view 1, tone_a 1, tone_b 1, color 1, local 1, hsl 8, lens_info 1, lens_remap
 /// LENS_TABLE, lens_vignette LENS_TABLE / 4, curve LUT_SIZE. Change this together with both
 /// structs; a mismatch otherwise shows up only as wrong colors.
 const DEVELOP_UNIFORM_ROWS: usize = 1
@@ -46,6 +49,7 @@ const DEVELOP_UNIFORM_ROWS: usize = 1
     + 3
     + 2
     + 2
+    + 3
     + 1
     + 1
     + 1
@@ -73,12 +77,21 @@ impl DevelopUniform {
         show_clipping: bool,
     ) -> Self {
         let o = orientation.display_to_source();
+        let d = &p.detail;
         Self {
             wb: [p.wb[0], p.wb[1], p.wb[2], 0.0],
             cam_to_rgb: rows(&p.cam_to_rgb),
             rgb_to_out: rows(&p.rgb_to_out),
             orient: [[o[0][0], o[0][1], o[0][2], 0.0], [o[1][0], o[1][1], o[1][2], 0.0]],
             geom: to_display.map(|r| [r[0], r[1], r[2], 0.0]),
+            detail_a: [d.sharpen_gain, d.radius, d.halo, d.masking],
+            detail_b: [d.luminance, d.luminance_mix, d.luminance_contrast, d.color],
+            detail_c: [
+                d.color_sigma,
+                d.color_spread,
+                (d.sharpen_on as u32 | (d.luminance_on as u32) << 1 | (d.color_on as u32) << 2) as f32,
+                0.0,
+            ],
             view: [
                 if show_clipping { 1.0 } else { 0.0 },
                 highlight_clip_level(),

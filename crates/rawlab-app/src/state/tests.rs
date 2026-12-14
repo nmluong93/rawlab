@@ -146,7 +146,7 @@ fn export_path_never_overwrites() {
 #[test]
 fn slider_lists_cover_every_control_once() {
     let all = Slider::every();
-    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 2 + 3);
+    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 2 + 3 + 4 + 6);
     for (i, a) in all.iter().enumerate() {
         assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
     }
@@ -707,4 +707,26 @@ fn crop_drag_is_one_undo_step_and_clamped() {
         true,
     );
     assert_eq!(st.recipe().crop.angle, 45.0);
+}
+
+#[test]
+fn detail_sliders_map_to_the_recipe_and_reset() {
+    use super::slider::DetailParam;
+    let mut st = state();
+    st.set(Slider::Detail(DetailParam::Amount), 70.0, true);
+    st.set(Slider::Detail(DetailParam::Radius), 9.0, true);
+    st.set(Slider::Detail(DetailParam::ColorSmoothness), 10.0, true);
+    let r = st.recipe();
+    assert_eq!(r.sharpening.amount, 70.0);
+    assert_eq!(r.sharpening.radius, 3.0, "clamped to the range");
+    assert_eq!(r.noise_reduction.color_smoothness, 10.0);
+    st.reset(Slider::Detail(DetailParam::Radius));
+    assert_eq!(st.recipe().sharpening.radius, 1.0);
+    st.reset_detail();
+    assert_eq!(st.recipe().sharpening, rawlab_core::Sharpening::default());
+    assert_eq!(
+        st.recipe().noise_reduction,
+        rawlab_core::NoiseReduction::default()
+    );
+    assert_eq!(Slider::Detail(DetailParam::Radius).decimals(), 1);
 }

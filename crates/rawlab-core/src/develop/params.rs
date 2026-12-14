@@ -6,6 +6,7 @@ use crate::decode::RawFrame;
 use crate::recipe::{EditRecipe, ProcessVersion, WhiteBalance};
 
 use super::color_adjust::{HSL_CENTERS_DEG, HSL_HUE_REACH};
+use super::detail::DetailParams;
 use super::geometry::{Affine, crop_output_size, crop_to_display};
 use super::lens::{LensParams, resolve_lens};
 use super::local_adjust::{CLARITY_STRENGTH, TEXTURE_STRENGTH};
@@ -47,6 +48,8 @@ pub struct DevelopParams {
     pub color_on: bool,
     /// Lens corrections: where each pixel reads the image, and a vignetting gain.
     pub lens: LensParams,
+    /// Sharpening and noise reduction.
+    pub detail: DetailParams,
     /// Output 0..1 to upright-photo 0..1: crop and straighten.
     pub geometry: Affine,
     /// Full-resolution size of the cropped picture, in pixels.
@@ -99,6 +102,7 @@ impl DevelopParams {
                 || r.saturation != 0.0
                 || r.hsl.iter().any(|b| *b != crate::recipe::HslBand::default()),
             lens: resolve_lens(frame, &r.lens),
+            detail: DetailParams::resolve(&r.sharpening, &r.noise_reduction),
             geometry: crop_to_display(&r.crop, frame.display_size()),
             output_size: crop_output_size(&r.crop, frame.display_size()),
         }

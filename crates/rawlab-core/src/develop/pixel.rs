@@ -11,6 +11,7 @@ use crate::local::{self, LocalSample};
 
 use super::color_adjust::adjust_color;
 use super::demosaic::demosaic_bilinear;
+use super::detail::apply_detail;
 use super::geometry;
 use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
@@ -131,6 +132,13 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
                     let sx = ((su * sw as f32) as u32).min(sw - 1);
                     let sy = ((sv * sh as f32) as u32).min(sh - 1);
                     (cam[(sy * sw + sx) as usize], [su, sv], 1.0)
+                };
+                let px = if p.detail.on() {
+                    let sample = |uv: [f32; 2]| std::array::from_fn(|c| sample_bilinear(&cam, sw, sh, uv, c));
+                    let texel = [1.0 / sw as f32, 1.0 / sh as f32];
+                    apply_detail(sample, guide_uv, texel, px, &p.detail)
+                } else {
+                    px
                 };
                 let ls = guides
                     .as_ref()

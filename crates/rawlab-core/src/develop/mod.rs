@@ -4,13 +4,14 @@
 //! specification: it is used in tests and as a fallback, and GPU output must match it.
 //!
 //! One module per stage, in pipeline order, each matching a block of `develop.wgsl`:
-//! `params` (recipe to numbers, dispatched on process version), `demosaic`, `lens` (distortion,
+//! `params` (recipe to numbers, dispatched on process version), `demosaic`, `detail` (noise reduction and sharpening), `lens` (distortion,
 //! chromatic aberration and vignetting), `local_adjust`
 //! (Texture, Clarity, Dehaze), `tone`, `color_adjust`, `geometry` (crop, straighten and the
 //! zoomed window), `view` (preview-only options: window, clipping overlay), and `pixel` (the chain for one pixel and the full CPU render).
 
 mod color_adjust;
 mod demosaic;
+mod detail;
 pub mod geometry;
 mod lens;
 mod local_adjust;
@@ -21,6 +22,7 @@ mod view;
 
 pub use color_adjust::{HSL_CENTERS_DEG, adjust_color, hsl_weights, sin_cos_small};
 pub use demosaic::{demosaic_bilinear, round_to_f16};
+pub use detail::{DetailParams, apply_detail};
 pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;
 pub use params::{DevelopParams, as_shot_temp_tint};

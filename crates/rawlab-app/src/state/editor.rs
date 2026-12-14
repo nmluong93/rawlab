@@ -164,6 +164,15 @@ impl EditorState {
         self.apply(next, true);
     }
 
+    /// Reset the Detail panel (sharpening and noise reduction).
+    pub fn reset_detail(&mut self) {
+        let mut next = self.recipe.clone();
+        let d = EditRecipe::default();
+        next.sharpening = d.sharpening;
+        next.noise_reduction = d.noise_reduction;
+        self.apply(next, true);
+    }
+
     /// Replace the crop and straighten angle. `begin_edit` as in [`EditorState::set`].
     pub fn set_crop(&mut self, crop: Crop, begin_edit: bool) {
         let mut next = self.recipe.clone();

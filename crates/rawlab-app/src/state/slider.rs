@@ -2,7 +2,7 @@
 //! which recipe field each one edits.
 
 use rawlab_core::recipe::{HSL_BANDS, limits};
-use rawlab_core::{CurvePoint, EditRecipe, LensCorrection, ToneCurve};
+use rawlab_core::{CurvePoint, EditRecipe, ToneCurve};
 
 /// A parametric tone curve control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +101,22 @@ pub enum Slider {
     /// Color mixer: range index into `HSL_BANDS`, and the property.
     Hsl(usize, HslChannel),
     Lens(LensParam),
+    Detail(DetailParam),
+}
+
+/// A Detail panel slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailParam {
+    Amount,
+    Radius,
+    Detail,
+    Masking,
+    Luminance,
+    LuminanceDetail,
+    LuminanceContrast,
+    Color,
+    ColorDetail,
+    ColorSmoothness,
 }
 
 /// A Lens Corrections slider.
@@ -171,6 +187,24 @@ impl Slider {
         Slider::Lens(LensParam::Midpoint),
     ];
 
+    /// Sharpening, in Lightroom's order.
+    pub const SHARPENING: [Slider; 4] = [
+        Slider::Detail(DetailParam::Amount),
+        Slider::Detail(DetailParam::Radius),
+        Slider::Detail(DetailParam::Detail),
+        Slider::Detail(DetailParam::Masking),
+    ];
+
+    /// Noise reduction, in Lightroom's order.
+    pub const NOISE_REDUCTION: [Slider; 6] = [
+        Slider::Detail(DetailParam::Luminance),
+        Slider::Detail(DetailParam::LuminanceDetail),
+        Slider::Detail(DetailParam::LuminanceContrast),
+        Slider::Detail(DetailParam::Color),
+        Slider::Detail(DetailParam::ColorDetail),
+        Slider::Detail(DetailParam::ColorSmoothness),
+    ];
+
     /// The color mixer sliders for one property, one per color range.
     pub fn hsl(channel: HslChannel) -> [Slider; 8] {
         std::array::from_fn(|i| Slider::Hsl(i, channel))
@@ -188,6 +222,8 @@ impl Slider {
         }
         v.extend(Self::LENS_PROFILE);
         v.extend(Self::LENS_MANUAL);
+        v.extend(Self::SHARPENING);
+        v.extend(Self::NOISE_REDUCTION);
         v
     }
 
@@ -221,6 +257,16 @@ impl Slider {
                 LensParam::ProfileVignetting | LensParam::Vignetting => "Vignetting",
                 LensParam::Midpoint => "Midpoint",
             },
+            Slider::Detail(p) => match p {
+                DetailParam::Amount => "Amount",
+                DetailParam::Radius => "Radius",
+                DetailParam::Detail | DetailParam::LuminanceDetail | DetailParam::ColorDetail => "Detail",
+                DetailParam::Masking => "Masking",
+                DetailParam::Luminance => "Luminance",
+                DetailParam::LuminanceContrast => "Contrast",
+                DetailParam::Color => "Color",
+                DetailParam::ColorSmoothness => "Smoothness",
+            },
         }
     }
 
@@ -234,6 +280,9 @@ impl Slider {
             ) => limits::SPLIT,
             Slider::Lens(LensParam::ProfileDistortion | LensParam::ProfileVignetting) => limits::LENS_AMOUNT,
             Slider::Lens(LensParam::Midpoint) => limits::MIDPOINT,
+            Slider::Detail(DetailParam::Amount) => limits::SHARPEN_AMOUNT,
+            Slider::Detail(DetailParam::Radius) => limits::SHARPEN_RADIUS,
+            Slider::Detail(_) => limits::PERCENT,
             _ => limits::TONE,
         }
     }
@@ -241,12 +290,10 @@ impl Slider {
     /// Value after a reset (double-click). White balance resets to As Shot separately.
     pub(super) fn default_value(self) -> f32 {
         let d = ToneCurve::default();
-        if let Slider::Lens(_) = self {
-            let defaults = EditRecipe {
-                lens: LensCorrection::default(),
-                ..Default::default()
-            };
-            return *self.field(&defaults).expect("lens sliders map to a field");
+        if let Slider::Lens(_) | Slider::Detail(_) = self {
+            return *self
+                .field(&EditRecipe::default())
+                .expect("lens and detail sliders map to a field");
         }
         match self {
             Slider::Curve(CurveParam::SplitShadows) => d.split_shadows,
@@ -261,7 +308,17 @@ impl Slider {
         match self {
             Slider::Temperature => 50.0,
             Slider::Exposure => 0.05,
+            Slider::Detail(DetailParam::Radius) => 0.1,
             _ => 1.0,
+        }
+    }
+
+    /// Decimals shown in the value box.
+    pub fn decimals(self) -> usize {
+        match self {
+            Slider::Exposure => 2,
+            Slider::Detail(DetailParam::Radius) => 1,
+            _ => 0,
         }
     }
 }
@@ -304,6 +361,18 @@ macro_rules! slider_field {
                 LensParam::Distortion => &$($m)? $r.lens.distortion,
                 LensParam::Vignetting => &$($m)? $r.lens.vignetting,
                 LensParam::Midpoint => &$($m)? $r.lens.vignette_midpoint,
+            }),
+            Slider::Detail(p) => Some(match p {
+                DetailParam::Amount => &$($m)? $r.sharpening.amount,
+                DetailParam::Radius => &$($m)? $r.sharpening.radius,
+                DetailParam::Detail => &$($m)? $r.sharpening.detail,
+                DetailParam::Masking => &$($m)? $r.sharpening.masking,
+                DetailParam::Luminance => &$($m)? $r.noise_reduction.luminance,
+                DetailParam::LuminanceDetail => &$($m)? $r.noise_reduction.luminance_detail,
+                DetailParam::LuminanceContrast => &$($m)? $r.noise_reduction.luminance_contrast,
+                DetailParam::Color => &$($m)? $r.noise_reduction.color,
+                DetailParam::ColorDetail => &$($m)? $r.noise_reduction.color_detail,
+                DetailParam::ColorSmoothness => &$($m)? $r.noise_reduction.color_smoothness,
             }),
         }
     };
