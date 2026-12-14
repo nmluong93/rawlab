@@ -180,6 +180,11 @@ fn decodes_sony_sample() {
     assert!(frame.width > 1000 && frame.height > 1000);
     assert!(frame.white > frame.black[0]);
     println!("{frame:?}");
+    let name = frame.lens.lens_model.as_deref();
+    assert!(
+        name.is_none_or(|n| n.chars().any(char::is_alphanumeric)),
+        "placeholder name {name:?}"
+    );
     if let Some(p) = &frame.lens.profile(None) {
         println!("lens profile: {p:?}");
         assert!(
