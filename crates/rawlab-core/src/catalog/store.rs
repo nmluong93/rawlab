@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::recipe::{EditRecipe, RecipeError};
 
@@ -69,6 +69,26 @@ pub struct Catalog {
 const PHOTO_COLUMNS: &str = "p.id, p.path, p.file_name, p.camera, p.lens, p.captured_at, \
      p.recipe IS NOT NULL, EXISTS (SELECT 1 FROM thumbnails t WHERE t.photo_id = p.id)";
 
+/// Switch the catalog to WAL, which lets readers and one writer work at once (the UI reads
+/// while an import writes). The switch needs the file to itself, and SQLite reports a clash
+/// with another connection opening it at that moment as busy without waiting, so retry
+/// briefly; once any connection has switched, the mode is stored in the file.
+fn enable_wal(conn: &Connection) -> Result<(), CatalogError> {
+    const ATTEMPTS: u64 = 50;
+    let mut attempt = 1;
+    loop {
+        match conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(())) {
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::DatabaseBusy && attempt < ATTEMPTS =>
+            {
+                std::thread::sleep(Duration::from_millis(10 * attempt.min(10)));
+                attempt += 1;
+            }
+            result => return Ok(result?),
+        }
+    }
+}
+
 impl Catalog {
     /// Open the catalog at `path`, creating it (and its folder) when it does not exist yet, and
     /// upgrading an older one.
@@ -80,11 +100,17 @@ impl Catalog {
         // First, so the pragmas below wait for a busy catalog instead of failing at once.
         conn.busy_timeout(Duration::from_secs(5))?;
         check_version(&conn)?;
-        // WAL lets readers and one writer work at once; the UI reads while import writes.
-        conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
+        enable_wal(&conn)?;
         // In WAL mode this is still safe against corruption, and commits skip an fsync each.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::setup(conn)
+    }
+
+    /// How long a statement waits for another connection's write to finish before it fails
+    /// as busy (5 s from [`Catalog::open`]). The UI shortens it so a save never stalls a frame
+    /// for long while an import writes; its autosave retries later instead.
+    pub fn set_busy_timeout(&self, wait: Duration) -> Result<(), CatalogError> {
+        Ok(self.conn.busy_timeout(wait)?)
     }
 
     /// A catalog that lives in memory only (tests).
@@ -192,6 +218,24 @@ impl Catalog {
             return Err(CatalogError::NotFound(id.0));
         }
         Ok(())
+    }
+
+    /// Save the photo's edits only if `current()` still holds once this connection has the
+    /// catalog's write lock; returns whether they were written. A background save checks
+    /// that no newer save of the same photo was started, so it cannot overwrite newer edits.
+    pub fn save_recipe_if(
+        &self,
+        id: PhotoId,
+        recipe: &EditRecipe,
+        current: impl FnOnce() -> bool,
+    ) -> Result<bool, CatalogError> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        if !current() {
+            return Ok(false);
+        }
+        self.save_recipe(id, recipe)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// The stored thumbnail (JPEG bytes), if there is one.

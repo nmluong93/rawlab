@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::*;
 use crate::RawFrame;
@@ -351,4 +352,70 @@ fn import_reports_a_path_the_catalog_cannot_store() {
     assert_eq!(report.added, 0);
     assert_eq!(report.failed.len(), 1);
     assert!(report.failed[0].1.contains("UTF-8"), "{}", report.failed[0].1);
+}
+
+#[test]
+fn many_connections_can_create_a_new_catalog_at_once() {
+    // First run: the UI and a worker may both open a catalog that does not exist yet. Each
+    // must see the finished schema rather than fail on the other's half-done migration.
+    let path = temp_dir("concurrent-create").join("catalog.db");
+    let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let (path, start) = (path.clone(), start.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                Catalog::open(&path).map(|c| c.photos().map(|p| p.len()))
+            })
+        })
+        .collect();
+    for handle in handles {
+        let opened = handle.join().expect("no panic");
+        assert!(matches!(opened, Ok(Ok(0))), "{opened:?}");
+    }
+}
+
+#[test]
+fn conditional_save_writes_only_while_current() {
+    let mut c = Catalog::open_in_memory().unwrap();
+    let (id, _) = c.add(&new_photo("/p/a.ARW", None), None).unwrap();
+    let newer = EditRecipe {
+        exposure: 2.0,
+        ..Default::default()
+    };
+    let older = EditRecipe {
+        exposure: 1.0,
+        ..Default::default()
+    };
+    assert!(c.save_recipe_if(id, &newer, || true).unwrap());
+    assert!(!c.save_recipe_if(id, &older, || false).unwrap());
+    assert_eq!(c.recipe(id).unwrap(), newer);
+    assert!(matches!(
+        c.save_recipe_if(PhotoId(99), &older, || true),
+        Err(CatalogError::NotFound(99))
+    ));
+}
+
+#[test]
+fn a_short_busy_timeout_fails_fast_while_another_connection_writes() {
+    let path = temp_dir("short-busy").join("catalog.db");
+    let mut writer = Catalog::open(&path).unwrap();
+    let (id, _) = writer.add(&new_photo("/p/a.ARW", None), None).unwrap();
+    let ui = Catalog::open(&path).unwrap();
+    ui.set_busy_timeout(Duration::from_millis(20)).unwrap();
+    let edits = EditRecipe {
+        exposure: 1.0,
+        ..Default::default()
+    };
+    // The writer holds the write lock while its check runs; the UI's save meanwhile must give
+    // up quickly instead of waiting out the default 5 s.
+    let saved = writer.save_recipe_if(id, &EditRecipe::default(), || {
+        let started = std::time::Instant::now();
+        assert!(ui.save_recipe(id, &edits).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        true
+    });
+    assert!(saved.unwrap());
+    ui.save_recipe(id, &edits).unwrap();
+    assert_eq!(writer.recipe(id).unwrap(), edits);
 }

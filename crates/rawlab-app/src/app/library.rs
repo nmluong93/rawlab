@@ -8,7 +8,9 @@ use rawlab_core::{Catalog, EditRecipe, PhotoId};
 
 use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
-use crate::state::{Module, default_catalog_path, import_status, open_dialog_extensions};
+use crate::state::{
+    Module, UI_CATALOG_BUSY_WAIT, default_catalog_path, import_status, open_dialog_extensions,
+};
 use crate::ui::{LibraryAction, confirm_remove, library_grid, photo_info};
 
 impl RawlabApp {
@@ -21,6 +23,9 @@ impl RawlabApp {
         };
         match Catalog::open(&path) {
             Ok(catalog) => {
+                if let Err(e) = catalog.set_busy_timeout(UI_CATALOG_BUSY_WAIT) {
+                    log::warn!("could not shorten the catalog's busy wait: {e}");
+                }
                 self.catalog = Some(catalog);
                 self.refresh_library();
                 self.status = if self.library.photos().is_empty() {
@@ -251,7 +256,7 @@ impl RawlabApp {
         if self.photo.as_ref().is_some_and(|p| p.id == Some(id)) {
             self.photo = None;
         }
-        self.pending_saves.remove(&id);
+        self.pending_saves.forget(id);
         match catalog.remove(id) {
             Ok(()) => self.status = "Removed from the catalog; the original file was not touched.".into(),
             Err(e) => self.status = format!("Could not remove the photo: {e}"),

@@ -10,6 +10,8 @@ use rawlab_core::{EditRecipe, Histogram, PhotoId, RawFrame};
 
 use crate::state::HistogramKey;
 
+use crate::state::ThumbLoad;
+
 /// A photo to open in Develop: its original, its catalog entry (none when the catalog could not
 /// be opened) and the edits to start from.
 pub struct OpenRequest {
@@ -29,12 +31,12 @@ pub enum Job {
         result: Result<ImportReport, String>,
     },
     /// Decoded grid thumbnails; `None` for one that could not be read.
-    Thumbnails(Vec<(PhotoId, Option<Thumbnail>)>),
+    Thumbnails(Vec<(ThumbLoad, Option<Thumbnail>)>),
     /// A thumbnail rendered from the developed photo, as JPEG bytes for the catalog.
     ThumbnailRendered(PhotoId, Result<Vec<u8>, String>),
     /// Edits saved by a worker after the catalog was busy, with the hand-off's ticket;
-    /// `Ok(edited)` on success.
-    RecipeSaved(PhotoId, u64, Result<bool, String>),
+    /// `Ok(Some(edited))` on success, `Ok(None)` when a newer save of the photo overtook it.
+    RecipeSaved(PhotoId, u64, Result<Option<bool>, String>),
     /// A histogram counted on a small render of the developed photo.
     Histogram(HistogramKey, Result<Box<Histogram>, String>),
     /// Auto straighten's angle for the photo of this generation, if it found one.

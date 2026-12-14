@@ -8,6 +8,7 @@
 //! - `export_dialog`: export dialog choices and messages.
 //! - `files`: export naming, Open dialog formats, preview sizing.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
+//! - `pending_saves`: edits handed to save workers that have not reported yet.
 //! - `thumb_cache`: which grid thumbnails are loaded.
 //! - `view`: zoom, Before/After and the clipping overlay of the photo view.
 //! - `histogram`: when to count the Develop histogram.
@@ -21,6 +22,7 @@ mod files;
 mod histogram;
 mod lens;
 mod library;
+mod pending_saves;
 mod shortcuts;
 mod slider;
 mod thumb_cache;
@@ -41,12 +43,13 @@ pub use files::{default_export_path, open_dialog_extensions};
 pub use histogram::{HistogramKey, HistogramRequests};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
-    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, default_catalog_path, grid_columns,
-    import_status,
+    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, default_catalog_path,
+    grid_columns, import_status,
 };
+pub use pending_saves::{PendingSaves, SaveTicket};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use slider::{CurveChannel, HslChannel, Slider};
-pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache};
+pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
 pub use view::{ViewLayout, ViewState, Zoom, before_recipe, picture_point};
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! [`MIGRATIONS`] moves a catalog up by one, so older catalogs are upgraded in place and a
 //! catalog from a newer build is refused instead of being damaged.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use super::CatalogError;
 
@@ -46,12 +46,18 @@ pub(super) fn check_version(conn: &Connection) -> Result<u32, CatalogError> {
 }
 
 /// Bring `conn` up to [`SCHEMA_VERSION`], in one transaction.
+///
+/// The transaction takes the write lock up front and reads the version again inside it, so
+/// two connections opening a new catalog at once never both run the same migration.
 pub(super) fn migrate(conn: &mut Connection) -> Result<(), CatalogError> {
-    let version = check_version(conn)?;
+    if check_version(conn)? == SCHEMA_VERSION {
+        return Ok(());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version = check_version(&tx)?;
     if version == SCHEMA_VERSION {
         return Ok(());
     }
-    let tx = conn.transaction()?;
     for step in &MIGRATIONS[version as usize..] {
         tx.execute_batch(step)?;
     }
