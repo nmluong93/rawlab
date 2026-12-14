@@ -1,5 +1,6 @@
 //! Editor state and UI logic that does not draw anything, so it can be unit tested.
 //!
+//! - `settings_copy`: Copy / Paste, Sync and preset dialogs.
 //! - `shortcuts`: the list of keyboard shortcuts.
 //! - `slider`: the Develop controls and the recipe field each one edits.
 //! - `editor`: the recipe being edited and its undo history.
@@ -23,6 +24,7 @@ mod histogram;
 mod lens;
 mod library;
 mod pending_saves;
+mod settings_copy;
 mod shortcuts;
 mod slider;
 mod thumb_cache;
@@ -47,6 +49,7 @@ pub use library::{
     grid_columns, import_status,
 };
 pub use pending_saves::{PendingSaves, SaveTicket};
+pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use slider::{CurveChannel, HslChannel, Slider};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};

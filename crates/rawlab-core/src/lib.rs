@@ -11,6 +11,7 @@ pub mod export;
 pub mod histogram;
 pub mod lens;
 pub mod local;
+pub mod presets;
 pub mod recipe;
 pub mod straighten;
 pub mod synthetic;
@@ -22,5 +23,5 @@ pub use histogram::Histogram;
 pub use lens::{LensProfile, PhotoLens, ProfileSource};
 pub use recipe::{
     Crop, CurvePoint, EditRecipe, HslBand, LensCorrection, NoiseReduction, ProcessVersion, ProfileLens,
-    RecipeError, Sharpening, ToneCurve, WhiteBalance,
+    RecipeError, SettingGroup, Sharpening, ToneCurve, WhiteBalance, copy_settings,
 };

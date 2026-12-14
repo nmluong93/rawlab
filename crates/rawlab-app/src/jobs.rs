@@ -41,6 +41,8 @@ pub enum Job {
     Histogram(HistogramKey, Result<Box<Histogram>, String>),
     /// Auto straighten's angle for the photo of this generation, if it found one.
     Straightened(u64, Option<f32>),
+    /// Sync finished: photos written (with whether they now have edits), and failures.
+    Synced(Vec<(PhotoId, bool)>, Vec<String>),
 }
 
 /// Spawns background jobs and collects their results.

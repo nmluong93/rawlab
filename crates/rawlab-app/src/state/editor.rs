@@ -110,6 +110,11 @@ impl EditorState {
         self.apply(next, true);
     }
 
+    /// Replace the whole recipe (paste, preset) as one undo step.
+    pub fn apply_recipe(&mut self, next: EditRecipe) {
+        self.apply(next, true);
+    }
+
     /// Move a slider by `steps` of its fine step (arrow keys over a slider; Shift gives 10).
     pub fn nudge(&mut self, s: Slider, steps: f32) {
         self.set(s, self.value(s) + steps * s.step(), true);

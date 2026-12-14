@@ -9,6 +9,7 @@
 //! - `keys`: keyboard shortcuts.
 //! - `library`: the catalog: import, the grid, opening and removing photos.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
+//! - `settings`: Copy / Paste, Sync and presets.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
 
 mod crop;
@@ -17,6 +18,7 @@ mod histogram;
 mod keys;
 mod library;
 mod save;
+mod settings;
 mod shell;
 mod thumbnails;
 mod view;

@@ -7,16 +7,19 @@ use std::time::Duration;
 
 use rawlab_core::Catalog;
 use rawlab_core::export::JpegSettings;
+use rawlab_core::presets::Preset;
 use rawlab_gpu::Engine;
 
 use super::develop::Photo;
 use super::view::PreviewKey;
 use crate::jobs::{Job, Jobs};
 use crate::state::{
-    HistogramRequests, LibraryState, Module, THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open,
+    CopiedSettings, GroupChoice, HistogramRequests, LibraryState, Module, SettingsDialog,
+    THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open,
 };
 use crate::ui::{
-    PanelResponse, PanelState, develop_panel, filmstrip, histogram_view, shortcuts_window, view_bar,
+    PanelResponse, PanelState, develop_panel, filmstrip, histogram_view, presets_section, shortcuts_window,
+    view_bar,
 };
 
 pub struct RawlabApp {
@@ -35,6 +38,12 @@ pub struct RawlabApp {
     /// The Develop histogram of the current photo, once counted.
     pub(super) histogram: Option<rawlab_core::Histogram>,
     pub(super) histogram_requests: HistogramRequests,
+    /// Settings copied with Cmd+Shift+C, and the groups ticked last time.
+    pub(super) copied: Option<CopiedSettings>,
+    pub(super) copy_groups: GroupChoice,
+    pub(super) settings_dialog: Option<SettingsDialog>,
+    pub(super) presets: Vec<Preset>,
+    pub(super) syncing: Option<String>,
     /// The keyboard shortcuts window is open.
     pub(super) show_shortcuts: bool,
     /// Time from submitting a render until the GPU finished it.
@@ -85,6 +94,11 @@ impl RawlabApp {
             histogram: None,
             histogram_requests: HistogramRequests::default(),
             show_shortcuts: false,
+            copied: None,
+            copy_groups: GroupChoice::default(),
+            settings_dialog: None,
+            presets: Vec::new(),
+            syncing: None,
             last_render: Arc::new(Mutex::new(None)),
             jobs: Jobs::new(),
             opening: None,
@@ -103,6 +117,7 @@ impl RawlabApp {
             pending_saves: Default::default(),
         };
         app.open_catalog();
+        app.reload_presets();
         if let Some(path) = initial_file {
             app.import(vec![path], true, &cc.egui_ctx);
         }
@@ -130,6 +145,7 @@ impl RawlabApp {
                 Job::RecipeSaved(id, ticket, result) => self.recipe_saved(id, ticket, result),
                 Job::Histogram(key, result) => self.histogram_counted(key, result),
                 Job::Straightened(generation, angle) => self.straightened(generation, angle),
+                Job::Synced(done, failed) => self.synced(done, failed),
             }
         }
     }
@@ -179,7 +195,18 @@ impl RawlabApp {
             {
                 self.show_shortcuts = true;
             }
-            for b in [&self.importing, &self.opening, &self.exporting]
+            if self.module == Module::Library {
+                let n = self.library.selection().len();
+                let can_sync = self.copied.is_some() && n > 0 && self.syncing.is_none();
+                if ui
+                    .add_enabled(can_sync, egui::Button::new(format!("Sync settings ({n})")))
+                    .on_hover_text("Paste the copied settings onto the selected photos (Cmd+Shift+V)")
+                    .clicked()
+                {
+                    self.sync_selection(ctx);
+                }
+            }
+            for b in [&self.importing, &self.opening, &self.exporting, &self.syncing]
                 .into_iter()
                 .flatten()
             {
@@ -218,12 +245,14 @@ impl RawlabApp {
     fn develop_module(&mut self, ui: &mut egui::Ui) {
         self.update_histogram(ui.ctx());
         let mut panel_response = PanelResponse::default();
+        let mut preset_action = None;
         egui::Panel::right("develop")
             .resizable(true)
             .default_size(320.0)
             .show(ui, |ui| {
                 histogram_view(ui, self.histogram.as_ref(), &mut self.view.clipping);
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    preset_action = presets_section(ui, &self.presets);
                     panel_response = develop_panel(
                         ui,
                         self.photo
@@ -233,6 +262,9 @@ impl RawlabApp {
                     );
                 });
             });
+        if let Some(a) = preset_action {
+            self.preset_action(a);
+        }
         if panel_response.auto_straighten {
             self.auto_straighten(ui.ctx());
         }
@@ -273,6 +305,7 @@ impl eframe::App for RawlabApp {
             Module::Develop => self.develop_module(ui),
         }
         shortcuts_window(&ctx, &mut self.show_shortcuts);
+        self.show_settings_dialog(&ctx);
         if self.export_dialog && self.show_export_dialog(&ctx) {
             let started = self.export(&ctx);
             self.export_dialog = dialog_stays_open(self.export_dialog, started);

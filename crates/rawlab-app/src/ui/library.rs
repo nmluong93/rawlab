@@ -9,6 +9,12 @@ use crate::state::{GRID_CELL, LibraryState, ThumbCache, grid_columns};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryAction {
     Select(PhotoId),
+    /// Cmd+click: add to or take out of the selection.
+    Toggle(PhotoId),
+    /// Shift+click: select the range up to this photo.
+    Extend(PhotoId),
+    /// Cmd+A.
+    SelectAll,
     Open(PhotoId),
     Remove(PhotoId),
 }
@@ -44,7 +50,7 @@ pub fn library_grid(
                 ui.horizontal(|ui| {
                     for photo in photos.iter().skip(row * columns).take(columns) {
                         let missing = library.is_missing(photo.id);
-                        let selected = library.selected() == Some(photo.id);
+                        let selected = library.is_selected(photo.id);
                         if let Some(a) = cell(ui, photo, selected, missing, thumbs, &mut out.want_thumbs) {
                             out.action = Some(a);
                         }
@@ -60,6 +66,14 @@ fn keyboard(ui: &egui::Ui, library: &LibraryState, columns: usize) -> Option<Lib
         return None;
     }
     let selected = library.selected();
+    if ui.input_mut(|i| {
+        i.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            egui::Key::A,
+        ))
+    }) {
+        return Some(LibraryAction::SelectAll);
+    }
     let step = ui.input(|i| {
         use egui::Key;
         let cols = columns as isize;
@@ -151,7 +165,14 @@ fn cell(
 
     let mut action = None;
     if response.clicked() {
-        action = Some(LibraryAction::Select(photo.id));
+        let m = ui.input(|i| i.modifiers);
+        action = Some(if m.command {
+            LibraryAction::Toggle(photo.id)
+        } else if m.shift {
+            LibraryAction::Extend(photo.id)
+        } else {
+            LibraryAction::Select(photo.id)
+        });
     }
     if response.double_clicked() {
         action = Some(LibraryAction::Open(photo.id));

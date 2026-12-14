@@ -779,3 +779,85 @@ fn panel_reset_is_one_undo_step_and_touches_only_its_group() {
     assert_eq!(st.value(Slider::Exposure), 1.0);
     assert!(!st.is_as_shot());
 }
+
+// Multiple selection in the Library (Sync, batch export, ratings).
+
+mod selection {
+    use std::path::PathBuf;
+
+    use rawlab_core::{CatalogPhoto, PhotoId};
+
+    use super::super::*;
+
+    fn library(n: i64) -> LibraryState {
+        let photos = (1..=n)
+            .map(|id| CatalogPhoto {
+                id: PhotoId(id),
+                path: PathBuf::from(format!("/p/{id}.arw")),
+                file_name: format!("{id}.arw"),
+                camera: None,
+                lens: None,
+                captured: None,
+                edited: false,
+                has_thumbnail: false,
+            })
+            .collect();
+        let mut l = LibraryState::default();
+        l.set_photos(photos, |_| true);
+        l
+    }
+
+    #[test]
+    fn plain_select_replaces_the_selection() {
+        let mut l = library(4);
+        l.select(Some(PhotoId(1)));
+        l.toggle(PhotoId(3));
+        l.select(Some(PhotoId(2)));
+        assert_eq!(l.selection(), &[PhotoId(2)]);
+        l.select(None);
+        assert!(l.selection().is_empty());
+    }
+
+    #[test]
+    fn cmd_click_adds_and_removes() {
+        let mut l = library(4);
+        l.select(Some(PhotoId(1)));
+        l.toggle(PhotoId(3));
+        assert_eq!(l.selection(), &[PhotoId(1), PhotoId(3)]);
+        assert_eq!(l.selected(), Some(PhotoId(3)));
+        l.toggle(PhotoId(3));
+        assert_eq!(l.selection(), &[PhotoId(1)]);
+        assert_eq!(l.selected(), Some(PhotoId(1)));
+        l.toggle(PhotoId(99));
+        assert_eq!(l.selection(), &[PhotoId(1)]);
+    }
+
+    #[test]
+    fn shift_click_selects_a_range_either_way() {
+        let mut l = library(5);
+        l.select(Some(PhotoId(4)));
+        l.extend_to(PhotoId(2));
+        assert_eq!(l.selection(), &[PhotoId(2), PhotoId(3), PhotoId(4)]);
+        assert_eq!(l.selected(), Some(PhotoId(2)));
+        let mut l = library(5);
+        l.extend_to(PhotoId(2));
+        assert_eq!(l.selection(), &[PhotoId(2)], "nothing active: just that photo");
+    }
+
+    #[test]
+    fn select_all_and_refresh_drop_removed_photos() {
+        let mut l = library(3);
+        l.select_all();
+        assert_eq!(l.selection().len(), 3);
+        assert_eq!(l.selected(), Some(PhotoId(1)));
+        let keep: Vec<_> = l
+            .photos()
+            .iter()
+            .filter(|p| p.id != PhotoId(2))
+            .cloned()
+            .collect();
+        l.set_photos(keep, |_| true);
+        assert_eq!(l.selection(), &[PhotoId(1), PhotoId(3)]);
+        assert!(l.is_selected(PhotoId(3)) && !l.is_selected(PhotoId(2)));
+    }
+}

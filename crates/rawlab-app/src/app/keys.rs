@@ -7,6 +7,10 @@ use crate::state::Module;
 impl RawlabApp {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
+        if self.settings_dialog.is_some() {
+            return;
+        }
+        self.settings_shortcuts(ctx);
         if self.module == Module::Develop && self.photo.is_some() && !typing {
             self.crop_shortcuts(ctx);
             if !self.panel.crop.active {

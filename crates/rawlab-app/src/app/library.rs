@@ -228,6 +228,9 @@ impl RawlabApp {
             self.load_thumbnails(&out.want_thumbs, ctx);
             match out.action {
                 Some(LibraryAction::Select(id)) => self.library.select(Some(id)),
+                Some(LibraryAction::Toggle(id)) => self.library.toggle(id),
+                Some(LibraryAction::Extend(id)) => self.library.extend_to(id),
+                Some(LibraryAction::SelectAll) => self.library.select_all(),
                 Some(LibraryAction::Open(id)) => self.open_photo(id, ctx),
                 Some(LibraryAction::Remove(id)) => self.confirm_remove = Some(id),
                 None => {}

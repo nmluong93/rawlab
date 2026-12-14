@@ -4,17 +4,20 @@
 //! - `panels`: white balance, tone curve, color mixer and lens corrections.
 //! - `crop`: crop rectangle and straighten angle.
 //! - `detail`: sharpening and noise reduction.
+//! - `groups`: groups of settings for Copy / Paste, Sync and presets.
 //! - `edit`: [`EditRecipe`] itself, slider limits, clamping and JSON.
 
 mod crop;
 mod detail;
 mod edit;
+mod groups;
 mod panels;
 mod version;
 
 pub use crop::{Crop, MIN_CROP_SIDE};
 pub use detail::{NoiseReduction, Sharpening};
 pub use edit::{EditRecipe, RecipeError, limits};
+pub use groups::{SettingGroup, copy_settings};
 pub use panels::{CurvePoint, HSL_BANDS, HslBand, LensCorrection, ProfileLens, ToneCurve, WhiteBalance};
 pub use version::{CURRENT_PROCESS_VERSION, ProcessVersion};
 

@@ -29,7 +29,10 @@ pub fn default_catalog_path(home: &Path) -> PathBuf {
 pub struct LibraryState {
     photos: Vec<CatalogPhoto>,
     missing: HashSet<PhotoId>,
+    /// The active photo (shown in the info panel, opened by Enter).
     selected: Option<PhotoId>,
+    /// Every selected photo, the active one included, in the order they were picked.
+    selection: Vec<PhotoId>,
 }
 
 impl LibraryState {
@@ -42,6 +45,8 @@ impl LibraryState {
         if self.selected.is_some_and(|id| self.photo(id).is_none()) {
             self.selected = None;
         }
+        let listed: HashSet<PhotoId> = self.photos.iter().map(|p| p.id).collect();
+        self.selection.retain(|id| listed.contains(id));
     }
 
     pub fn photos(&self) -> &[CatalogPhoto] {
@@ -66,8 +71,54 @@ impl LibraryState {
         self.selected
     }
 
+    /// Select one photo alone (a plain click).
     pub fn select(&mut self, id: Option<PhotoId>) {
         self.selected = id.filter(|id| self.photo(*id).is_some());
+        self.selection = self.selected.into_iter().collect();
+    }
+
+    /// Every selected photo, in the order picked; the active one is among them.
+    pub fn selection(&self) -> &[PhotoId] {
+        &self.selection
+    }
+
+    pub fn is_selected(&self, id: PhotoId) -> bool {
+        self.selection.contains(&id)
+    }
+
+    /// Cmd+click: add a photo to the selection, or take it out. The photo added becomes the
+    /// active one; taking out the active one makes the last picked active.
+    pub fn toggle(&mut self, id: PhotoId) {
+        if self.photo(id).is_none() {
+            return;
+        }
+        if let Some(i) = self.selection.iter().position(|&s| s == id) {
+            self.selection.remove(i);
+            if self.selected == Some(id) {
+                self.selected = self.selection.last().copied();
+            }
+        } else {
+            self.selection.push(id);
+            self.selected = Some(id);
+        }
+    }
+
+    /// Shift+click: select every photo from the active one to `id` in grid order.
+    pub fn extend_to(&mut self, id: PhotoId) {
+        let pos = |x: PhotoId| self.photos.iter().position(|p| p.id == x);
+        let Some(to) = pos(id) else { return };
+        let from = self.selected.and_then(pos).unwrap_or(to);
+        let (a, b) = (from.min(to), from.max(to));
+        self.selection = self.photos[a..=b].iter().map(|p| p.id).collect();
+        self.selected = Some(id);
+    }
+
+    /// Cmd+A: every photo; the active one stays.
+    pub fn select_all(&mut self) {
+        self.selection = self.photos.iter().map(|p| p.id).collect();
+        if self.selected.is_none() {
+            self.selected = self.selection.first().copied();
+        }
     }
 
     /// The photo `step` places after (or before, when negative) `from` in the grid order,
