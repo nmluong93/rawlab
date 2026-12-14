@@ -152,9 +152,11 @@ Follow these in every change. A PR that breaks one says why in its description.
 
 ## Testing
 
-- **Every feature ships with tests in the same PR.** A new adjustment, decoder path, export
-  option or UI action is not done until a test covers it. Bug fixes add a test that fails
-  without the fix.
+- **Every feature and bug fix ships with at least one unit test in the same PR.** A new
+  adjustment, decoder path, export option or UI action is not done until a test covers it.
+  Bug fixes add a test that fails without the fix. Code review (`.claude/agents/code-reviewer.md`)
+  flags a missing test as a blocking finding. Only PRs with no behaviour change (docs,
+  formatting, CI config, pure renames) are exempt.
 - **Tests must run in parallel.** `cargo test` runs tests on many threads, and CI runs them with
   `cargo nextest` (one process per test). So tests never share mutable state: no fixed temp-file
   names (use a unique name per test), no global settings, no reliance on test order. Shared
