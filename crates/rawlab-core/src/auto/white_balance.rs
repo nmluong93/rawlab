@@ -1,4 +1,5 @@
-//! Auto white balance: a gray-world estimate (geometric mean) that trusts near-neutral pixels most.
+//! Auto white balance: a gray-world estimate (geometric mean, each vote bounded) that trusts
+//! near-neutral pixels most.
 
 use crate::color;
 use crate::decode::RawFrame;
@@ -7,8 +8,13 @@ use crate::recipe::{WhiteBalance, limits};
 use super::proxy::AnalysisProxy;
 use super::scene::center_weight;
 
-/// Pixels darker than this (normalized green) carry mostly noise; clipped ones lost their color.
+/// Pixels whose green is darker than this (normalized) carry mostly noise; clipped ones lost
+/// their color.
 const MIN_LEVEL: f32 = 0.01;
+/// Largest say one pixel has (natural log of its red/green or blue/green ratio, away from the
+/// current estimate), so noisy near-zero channels and strongly colored areas cannot outvote
+/// the rest of the photo.
+const VOTE_LIMIT: f32 = 1.0;
 const MAX_CLIPPED: f32 = 0.01;
 /// Saturation (max - min) / max at which a pixel's vote halves. Soft on purpose: a photo with
 /// no neutral surfaces then stays close to plain gray world instead of drifting.
@@ -24,7 +30,7 @@ pub fn auto_white_balance(proxy: &AnalysisProxy, frame: &RawFrame) -> WhiteBalan
     let usable: Vec<_> = proxy
         .pixels
         .iter()
-        .filter(|px| px.clipped < MAX_CLIPPED && px.cam[1] > MIN_LEVEL && px.cam.iter().all(|&c| c > 0.0))
+        .filter(|px| px.clipped < MAX_CLIPPED && px.cam[1] > MIN_LEVEL)
         .collect();
     if usable.is_empty() || (usable.len() as f32) < MIN_SHARE * proxy.pixels.len() as f32 {
         return WhiteBalance::AsShot;
@@ -34,6 +40,8 @@ pub fn auto_white_balance(proxy: &AnalysisProxy, frame: &RawFrame) -> WhiteBalan
     // under the current estimate, so a big sky or lawn does not pull the result.
     let mut mult = [1.0f32; 3];
     for round in 0..=ROUNDS {
+        // Current estimate of the light's red/green and blue/green ratios, in log.
+        let est = mult.map(|m| -m.ln());
         let (mut sum, mut weight) = ([0.0f64; 3], 0.0f64);
         for px in &usable {
             let mut w = center_weight(px.uv);
@@ -44,9 +52,13 @@ pub fn auto_white_balance(proxy: &AnalysisProxy, frame: &RawFrame) -> WhiteBalan
                 let sat = ((max - min) / max).clamp(0.0, 1.0);
                 w /= 1.0 + (sat / NEUTRAL_WIDTH).powi(2);
             }
-            // Log averages: each pixel votes by its color, whatever its brightness.
-            for (s, c) in sum.iter_mut().zip(px.cam) {
-                *s += (w * c.ln()) as f64;
+            // Log ratios to green: each pixel votes by its color, whatever its brightness, and
+            // by at most VOTE_LIMIT away from the current estimate.
+            let g = px.cam[1].ln();
+            for c in [0, 2] {
+                let ratio = px.cam[c].max(1e-6).ln() - g;
+                let vote = est[c] + (ratio - est[c]).clamp(-VOTE_LIMIT, VOTE_LIMIT);
+                sum[c] += (w * vote) as f64;
             }
             weight += w as f64;
         }
@@ -54,11 +66,7 @@ pub fn auto_white_balance(proxy: &AnalysisProxy, frame: &RawFrame) -> WhiteBalan
             return WhiteBalance::AsShot;
         }
         let mean = sum.map(|s| s / weight);
-        mult = [
-            (mean[1] - mean[0]).exp() as f32,
-            1.0,
-            (mean[1] - mean[2]).exp() as f32,
-        ];
+        mult = [(-mean[0]).exp() as f32, 1.0, (-mean[2]).exp() as f32];
     }
     let (temperature, tint) = color::temp_tint_from_multipliers(&frame.xyz_to_cam, mult);
     if !temperature.is_finite() || !tint.is_finite() {

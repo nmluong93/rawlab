@@ -538,6 +538,20 @@ fn shift_double_click_sets_only_that_slider() {
     s.undo();
     assert_eq!(s.value(Slider::Shadows), 0.0);
     assert_eq!(AutoTarget::for_slider(Slider::Texture), None);
+    assert_eq!(
+        AutoTarget::on_double_click(Slider::Shadows, true),
+        Some(AutoTarget::Slider(Slider::Shadows))
+    );
+    assert_eq!(
+        AutoTarget::on_double_click(Slider::Shadows, false),
+        None,
+        "plain double-click resets"
+    );
+    assert_eq!(
+        AutoTarget::on_double_click(Slider::Texture, true),
+        None,
+        "no Auto value: reset"
+    );
     assert_eq!(AutoTarget::for_slider(Slider::Curve(CurveParam::Lights)), None);
 }
 

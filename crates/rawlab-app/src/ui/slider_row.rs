@@ -34,7 +34,7 @@ pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> RowResp
         }
         let mut auto = None;
         if resp.double_clicked() || label.double_clicked() {
-            match AutoTarget::for_slider(s).filter(|_| ui.input(|i| i.modifiers.shift)) {
+            match AutoTarget::on_double_click(s, ui.input(|i| i.modifiers.shift)) {
                 Some(target) => auto = Some(target),
                 None => st.reset(s),
             }

@@ -259,6 +259,7 @@ impl RawlabApp {
     fn start_auto(&mut self, target: AutoTarget, ctx: &egui::Context) {
         let Some(photo) = &self.photo else { return };
         if self.auto_running {
+            self.status = "Auto is still working; try again in a moment.".into();
             return;
         }
         self.auto_running = true;

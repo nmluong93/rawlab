@@ -39,8 +39,10 @@ impl AutoSettings {
 
 /// Choose Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Vibrance and Saturation for
 /// the photo `proxy` was built from. Starts from `recipe` with those sliders at zero, keeping its
-/// white balance, lens corrections, tone curve and color mixer, so the result does not depend
-/// on earlier tone edits. An empty proxy gives all zeros.
+/// white balance and lens vignetting, so the result does not depend on earlier tone edits. The
+/// tone sliders are solved before the tone curve and without Texture, Clarity or Dehaze, as the
+/// Basic panel's targets; those stay applied on top. Vibrance and Saturation are measured after
+/// the tone curve and color mixer. An empty proxy gives all zeros.
 pub fn auto_settings(proxy: &AnalysisProxy, frame: &RawFrame, recipe: &EditRecipe) -> AutoSettings {
     let mut s = AutoSettings::default();
     if proxy.is_empty() {

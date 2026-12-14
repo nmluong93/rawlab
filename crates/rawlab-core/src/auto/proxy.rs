@@ -7,7 +7,7 @@ use crate::decode::RawFrame;
 
 /// Long edge of the proxy in pixels. About 512 x 341 for a 3:2 sensor: enough for stable
 /// statistics, small enough to keep for every open photo (about 4 MB).
-pub const PROXY_LONG_EDGE: u32 = 512;
+pub(crate) const PROXY_LONG_EDGE: u32 = 512;
 
 /// A normalized sensor value at or above this counts as clipped.
 const CLIP_LEVEL: f32 = 0.98;
@@ -26,8 +26,6 @@ pub(crate) struct ProxyPixel {
 /// A downsampled, linear camera-RGB copy of one photo, for Auto's statistics.
 #[derive(Debug, Clone, Default)]
 pub struct AnalysisProxy {
-    width: u32,
-    height: u32,
     pub(crate) pixels: Vec<ProxyPixel>,
 }
 
@@ -60,7 +58,7 @@ impl AnalysisProxy {
                             for (i, &c) in frame.cfa.iter().enumerate() {
                                 let x = tx * 2 + (i as u32 & 1);
                                 let y = ty * 2 + (i as u32 >> 1);
-                                let raw = frame.data[(y * frame.width + x) as usize] as f32;
+                                let raw = frame.data[y as usize * frame.width as usize + x as usize] as f32;
                                 let v = ((raw - frame.black[i]) / range[i]).max(0.0);
                                 clipped += (v >= CLIP_LEVEL) as u32;
                                 sum[c as usize] += v.min(1.0);
@@ -81,16 +79,7 @@ impl AnalysisProxy {
                 })
             })
             .collect();
-        Self {
-            width: pw,
-            height: ph,
-            pixels,
-        }
-    }
-
-    /// Size of the proxy in pixels (source orientation).
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
+        Self { pixels }
     }
 
     pub fn is_empty(&self) -> bool {

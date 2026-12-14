@@ -23,6 +23,7 @@ pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;
 pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu};
+pub(crate) use pixel::{luma, working_rgb};
 pub(crate) use tone::TONE_GAMMA;
 pub use tone::tone_v1;
 

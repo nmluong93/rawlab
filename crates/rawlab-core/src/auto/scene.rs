@@ -1,7 +1,6 @@
 //! Scene statistics from the proxy: what the pipeline sees before tone mapping.
 
-use crate::color;
-use crate::develop::{DevelopParams, lens_map};
+use crate::develop::{DevelopParams, lens_map, luma, working_rgb};
 
 use super::histogram::LogHistogram;
 use super::proxy::AnalysisProxy;
@@ -25,17 +24,6 @@ pub(crate) struct Scene {
 pub(crate) fn center_weight(uv: [f32; 2]) -> f32 {
     let (du, dv) = (uv[0] - 0.5, uv[1] - 0.5);
     1.0 + (-(du * du + dv * dv) / (2.0 * CENTER_WIDTH * CENTER_WIDTH)).exp()
-}
-
-/// Linear Rec.2020 for one camera-RGB value under `p`'s white balance and color matrix, at
-/// exposure 0, with the white balance clip the pipeline applies.
-pub(crate) fn working_rgb(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
-    let wb = std::array::from_fn(|c| (cam[c] * p.wb[c]).min(1.0));
-    color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0))
-}
-
-pub(crate) fn luma(rgb: [f32; 3]) -> f32 {
-    rgb[0] * color::REC2020_LUMA[0] + rgb[1] * color::REC2020_LUMA[1] + rgb[2] * color::REC2020_LUMA[2]
 }
 
 impl Scene {

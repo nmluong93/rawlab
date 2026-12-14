@@ -33,6 +33,12 @@ impl AutoTarget {
             .then_some(AutoTarget::Slider(s))
     }
 
+    /// What a double-click on `s` asks for: its Auto value with Shift held (if Auto has one),
+    /// otherwise `None`, which means reset the slider.
+    pub fn on_double_click(s: Slider, shift: bool) -> Option<Self> {
+        Self::for_slider(s).filter(|_| shift)
+    }
+
     fn wants_white_balance(self) -> bool {
         matches!(
             self,

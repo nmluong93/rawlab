@@ -1,5 +1,6 @@
 //! Tests for Auto on synthetic photos.
 
+use super::proxy::PROXY_LONG_EDGE;
 use super::*;
 use crate::RawFrame;
 use crate::color;
@@ -61,9 +62,10 @@ fn rendered_percentiles(frame: &RawFrame, r: &EditRecipe, ps: &[f32]) -> Vec<f32
 fn proxy_keeps_color_and_size() {
     let f = flat_frame(2400, 1600, [0.2, 0.5, 0.7]);
     let p = AnalysisProxy::from_frame(&f);
-    let (w, h) = p.size();
-    assert!((PROXY_LONG_EDGE / 2..=PROXY_LONG_EDGE).contains(&w), "{w}");
-    assert_eq!(p.pixels.len(), (w * h) as usize);
+    // 1200 x 800 Bayer tiles, binned 3 x 3: 400 x 266.
+    let edge = PROXY_LONG_EDGE as usize;
+    assert_eq!(p.pixels.len(), 400 * 266);
+    assert!(400 <= edge, "fits the long edge");
     for px in &p.pixels {
         assert!((px.cam[0] - 0.2).abs() < 1e-3 && (px.cam[1] - 0.5).abs() < 1e-3);
         assert!((px.cam[2] - 0.7).abs() < 1e-3 && px.clipped == 0.0);
@@ -75,6 +77,30 @@ fn proxy_keeps_color_and_size() {
 fn proxy_marks_clipped_photosites() {
     let p = AnalysisProxy::from_frame(&flat_frame(64, 64, [1.0, 1.0, 1.0]));
     assert!(p.pixels.iter().all(|px| px.clipped == 1.0));
+}
+
+#[test]
+fn proxy_follows_the_cfa_layout_and_black_levels() {
+    // GRBG with a different black level per tile position.
+    let rgb = [0.2, 0.5, 0.7];
+    let mut f = flat_frame(64, 48, [0.0; 3]);
+    f.cfa = [1, 0, 2, 1];
+    f.black = [400.0, 512.0, 600.0, 700.0];
+    let range = f.white;
+    for y in 0..f.height {
+        for x in 0..f.width {
+            let i = ((y & 1) * 2 + (x & 1)) as usize;
+            let v = rgb[f.cfa[i] as usize];
+            f.data[(y * f.width + x) as usize] = (f.black[i] + v * (range - f.black[i])).round() as u16;
+        }
+    }
+    for px in &AnalysisProxy::from_frame(&f).pixels {
+        assert!(
+            px.cam.iter().zip(rgb).all(|(a, b)| (a - b).abs() < 1e-3),
+            "{:?}",
+            px.cam
+        );
+    }
 }
 
 #[test]
@@ -234,6 +260,29 @@ fn a_big_colored_area_does_not_pull_white_balance_far() {
 }
 
 #[test]
+fn noisy_dark_pixels_do_not_skew_white_balance() {
+    // A neutral scene (as shot is right) with a dark corner whose red and blue are almost zero.
+    let f = pattern_frame(240, 160, |x, y| {
+        if x < 80 && y < 80 {
+            [0.0001, 0.02, 0.0001]
+        } else {
+            [0.3 * (-3.0 * noise(x / 8, y / 8)).exp2(); 3]
+        }
+    });
+    let neutral = color::temp_tint_from_multipliers(&f.xyz_to_cam, [1.0; 3]);
+    match auto_white_balance(&AnalysisProxy::from_frame(&f), &f) {
+        WhiteBalance::Custom { temperature, tint } => {
+            assert!(
+                (temperature - neutral.0).abs() < 150.0,
+                "{temperature} vs {neutral:?}"
+            );
+            assert!((tint - neutral.1).abs() < 5.0, "{tint} vs {neutral:?}");
+        }
+        WhiteBalance::AsShot => panic!("expected a custom white balance"),
+    }
+}
+
+#[test]
 fn auto_white_balance_keeps_as_shot_when_nothing_qualifies() {
     let f = flat_frame(64, 64, [1.0, 1.0, 1.0]);
     assert_eq!(
@@ -258,5 +307,40 @@ fn auto_timing_24mp() {
     println!(
         "proxy {proxy_time:?}, auto {solve_time:?}, white balance {:?}: {s:?}",
         t.elapsed()
+    );
+}
+
+/// Auto on a real Sony file when one is present in `test-images/`:
+/// `cargo test --release -p rawlab-core auto_on_sony_sample -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs a RAW file in test-images/"]
+fn auto_on_sony_sample() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-images");
+    let file = std::fs::read_dir(&dir)
+        .expect("test-images/ exists")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("arw")))
+        .expect("an .ARW file in test-images/");
+    let frame = crate::decode_file(&file).expect("decodes");
+    let p = AnalysisProxy::from_frame(&frame);
+    let s = auto_settings(&p, &frame, &EditRecipe::default());
+    let wb = auto_white_balance(&p, &frame);
+    println!("{}: {s:?}, {wb:?}", file.display());
+    let values = [
+        s.exposure,
+        s.contrast,
+        s.highlights,
+        s.shadows,
+        s.whites,
+        s.blacks,
+        s.vibrance,
+        s.saturation,
+    ];
+    assert!(values.iter().all(|v| v.is_finite()));
+    assert!((-4.0..=4.0).contains(&s.exposure));
+    assert_eq!(
+        EditRecipe { ..with(&s) }.clamped(),
+        with(&s),
+        "values inside slider ranges"
     );
 }
