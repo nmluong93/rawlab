@@ -93,6 +93,11 @@ crates/
 - Slider ranges and defaults match Lightroom's where one exists (exposure -5..+5 EV, others
   -100..+100), so imported presets and catalog edits map one to one.
 - Keep dependencies few. Ask before adding a large one.
+- **Test with every change.** Whoever writes the code (a person, Claude or another agent)
+  adds at least one unit test when implementing a feature or fixing a bug, in the same
+  commit series and PR. For a bug fix, write the failing test first, then the fix. Run
+  `cargo test --workspace` before committing. A change without a covering test is not done
+  (see Testing below).
 
 ## Architecture rules and design patterns
 
