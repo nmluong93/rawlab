@@ -97,6 +97,12 @@ impl Engine {
         image.local_textures(&self.device, &self.queue, &self.pipelines);
     }
 
+    /// Average camera RGB (before white balance) of the `2 * half + 1` pixel block around
+    /// `uv` on the sensor image, for the white balance eyedropper. Blocks briefly.
+    pub fn sample_camera_rgb(&self, image: &GpuImage, uv: [f32; 2], half: u32) -> Result<[f32; 3], GpuError> {
+        crate::sample::sample_camera_rgb(&self.device, &self.queue, image, uv, half)
+    }
+
     /// Call `done` once the GPU has finished all work submitted so far (render timing).
     pub fn on_work_done(&self, done: impl FnOnce() + Send + 'static) {
         self.queue.on_submitted_work_done(done);

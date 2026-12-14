@@ -43,6 +43,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s("Develop", "Cmd+= / Cmd+-", "Zoom in / out"),
     s("Develop", "\\", "Before / after"),
     s("Develop", "J", "Show clipping"),
+    s("Develop", "W", "White balance eyedropper (Esc cancels)"),
     s("Develop", "R", "Crop & Straighten"),
     s("Develop", "Arrow keys over a slider", "Nudge it (Shift: 10x)"),
     s("Develop", "Double-click a slider or its name", "Reset it"),

@@ -13,6 +13,7 @@
 //! - `library_filter`: star / flag marks and the Library filter.
 //! - `pending_saves`: edits handed to save workers that have not reported yet.
 //! - `thumb_cache`: which grid thumbnails are loaded.
+//! - `white_balance`: the white balance menu and its History labels.
 //! - `view`: zoom, Before/After and the clipping overlay of the photo view.
 //! - `histogram`: when to count the Develop histogram.
 //! - `history`: History step labels, resuming a stored history, snapshot names.
@@ -35,6 +36,7 @@ mod shortcuts;
 mod slider;
 mod thumb_cache;
 mod view;
+mod white_balance;
 
 pub use batch_export::{BatchProgress, ExportSource, naming_example, plan_targets};
 pub use crop_edit::{
@@ -63,6 +65,7 @@ pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use slider::{CurveChannel, HslChannel, Slider};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
 pub use view::{ViewLayout, ViewState, Zoom, before_recipe, picture_point};
+pub use white_balance::{wb_label, wb_step_label};
 
 #[cfg(test)]
 mod tests;

@@ -2,8 +2,9 @@
 //! corrections.
 
 use rawlab_core::PhotoLens;
+use rawlab_core::develop::WbPreset;
 
-use crate::state::{CropTool, CurveChannel, EditorState, HslChannel, Slider};
+use crate::state::{CropTool, CurveChannel, EditorState, HslChannel, Slider, wb_label, wb_step_label};
 
 use super::crop_panel::crop_section;
 use super::curve_editor::curve_editor;
@@ -21,6 +22,8 @@ pub struct PanelState {
     pub crop: CropTool,
     /// Show technical details (render time, GPU memory, the recipe as JSON).
     pub technical: bool,
+    /// The white balance eyedropper is waiting for a click on the photo.
+    pub picking_wb: bool,
 }
 
 impl Default for PanelState {
@@ -32,6 +35,7 @@ impl Default for PanelState {
             lens_maker: None,
             crop: CropTool::default(),
             technical: false,
+            picking_wb: false,
         }
     }
 }
@@ -51,6 +55,7 @@ impl PanelState {
     pub fn photo_changed(&mut self) {
         self.lens_maker = None;
         self.crop.close();
+        self.picking_wb = false;
     }
 }
 
@@ -73,10 +78,29 @@ pub fn develop_panel(
         .default_open(true)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("White balance:");
-                let label = if st.is_as_shot() { "As Shot" } else { "Custom" };
-                if ui.selectable_label(st.is_as_shot(), label).clicked() {
-                    st.set_as_shot();
+                ui.label("WB:");
+                let current = st.recipe().white_balance;
+                egui::ComboBox::from_id_salt("wb preset")
+                    .selected_text(wb_label(&current))
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(st.is_as_shot(), "As Shot").clicked() {
+                            st.set_as_shot();
+                        }
+                        for p in WbPreset::ALL {
+                            if ui
+                                .selectable_label(WbPreset::of(&current) == Some(p), p.label())
+                                .clicked()
+                            {
+                                st.set_white_balance(p.white_balance(), &wb_step_label(p.label()));
+                            }
+                        }
+                    });
+                if ui
+                    .selectable_label(panel.picking_wb, "🖊")
+                    .on_hover_text("White balance eyedropper (W): click something neutral grey")
+                    .clicked()
+                {
+                    panel.picking_wb = !panel.picking_wb;
                 }
                 if ui
                     .small_button("Reset")

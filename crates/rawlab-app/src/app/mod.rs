@@ -13,6 +13,7 @@
 //! - `marks`: star ratings and pick / reject flags.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `settings`: Copy / Paste, Sync and presets.
+//! - `white_balance`: the white balance eyedropper.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
 
 mod crop;
@@ -28,6 +29,7 @@ mod settings;
 mod shell;
 mod thumbnails;
 mod view;
+mod white_balance;
 
 pub use shell::RawlabApp;
 

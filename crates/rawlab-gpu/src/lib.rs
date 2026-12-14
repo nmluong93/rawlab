@@ -11,8 +11,8 @@
 //!
 //! Modules: `device` (device creation), `uniforms` (layouts shared with WGSL), `pipelines`
 //! (shaders and the develop pass), `image` (per-photo upload), `guides` (Texture, Clarity
-//! and Dehaze guide images), `readback` (export render),
-//! `engine` (the facade).
+//! and Dehaze guide images), `readback` (export render), `sample` (eyedropper
+//! readback), `engine` (the facade).
 
 mod device;
 mod engine;
@@ -20,6 +20,7 @@ mod guides;
 mod image;
 mod pipelines;
 mod readback;
+mod sample;
 mod uniforms;
 
 pub use device::required_limits;

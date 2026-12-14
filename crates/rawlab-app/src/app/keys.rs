@@ -102,6 +102,12 @@ impl RawlabApp {
             if i.consume_key(Modifiers::NONE, Key::J) {
                 self.view.clipping = !self.view.clipping;
             }
+            if i.consume_key(Modifiers::NONE, Key::W) {
+                self.panel.picking_wb = !self.panel.picking_wb;
+            }
+            if self.panel.picking_wb && i.consume_key(Modifiers::NONE, Key::Escape) {
+                self.panel.picking_wb = false;
+            }
             if i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Equals))
                 || i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Plus))
             {

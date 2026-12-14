@@ -12,6 +12,7 @@ use rawlab_core::{
 use super::*;
 
 mod detail;
+mod sample;
 mod view;
 use crate::device::Headless;
 use crate::pipelines::{MAX_PREVIEWS_IN_FLIGHT, Pipelines, create_output_texture};

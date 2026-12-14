@@ -148,7 +148,10 @@ impl GpuImage {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: BASE_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            // COPY_SRC: the white balance eyedropper reads a few pixels back.
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let level_view = |level: u32| {

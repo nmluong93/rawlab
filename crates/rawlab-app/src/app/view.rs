@@ -79,6 +79,25 @@ impl RawlabApp {
                 egui::Color32::WHITE,
             );
         }
+        if self.panel.picking_wb {
+            if response.hovered() {
+                response.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if response.clicked()
+                && let Some(p) = response.interact_pointer_pos()
+            {
+                let rel = (p - rect.min) / rect.size();
+                if (0.0..=1.0).contains(&rel.x) && (0.0..=1.0).contains(&rel.y) {
+                    self.pick_white_balance(picture_point(&layout, (rel.x, rel.y)));
+                }
+            }
+            // Panning still works while picking; clicks pick instead of zooming.
+            if self.view.zoom != Zoom::Fit && response.dragged() {
+                let d = response.drag_delta();
+                self.view.pan((d.x, d.y), &layout, ppp);
+            }
+            return;
+        }
         self.zoom_and_pan(&response, rect, &layout, ppp);
     }
 

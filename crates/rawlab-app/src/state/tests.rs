@@ -970,3 +970,15 @@ fn whole_recipe_changes_carry_their_own_label() {
     assert_eq!(s.history().steps().len(), 2, "an unchanged recipe adds no step");
     assert_eq!(s.history().steps()[1].label, "Preset: Punchy");
 }
+
+#[test]
+fn white_balance_picks_are_one_named_step() {
+    let mut s = state();
+    let daylight = rawlab_core::develop::WbPreset::Daylight.white_balance();
+    s.set_white_balance(daylight, &wb_step_label("Daylight"));
+    assert_eq!(s.recipe().white_balance, daylight);
+    assert_eq!(s.value(Slider::Temperature), 5500.0);
+    assert_eq!(s.history().steps()[1].label, "White Balance: Daylight");
+    s.undo();
+    assert!(s.is_as_shot());
+}

@@ -224,6 +224,13 @@ impl EditorState {
         self.apply(next, begin_edit);
     }
 
+    /// Set the white balance (a preset or the eyedropper) as one History step named `label`.
+    pub fn set_white_balance(&mut self, wb: WhiteBalance, label: &str) {
+        let mut next = self.recipe().clone();
+        next.white_balance = wb;
+        self.apply_recipe(next, label);
+    }
+
     pub fn set_as_shot(&mut self) {
         let mut next = self.recipe().clone();
         next.white_balance = WhiteBalance::AsShot;
