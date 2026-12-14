@@ -36,9 +36,7 @@ impl RawlabApp {
         let recipe = photo.state.recipe().clone();
         photo.autosave.mark_saved(photo.autosave.revision());
         // Until the worker reports, reopening the photo uses these edits, not the catalog's.
-        self.handoffs += 1;
-        let ticket = self.handoffs;
-        self.pending_saves.insert(id, (ticket, recipe.clone()));
+        let ticket = self.pending_saves.hand_off(id, recipe.clone());
         self.jobs.spawn(ctx, move || {
             Job::RecipeSaved(id, ticket, save_with_retries(&path, id, &recipe, 5))
         });
@@ -62,14 +60,11 @@ impl RawlabApp {
 
     /// The edits handed to a save worker that has not reported yet, if any.
     pub(super) fn pending_recipe(&self, id: PhotoId) -> Option<EditRecipe> {
-        self.pending_saves.get(&id).map(|(_, r)| r.clone())
+        self.pending_saves.recipe(id).cloned()
     }
 
     pub(super) fn recipe_saved(&mut self, id: PhotoId, ticket: u64, result: Result<bool, String>) {
-        // Only the latest hand-off for a photo clears its pending edits.
-        if self.pending_saves.get(&id).is_some_and(|(t, _)| *t == ticket) {
-            self.pending_saves.remove(&id);
-        }
+        self.pending_saves.finish(id, ticket);
         // A photo removed from the catalog meanwhile has nothing left to save.
         if self.library.photo(id).is_none() {
             return;
@@ -133,4 +128,52 @@ fn save_with_retries(path: &Path, id: PhotoId, recipe: &EditRecipe, attempts: us
         }
     }
     Err(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use rawlab_core::catalog::NewPhoto;
+
+    use super::*;
+
+    /// A catalog file unique to one test (tests run in parallel).
+    fn temp_catalog(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rawlab-app-save-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("catalog.db")
+    }
+
+    #[test]
+    fn worker_save_reports_whether_the_photo_is_edited() {
+        let path = temp_catalog("edited");
+        let photo = NewPhoto {
+            path: PathBuf::from("/photos/_DSC0001.ARW"),
+            file_size: 1,
+            camera: None,
+            lens: None,
+            captured: None,
+        };
+        let (id, _) = Catalog::open(&path).unwrap().add(&photo, None).unwrap();
+        let recipe = EditRecipe {
+            exposure: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(save_with_retries(&path, id, &recipe, 2), Ok(true));
+        assert_eq!(Catalog::open(&path).unwrap().recipe(id).unwrap(), recipe);
+        assert_eq!(save_with_retries(&path, id, &EditRecipe::default(), 2), Ok(false));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn worker_save_gives_up_at_once_on_a_removed_photo() {
+        let path = temp_catalog("removed");
+        Catalog::open(&path).unwrap();
+        let started = Instant::now();
+        // With five attempts a retry would sleep; a removed photo must fail without one.
+        assert!(save_with_retries(&path, PhotoId(42), &EditRecipe::default(), 5).is_err());
+        assert!(started.elapsed() < AUTOSAVE_RETRY);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 }

@@ -251,7 +251,7 @@ impl RawlabApp {
         if self.photo.as_ref().is_some_and(|p| p.id == Some(id)) {
             self.photo = None;
         }
-        self.pending_saves.remove(&id);
+        self.pending_saves.forget(id);
         match catalog.remove(id) {
             Ok(()) => self.status = "Removed from the catalog; the original file was not touched.".into(),
             Err(e) => self.status = format!("Could not remove the photo: {e}"),

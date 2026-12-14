@@ -44,13 +44,11 @@ pub struct RawlabApp {
     pub(super) thumbs: ThumbCache<egui::TextureHandle>,
     /// A photo waiting for the user to confirm its removal from the catalog.
     pub(super) confirm_remove: Option<rawlab_core::PhotoId>,
+    /// Edits handed to save workers that have not reported yet; reopening a photo starts from
+    /// these rather than the catalog's older copy.
+    pub(super) pending_saves: crate::state::PendingSaves,
     /// Imports asked for while another was running (files or folders, and whether to open the
     /// first photo), started in order as each one finishes.
-    /// Edits handed to save workers that have not reported yet, by photo, with the hand-off's
-    /// ticket; reopening a photo starts from these rather than the catalog's older copy.
-    pub(super) pending_saves: std::collections::HashMap<rawlab_core::PhotoId, (u64, rawlab_core::EditRecipe)>,
-    /// Number of hand-offs so far (tickets).
-    pub(super) handoffs: u64,
     pub(super) queued_imports: std::collections::VecDeque<(Vec<PathBuf>, bool)>,
 }
 
@@ -84,7 +82,6 @@ impl RawlabApp {
             confirm_remove: None,
             queued_imports: Default::default(),
             pending_saves: Default::default(),
-            handoffs: 0,
         };
         app.open_catalog();
         if let Some(path) = initial_file {

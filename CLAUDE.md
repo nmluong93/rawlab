@@ -56,7 +56,7 @@ crates/
     src/          app/ (shell: window and jobs results; develop: open photo, preview,
                   export; library: catalog, import, grid; thumbnails; save: autosave),
                   jobs (background work), state/ (testable logic: slider, editor,
-                  curve_edit, export_dialog, files, library, thumb_cache), ui/ (panels and
+                  curve_edit, export_dialog, files, library, pending_saves, thumb_cache), ui/ (panels and
                   widgets)
 ```
 
