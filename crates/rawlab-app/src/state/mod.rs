@@ -5,6 +5,9 @@
 //! - `curve_edit`: point curve editing.
 //! - `export_dialog`: export dialog choices and messages.
 //! - `files`: export naming, Open dialog formats, preview sizing.
+//! - `library`: the module shown, the photo list and selection, catalog location, autosave.
+//! - `pending_saves`: edits handed to save workers that have not reported yet.
+//! - `thumb_cache`: which grid thumbnails are loaded.
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
 
 mod curve_edit;
@@ -12,7 +15,10 @@ mod editor;
 mod export_dialog;
 mod files;
 mod lens;
+mod library;
+mod pending_saves;
 mod slider;
+mod thumb_cache;
 
 pub use curve_edit::{
     add_curve_point, curve_display, drag_move_begins_edit, move_curve_point, nearest_curve_point,
@@ -24,7 +30,13 @@ pub use export_dialog::{
 };
 pub use files::{default_export_path, open_dialog_extensions, preview_size};
 pub use lens::{lens_summary, picker_maker};
+pub use library::{
+    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, default_catalog_path,
+    grid_columns, import_status,
+};
+pub use pending_saves::{PendingSaves, SaveTicket};
 pub use slider::{CurveChannel, HslChannel, Slider};
+pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
 
 #[cfg(test)]
 mod tests;

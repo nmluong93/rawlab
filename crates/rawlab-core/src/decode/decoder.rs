@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{RawFrame, RawlerDecoder};
+use super::{PhotoSummary, RawFrame, RawlerDecoder};
 
 /// Errors raised while turning a RAW file into a [`RawFrame`].
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +37,9 @@ pub trait RawDecoder: Send + Sync {
     /// of [`RAW_EXTENSIONS`].
     fn extensions(&self) -> &'static [&'static str];
     fn decode_file(&self, path: &Path) -> Result<RawFrame, DecodeError>;
+    /// Camera, lens, capture time and embedded preview, without decoding the sensor data.
+    /// Used at import, so it must be much cheaper than [`RawDecoder::decode_file`].
+    fn read_summary(&self, path: &Path) -> Result<PhotoSummary, DecodeError>;
 }
 
 /// The default decoder for this build.
