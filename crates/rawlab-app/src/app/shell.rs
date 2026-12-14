@@ -58,8 +58,8 @@ impl RawlabApp {
     }
 
     /// [`Self::new`] with the catalog at `catalog` instead of its default place, so UI tests
-    /// never touch the user's catalog.
-    pub(super) fn with_catalog(
+    /// and the smoke test never touch the user's catalog.
+    pub(crate) fn with_catalog(
         cc: &eframe::CreationContext<'_>,
         initial_file: Option<PathBuf>,
         catalog: Option<PathBuf>,

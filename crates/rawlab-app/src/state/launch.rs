@@ -16,17 +16,20 @@ pub struct LaunchArgs {
 }
 
 impl LaunchArgs {
-    /// Parse the arguments after the program name.
-    pub fn parse(args: impl IntoIterator<Item = OsString>) -> Self {
+    /// Parse the arguments after the program name. An unknown `--flag` is an error, so a
+    /// mistyped flag is never taken for a file name.
+    pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
         let mut out = Self::default();
         for a in args {
             if a == "--smoke-test" {
                 out.smoke_test = true;
+            } else if a.to_string_lossy().starts_with("--") {
+                return Err(format!("unknown option {}", a.to_string_lossy()));
             } else if out.file.is_none() {
                 out.file = Some(PathBuf::from(a));
             }
         }
-        out
+        Ok(out)
     }
 }
 

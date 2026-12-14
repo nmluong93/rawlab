@@ -11,7 +11,7 @@ use state::{LaunchArgs, smoke_test_done};
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    let args = LaunchArgs::parse(std::env::args_os().skip(1));
+    let args = LaunchArgs::parse(std::env::args_os().skip(1)).map_err(|e| anyhow::anyhow!(e))?;
 
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -33,11 +33,13 @@ fn main() -> anyhow::Result<()> {
         "rawlab",
         options,
         Box::new(move |cc| {
-            let app = app::RawlabApp::new(cc, args.file)?;
             Ok(if args.smoke_test {
-                Box::new(SmokeTest { app, frames: 0 })
+                // A throwaway catalog, so the smoke test never touches the user's.
+                let dir = std::env::temp_dir().join(format!("rawlab-smoke-{}", std::process::id()));
+                let app = app::RawlabApp::with_catalog(cc, args.file, Some(dir.join("catalog.db")))?;
+                Box::new(SmokeTest { app, frames: 0, dir })
             } else {
-                Box::new(app)
+                Box::new(app::RawlabApp::new(cc, args.file)?)
             })
         }),
     )
@@ -53,6 +55,8 @@ fn main() -> anyhow::Result<()> {
 struct SmokeTest {
     app: app::RawlabApp,
     frames: u32,
+    /// The throwaway catalog's folder, removed on exit.
+    dir: std::path::PathBuf,
 }
 
 impl eframe::App for SmokeTest {
@@ -68,5 +72,6 @@ impl eframe::App for SmokeTest {
 
     fn on_exit(&mut self) {
         self.app.on_exit();
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

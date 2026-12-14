@@ -479,12 +479,18 @@ fn lens_summary_explains_the_profile_in_use() {
 #[test]
 fn launch_args_take_a_file_and_the_smoke_test_flag() {
     use std::ffi::OsString;
-    let args = |v: &[&str]| LaunchArgs::parse(v.iter().map(OsString::from));
+    let args = |v: &[&str]| LaunchArgs::parse(v.iter().map(OsString::from)).unwrap();
     assert_eq!(args(&[]), LaunchArgs::default());
     let a = args(&["--smoke-test", "a.ARW"]);
     assert!(a.smoke_test);
     assert_eq!(a.file.as_deref(), Some(std::path::Path::new("a.ARW")));
     assert!(!args(&["a.ARW"]).smoke_test);
+}
+
+#[test]
+fn launch_args_refuse_an_unknown_flag() {
+    let err = LaunchArgs::parse(["--smoke_test"].map(std::ffi::OsString::from)).unwrap_err();
+    assert!(err.contains("--smoke_test"), "{err}");
 }
 
 #[test]
