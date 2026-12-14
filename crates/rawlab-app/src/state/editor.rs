@@ -30,6 +30,15 @@ impl EditorState {
         }
     }
 
+    /// Reopen a photo with the edits saved in the catalog. Undo history starts empty; values
+    /// outside today's slider ranges are clamped.
+    pub fn from_saved(as_shot_temp: f32, as_shot_tint: f32, recipe: &EditRecipe) -> Self {
+        Self {
+            recipe: recipe.clamped(),
+            ..Self::new(as_shot_temp, as_shot_tint)
+        }
+    }
+
     /// A state that starts from `recipe` with no undo history (tests replaying UI gestures).
     #[cfg(test)]
     pub fn with_recipe_for_test(mut self, recipe: EditRecipe) -> Self {

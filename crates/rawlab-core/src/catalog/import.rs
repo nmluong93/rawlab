@@ -1,0 +1,166 @@
+//! Import: find the RAW files the user picked (files, or folders searched recursively) and add
+//! them to a catalog with a thumbnail from the camera's embedded preview. Nothing is decoded
+//! in full and the originals are only read.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use rayon::prelude::*;
+
+use crate::decode::{PhotoSummary, RawDecoder};
+use crate::export::PixelLayout;
+
+use super::thumbnail::{THUMBNAIL_SIDE, encode_thumbnail, preview_thumbnail};
+use super::{Catalog, NewPhoto, PhotoId};
+
+/// Files read at once during import.
+const IMPORT_THREADS: usize = 4;
+
+/// What an import did.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ImportReport {
+    /// Every imported or already-present photo, in the order of the files given.
+    pub photos: Vec<PhotoId>,
+    /// How many of `photos` were added now (the rest were already in the catalog).
+    pub added: usize,
+    /// Files that could not be imported, with the reason.
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// The RAW files among `inputs`: files whose extension is in `extensions` (lowercase, any case
+/// on disk), and such files inside folders, searched recursively. Hidden files and folders are
+/// skipped and symbolic links to folders are not followed (no loops). Paths come back
+/// canonical, sorted and without duplicates.
+pub fn collect_raw_files(inputs: &[PathBuf], extensions: &[&str]) -> Vec<PathBuf> {
+    let mut found = BTreeSet::new();
+    for input in inputs {
+        let Ok(path) = input.canonicalize() else { continue };
+        if path.is_dir() {
+            walk(&path, extensions, &mut found);
+        } else if has_extension(&path, extensions) {
+            found.insert(path);
+        }
+    }
+    found.into_iter().collect()
+}
+
+fn walk(dir: &Path, extensions: &[&str], found: &mut BTreeSet<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        // `file_type` does not follow symbolic links.
+        let Ok(kind) = entry.file_type() else { continue };
+        let path = entry.path();
+        if kind.is_dir() {
+            walk(&path, extensions, found);
+        } else if has_extension(&path, extensions) {
+            // A link to a RAW file is imported under the file's real path.
+            if let Ok(real) = path.canonicalize()
+                && real.is_file()
+            {
+                found.insert(real);
+            }
+        }
+    }
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| extensions.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Add `files` (canonical paths, as [`collect_raw_files`] returns them) to `catalog`. Files
+/// already in the catalog keep their edits. Files are read in parallel; one that fails is
+/// reported and the rest still import.
+pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawDecoder) -> ImportReport {
+    let mut report = ImportReport::default();
+    // Look up existing photos first, so re-importing a folder reads only the new files.
+    let found: Vec<Found> = files
+        .iter()
+        .map(|f| match catalog.find(f) {
+            Ok(Some(id)) => Found::Known(id),
+            Ok(None) => Found::New,
+            // A catalog that cannot be searched fails the file now, before it is read.
+            Err(e) => Found::Read(Err(e.to_string())),
+        })
+        .collect();
+    let read = || -> Vec<Found> {
+        files
+            .par_iter()
+            .zip(found)
+            .map(|(file, found)| match found {
+                Found::New => Found::Read(read_photo(file, decoder)),
+                known => known,
+            })
+            .collect()
+    };
+    // A few files at a time: each read holds the whole RAW and its decoded preview in memory.
+    let found = match rayon::ThreadPoolBuilder::new()
+        .num_threads(IMPORT_THREADS)
+        .build()
+    {
+        Ok(pool) => pool.install(read),
+        Err(_) => read(),
+    };
+    for (file, found) in files.iter().zip(found) {
+        let result = match found {
+            Found::Known(id) => Ok((id, false)),
+            Found::Read(Ok((photo, thumb))) => {
+                catalog.add(&photo, thumb.as_deref()).map_err(|e| e.to_string())
+            }
+            Found::Read(Err(e)) => Err(e),
+            Found::New => Err("the file was not read".into()),
+        };
+        match result {
+            Ok((id, added)) => {
+                report.photos.push(id);
+                report.added += usize::from(added);
+            }
+            Err(e) => report.failed.push((file.clone(), e)),
+        }
+    }
+    report
+}
+
+/// One file during import: already in the catalog, not yet read, or read.
+enum Found {
+    Known(PhotoId),
+    New,
+    Read(Result<ReadPhoto, String>),
+}
+
+/// Catalog facts and an encoded thumbnail (JPEG) for one file.
+type ReadPhoto = (NewPhoto, Option<Vec<u8>>);
+
+fn read_photo(file: &Path, decoder: &dyn RawDecoder) -> Result<ReadPhoto, String> {
+    let file_size = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
+    let mut summary = decoder.read_summary(file).map_err(|e| e.to_string())?;
+    let thumb = summary_thumbnail(&mut summary);
+    let camera = Some(summary.camera_name()).filter(|c| !c.is_empty());
+    Ok((
+        NewPhoto {
+            path: file.to_path_buf(),
+            file_size,
+            camera,
+            lens: summary.lens,
+            captured: summary.captured,
+        },
+        thumb,
+    ))
+}
+
+/// The embedded preview as a stored thumbnail. A file without a usable preview gets none; the
+/// app renders one when the photo is first opened.
+fn summary_thumbnail(summary: &mut PhotoSummary) -> Option<Vec<u8>> {
+    let preview = summary.preview.take()?;
+    let t = preview_thumbnail(preview, summary.orientation, THUMBNAIL_SIDE);
+    if t.width == 0 {
+        return None;
+    }
+    encode_thumbnail(t.width, t.height, &t.rgb, PixelLayout::Rgb8).ok()
+}

@@ -6,15 +6,24 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use rawlab_core::{AnalysisProxy, RawFrame};
+use rawlab_core::catalog::{ImportReport, Thumbnail};
+use rawlab_core::{AnalysisProxy, EditRecipe, PhotoId, RawFrame};
 
-use crate::state::{AutoResult, AutoTarget};
+use crate::state::{AutoResult, AutoTarget, ThumbLoad};
+
+/// A photo to open in Develop: its original, its catalog entry (none when the catalog could not
+/// be opened) and the edits to start from.
+pub struct OpenRequest {
+    pub path: PathBuf,
+    pub id: Option<PhotoId>,
+    pub recipe: EditRecipe,
+}
 
 /// The result of one piece of background work.
 pub enum Job {
     /// The decoded frame, its Auto analysis proxy, and how long both took.
     Decoded(
-        PathBuf,
+        Box<OpenRequest>,
         Result<(Box<RawFrame>, Arc<AnalysisProxy>, Duration), String>,
     ),
     /// An Auto result for the photo at the path, requested at a recipe revision.
@@ -26,6 +35,18 @@ pub enum Job {
     },
     /// The written file, and the encoder quality used when a size limit lowered it.
     Exported(Result<(PathBuf, Option<u8>), String>),
+    /// An import finished; `open_first` asks to open its first photo in Develop.
+    Imported {
+        open_first: bool,
+        result: Result<ImportReport, String>,
+    },
+    /// Decoded grid thumbnails; `None` for one that could not be read.
+    Thumbnails(Vec<(ThumbLoad, Option<Thumbnail>)>),
+    /// A thumbnail rendered from the developed photo, as JPEG bytes for the catalog.
+    ThumbnailRendered(PhotoId, Result<Vec<u8>, String>),
+    /// Edits saved by a worker after the catalog was busy, with the hand-off's ticket;
+    /// `Ok(Some(edited))` on success, `Ok(None)` when a newer save of the photo overtook it.
+    RecipeSaved(PhotoId, u64, Result<Option<bool>, String>),
 }
 
 /// Spawns background jobs and collects their results.

@@ -20,6 +20,10 @@ rayon = "1.12"
 bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "1"
 jpeg-encoder = "0.7"
+# Already in the build through rawler; used to read embedded previews and catalog thumbnails.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# The catalog. Bundled SQLite, so there is no system library to install.
+rusqlite = { version = "0.44", features = ["bundled"] }
 eframe = "0.38"
 egui = "0.38"
 egui-wgpu = "0.38"
