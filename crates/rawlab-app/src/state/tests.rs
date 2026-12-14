@@ -982,3 +982,17 @@ fn white_balance_picks_are_one_named_step() {
     s.undo();
     assert!(s.is_as_shot());
 }
+
+#[test]
+fn mask_edits_go_through_history() {
+    let mut s = state();
+    let m = new_mask(linear_from_drag([0.5, 0.0], [0.5, 0.5]), &[]);
+    s.set_masks(vec![m], true);
+    s.set_mask_amount(0, MaskParam::Exposure, 9.0, true);
+    assert_eq!(s.recipe().masks[0].amounts.exposure, 4.0, "clamped to the slider");
+    s.set_mask_amount(5, MaskParam::Exposure, 1.0, true);
+    assert_eq!(s.history().steps().len(), 3, "a missing mask changes nothing");
+    s.undo();
+    s.undo();
+    assert!(s.recipe().masks.is_empty());
+}

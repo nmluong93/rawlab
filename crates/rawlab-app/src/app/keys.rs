@@ -2,7 +2,7 @@
 //! `crate::state::SHORTCUTS`; keep it in step with these handlers.
 
 use super::RawlabApp;
-use crate::state::Module;
+use crate::state::{MaskMode, Module};
 
 impl RawlabApp {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -107,6 +107,29 @@ impl RawlabApp {
             }
             if self.panel.picking_wb && i.consume_key(Modifiers::NONE, Key::Escape) {
                 self.panel.picking_wb = false;
+            }
+            let masks = &mut self.panel.masks;
+            if i.consume_key(Modifiers::NONE, Key::M) {
+                masks.active = !masks.active;
+            }
+            if masks.active && i.consume_key(Modifiers::NONE, Key::Escape) {
+                if masks.mode == MaskMode::Edit {
+                    masks.active = false;
+                } else {
+                    masks.mode = MaskMode::Edit;
+                }
+            }
+            if masks.active
+                && (i.consume_key(Modifiers::NONE, Key::Delete)
+                    || i.consume_key(Modifiers::NONE, Key::Backspace))
+                && let (Some(sel), Some(photo)) = (masks.selected, &mut self.photo)
+            {
+                let mut next = photo.state.recipe().masks.clone();
+                if sel < next.len() {
+                    next.remove(sel);
+                    masks.fit(next.len());
+                    photo.state.set_masks(next, true);
+                }
             }
             if i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Equals))
                 || i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Plus))

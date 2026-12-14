@@ -180,6 +180,13 @@ pub fn picture_point(layout: &ViewLayout, at: (f32, f32)) -> (f32, f32) {
     (w[0] + at.0 * (w[2] - w[0]), w[1] + at.1 * (w[3] - w[1]))
 }
 
+/// Where a point of the cropped picture lies in the shown texture (0..1): the inverse of
+/// [`picture_point`], for drawing on the photo.
+pub fn view_point(layout: &ViewLayout, p: (f32, f32)) -> (f32, f32) {
+    let w = layout.window;
+    ((p.0 - w[0]) / (w[2] - w[0]), (p.1 - w[1]) / (w[3] - w[1]))
+}
+
 fn clamp_centre(c: (f32, f32), frac: (f32, f32)) -> (f32, f32) {
     let axis = |c: f32, f: f32| {
         if f >= 1.0 {
@@ -287,6 +294,11 @@ mod tests {
         };
         assert_eq!(picture_point(&l, (0.0, 0.0)), (0.5, 0.0));
         assert_eq!(picture_point(&l, (0.5, 1.0)), (0.75, 0.5));
+        assert_eq!(
+            view_point(&l, (0.75, 0.5)),
+            (0.5, 1.0),
+            "view_point undoes picture_point"
+        );
     }
 
     #[test]

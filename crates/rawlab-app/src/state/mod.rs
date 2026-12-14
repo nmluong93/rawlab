@@ -11,6 +11,7 @@
 //! - `files`: export naming, Open dialog formats, preview sizing.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
 //! - `library_filter`: star / flag marks and the Library filter.
+//! - `mask_edit`: the Masks tool (gradients, brush, mask sliders).
 //! - `pending_saves`: edits handed to save workers that have not reported yet.
 //! - `thumb_cache`: which grid thumbnails are loaded.
 //! - `white_balance`: the white balance menu and its History labels.
@@ -30,6 +31,7 @@ mod history;
 mod lens;
 mod library;
 mod library_filter;
+mod mask_edit;
 mod pending_saves;
 mod settings_copy;
 mod shortcuts;
@@ -59,12 +61,16 @@ pub use library::{
     grid_columns, import_status,
 };
 pub use library_filter::{FlagFilter, LibraryFilter, Mark, count_label, stars};
+pub use mask_edit::{
+    BrushSettings, MaskDrag, MaskHandle, MaskMode, MaskParam, MaskTool, can_add_mask, hit_mask_handle,
+    linear_from_drag, mask_handles, move_handle, new_mask, radial_from_drag, stroke_dabs, stroke_end,
+};
 pub use pending_saves::{PendingSaves, SaveTicket};
 pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use slider::{CurveChannel, HslChannel, Slider};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
-pub use view::{ViewLayout, ViewState, Zoom, before_recipe, picture_point};
+pub use view::{ViewLayout, ViewState, Zoom, before_recipe, picture_point, view_point};
 pub use white_balance::{wb_label, wb_step_label};
 
 #[cfg(test)]

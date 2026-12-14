@@ -79,6 +79,15 @@ impl RawlabApp {
                 egui::Color32::WHITE,
             );
         }
+        if self.panel.masks.active {
+            self.mask_overlay(ui, &response, rect, &layout);
+            // With no handle or stroke under the pointer, a drag still pans a zoomed view.
+            if self.panel.masks.drag.is_none() && self.view.zoom != Zoom::Fit && response.dragged() {
+                let d = response.drag_delta();
+                self.view.pan((d.x, d.y), &layout, ppp);
+            }
+            return;
+        }
         if self.panel.picking_wb {
             if response.hovered() {
                 response.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);

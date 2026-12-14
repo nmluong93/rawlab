@@ -10,6 +10,7 @@
 //! - `history`: the History and Snapshots panel, and storing the history.
 //! - `keys`: keyboard shortcuts.
 //! - `library`: the catalog: import, the grid, opening and removing photos.
+//! - `masks`: the Masks tool on the photo (gradients, brush, outlines).
 //! - `marks`: star ratings and pick / reject flags.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `settings`: Copy / Paste, Sync and presets.
@@ -24,6 +25,7 @@ mod history;
 mod keys;
 mod library;
 mod marks;
+mod masks;
 mod save;
 mod settings;
 mod shell;

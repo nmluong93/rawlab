@@ -3,6 +3,9 @@
 
 use rawlab_core::{EditHistory, EditRecipe};
 
+use rawlab_core::recipe::{Mask, MaskShape};
+
+use super::mask_edit::MaskParam;
 use super::slider::Slider;
 
 /// The first step of a photo's history.
@@ -28,7 +31,9 @@ pub fn describe_change(before: &EditRecipe, after: &EditRecipe) -> String {
             return format!("{} and {} more", s.history_label(), rest.len());
         }
     }
-    if before.crop != after.crop {
+    if before.masks != after.masks {
+        describe_masks(&before.masks, &after.masks)
+    } else if before.crop != after.crop {
         "Crop & Straighten".into()
     } else if before.tone_curve != after.tone_curve {
         "Point Curve".into()
@@ -38,6 +43,34 @@ pub fn describe_change(before: &EditRecipe, after: &EditRecipe) -> String {
         "Color Mixer".into()
     } else {
         "Edit".into()
+    }
+}
+
+/// A History label for a change of the masks.
+fn describe_masks(before: &[Mask], after: &[Mask]) -> String {
+    if after.len() > before.len() {
+        return format!("New {}", after.last().map_or("Mask", |m| m.name.as_str()));
+    }
+    if after.len() < before.len() {
+        return "Delete Mask".into();
+    }
+    let Some((b, a)) = before.iter().zip(after).find(|(b, a)| b != a) else {
+        return "Masks".into();
+    };
+    let moved: Vec<MaskParam> = MaskParam::ALL
+        .into_iter()
+        .filter(|p| p.get(&b.amounts) != p.get(&a.amounts))
+        .collect();
+    match (moved.as_slice(), &a.shape) {
+        ([p], _) => format!(
+            "{} {} {}",
+            a.name,
+            p.label(),
+            signed(p.get(&a.amounts), p.decimals())
+        ),
+        ([], MaskShape::Brush { .. }) => format!("{}: Paint", a.name),
+        ([], _) if b.shape != a.shape => format!("{}: Move", a.name),
+        _ => a.name.clone(),
     }
 }
 
@@ -139,6 +172,49 @@ mod tests {
         };
         assert_eq!(describe_change(&a, &d), "Crop & Straighten");
         assert_eq!(describe_change(&a, &a), "Edit");
+    }
+
+    #[test]
+    fn mask_changes_are_named() {
+        use rawlab_core::recipe::LocalAmounts;
+        let mask = Mask {
+            name: "Sky".into(),
+            shape: MaskShape::Linear {
+                start: [0.5, 0.0],
+                end: [0.5, 0.5],
+            },
+            amounts: LocalAmounts::default(),
+        };
+        let a = EditRecipe::default();
+        let one = EditRecipe {
+            masks: vec![mask.clone()],
+            ..a.clone()
+        };
+        assert_eq!(describe_change(&a, &one), "New Sky");
+        assert_eq!(describe_change(&one, &a), "Delete Mask");
+        let mut darker = one.clone();
+        darker.masks[0].amounts.exposure = -0.7;
+        assert_eq!(describe_change(&one, &darker), "Sky Exposure -0.70");
+        let mut moved = one.clone();
+        moved.masks[0].shape = MaskShape::Linear {
+            start: [0.4, 0.0],
+            end: [0.5, 0.5],
+        };
+        assert_eq!(describe_change(&one, &moved), "Sky: Move");
+        let mut brush = one.clone();
+        brush.masks[0].shape = MaskShape::Brush { dabs: vec![] };
+        let mut painted = brush.clone();
+        painted.masks[0].name = "Sky".into();
+        if let MaskShape::Brush { dabs } = &mut painted.masks[0].shape {
+            dabs.push(rawlab_core::recipe::Dab {
+                at: [0.5, 0.5],
+                radius: 0.1,
+                feather: 0.5,
+                flow: 1.0,
+                erase: false,
+            });
+        }
+        assert_eq!(describe_change(&brush, &painted), "Sky: Paint");
     }
 
     #[test]

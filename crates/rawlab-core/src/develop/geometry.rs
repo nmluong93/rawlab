@@ -29,6 +29,20 @@ pub fn compose(outer: &Affine, inner: &Affine) -> Affine {
     })
 }
 
+/// The map that undoes `a`, or `None` when `a` flattens the plane (never for a real crop).
+pub fn invert(a: &Affine) -> Option<Affine> {
+    let det = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let (i00, i01) = (a[1][1] / det, -a[0][1] / det);
+    let (i10, i11) = (-a[1][0] / det, a[0][0] / det);
+    Some([
+        [i00, i01, -(i00 * a[0][2] + i01 * a[1][2])],
+        [i10, i11, -(i10 * a[0][2] + i11 * a[1][2])],
+    ])
+}
+
 /// True when `uv` lies on the photo (with a hair of slack for rounding at the borders).
 /// Pixels off the photo, which only a straightened crop being edited can show, render black.
 pub fn on_photo(uv: [f32; 2]) -> bool {
@@ -270,5 +284,24 @@ mod tests {
         assert!(on_photo([-0.00005, 1.00005]));
         assert!(!on_photo([-0.01, 0.5]));
         assert!(!on_photo([0.5, 1.01]));
+    }
+
+    #[test]
+    fn invert_undoes_a_crop() {
+        let crop = Crop {
+            left: 0.1,
+            top: 0.2,
+            right: 0.7,
+            bottom: 0.9,
+            angle: 7.0,
+        };
+        let a = crop_to_display(&crop, (60, 40));
+        let inv = invert(&a).unwrap();
+        for (u, v) in [(0.0, 0.0), (0.3, 0.8), (1.0, 0.5)] {
+            let d = apply(&a, u, v);
+            let back = apply(&inv, d[0], d[1]);
+            assert!((back[0] - u).abs() < 1e-5 && (back[1] - v).abs() < 1e-5);
+        }
+        assert_eq!(invert(&[[0.0; 3]; 2]), None);
     }
 }

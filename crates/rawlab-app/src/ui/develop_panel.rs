@@ -4,11 +4,14 @@
 use rawlab_core::PhotoLens;
 use rawlab_core::develop::WbPreset;
 
-use crate::state::{CropTool, CurveChannel, EditorState, HslChannel, Slider, wb_label, wb_step_label};
+use crate::state::{
+    CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, wb_label, wb_step_label,
+};
 
 use super::crop_panel::crop_section;
 use super::curve_editor::curve_editor;
 use super::lens_panel::lens_section;
+use super::masks_panel::masks_section;
 use super::slider_row::slider_row;
 
 /// Which tabs are open in the Develop panel, and a curve point being dragged.
@@ -24,6 +27,8 @@ pub struct PanelState {
     pub technical: bool,
     /// The white balance eyedropper is waiting for a click on the photo.
     pub picking_wb: bool,
+    /// The Masks tool.
+    pub masks: MaskTool,
 }
 
 impl Default for PanelState {
@@ -36,6 +41,7 @@ impl Default for PanelState {
             crop: CropTool::default(),
             technical: false,
             picking_wb: false,
+            masks: MaskTool::default(),
         }
     }
 }
@@ -56,6 +62,7 @@ impl PanelState {
         self.lens_maker = None;
         self.crop.close();
         self.picking_wb = false;
+        self.masks.photo_changed();
     }
 }
 
@@ -72,6 +79,7 @@ pub fn develop_panel(
         return response;
     };
     response.auto_straighten = crop_section(ui, st, &mut panel.crop, display);
+    masks_section(ui, st, &mut panel.masks);
     ui.separator();
 
     egui::CollapsingHeader::new("Basic")

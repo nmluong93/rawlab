@@ -6,7 +6,10 @@ use rawlab_core::{
     Crop, CurvePoint, EditHistory, EditRecipe, LensCorrection, ProfileLens, ToneCurve, WhiteBalance,
 };
 
+use rawlab_core::recipe::Mask;
+
 use super::history::{OPENED, describe_change, resume_history};
+use super::mask_edit::MaskParam;
 use super::slider::{CurveChannel, Slider};
 
 /// The photo being edited: its edit history (whose current step is the recipe) and the
@@ -229,6 +232,23 @@ impl EditorState {
         let mut next = self.recipe().clone();
         next.white_balance = wb;
         self.apply_recipe(next, label);
+    }
+
+    /// Replace the masks. `begin_edit` as in [`EditorState::set`]: one drag of a handle or
+    /// one brush stroke is one History step.
+    pub fn set_masks(&mut self, masks: Vec<Mask>, begin_edit: bool) {
+        let mut next = self.recipe().clone();
+        next.masks = masks;
+        self.apply(next, begin_edit);
+    }
+
+    /// Set one setting of mask `i` (its slider), clamped to the slider's range.
+    pub fn set_mask_amount(&mut self, i: usize, param: MaskParam, v: f32, begin_edit: bool) {
+        let mut masks = self.recipe().masks.clone();
+        let Some(m) = masks.get_mut(i) else { return };
+        let (lo, hi) = param.range();
+        *param.field(&mut m.amounts) = v.clamp(lo, hi);
+        self.set_masks(masks, begin_edit);
     }
 
     pub fn set_as_shot(&mut self) {

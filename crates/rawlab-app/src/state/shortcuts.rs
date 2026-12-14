@@ -44,6 +44,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s("Develop", "\\", "Before / after"),
     s("Develop", "J", "Show clipping"),
     s("Develop", "W", "White balance eyedropper (Esc cancels)"),
+    s("Develop", "M", "Masks tool on the photo (Esc leaves it)"),
+    s("Develop", "Delete (Masks tool)", "Delete the selected mask"),
     s("Develop", "R", "Crop & Straighten"),
     s("Develop", "Arrow keys over a slider", "Nudge it (Shift: 10x)"),
     s("Develop", "Double-click a slider or its name", "Reset it"),

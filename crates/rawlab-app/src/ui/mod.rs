@@ -11,6 +11,7 @@ mod history_panel;
 mod lens_panel;
 mod library;
 mod library_filter;
+mod masks_panel;
 mod settings_dialogs;
 mod shortcuts;
 mod slider_row;
