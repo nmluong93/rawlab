@@ -65,4 +65,8 @@ impl eframe::App for SmokeTest {
             ui.ctx().request_repaint();
         }
     }
+
+    fn on_exit(&mut self) {
+        self.app.on_exit();
+    }
 }

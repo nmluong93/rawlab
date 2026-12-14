@@ -1,0 +1,421 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::*;
+use crate::RawFrame;
+use crate::decode::{DecodeError, Orientation, PhotoSummary, PreviewImage, RawDecoder};
+use crate::recipe::CURRENT_PROCESS_VERSION;
+use crate::recipe::EditRecipe;
+
+/// A fresh, empty folder unique to one test (tests run in parallel).
+fn temp_dir(test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rawlab-catalog-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+fn new_photo(path: &str, captured: Option<&str>) -> NewPhoto {
+    NewPhoto {
+        path: PathBuf::from(path),
+        file_size: 1234,
+        camera: Some("Sony ILCE-7M2".into()),
+        lens: None,
+        captured: captured.map(str::to_string),
+    }
+}
+
+/// A decoder that reads summaries from file names, so import runs without RAW files: a file
+/// named `bad*` fails, `nopreview*` has no preview, the rest have a 40x20 preview stored
+/// sideways (EXIF 6).
+struct FakeDecoder;
+
+impl RawDecoder for FakeDecoder {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &["arw"]
+    }
+    fn decode_file(&self, _path: &Path) -> Result<RawFrame, DecodeError> {
+        Err(DecodeError::Unsupported("fake".into()))
+    }
+    fn read_summary(&self, path: &Path) -> Result<PhotoSummary, DecodeError> {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        if name.starts_with("bad") {
+            return Err(DecodeError::Corrupt("broken".into()));
+        }
+        Ok(PhotoSummary {
+            make: "Sony".into(),
+            model: "ILCE-7M2".into(),
+            lens: Some("FE 28-70mm F3.5-5.6 OSS".into()),
+            captured: Some(format!("2026:01:01 10:00:{}", name.len())),
+            orientation: Orientation::Rotate90,
+            preview: (!name.starts_with("nopreview")).then(|| PreviewImage {
+                width: 40,
+                height: 20,
+                rgb: vec![128; 40 * 20 * 3],
+            }),
+        })
+    }
+}
+
+#[test]
+fn new_catalog_is_empty() {
+    let c = Catalog::open_in_memory().unwrap();
+    assert!(c.photos().unwrap().is_empty());
+}
+
+#[test]
+fn adding_the_same_path_twice_keeps_one_photo() {
+    let mut c = Catalog::open_in_memory().unwrap();
+    let (a, added) = c
+        .add(&new_photo("/photos/_DSC3831.ARW", None), Some(b"jpeg"))
+        .unwrap();
+    assert!(added);
+    let (b, added) = c.add(&new_photo("/photos/_DSC3831.ARW", None), None).unwrap();
+    assert!(!added);
+    assert_eq!(a, b);
+    let photos = c.photos().unwrap();
+    assert_eq!(photos.len(), 1);
+    assert_eq!(photos[0].file_name, "_DSC3831.ARW");
+    assert_eq!(photos[0].camera.as_deref(), Some("Sony ILCE-7M2"));
+    assert!(photos[0].has_thumbnail);
+    assert!(!photos[0].edited);
+    assert_eq!(c.find(Path::new("/photos/_DSC3831.ARW")).unwrap(), Some(a));
+    assert_eq!(c.find(Path::new("/photos/other.ARW")).unwrap(), None);
+}
+
+#[test]
+fn photos_are_sorted_by_capture_time_then_name() {
+    let mut c = Catalog::open_in_memory().unwrap();
+    c.add(&new_photo("/p/c.arw", None), None).unwrap();
+    c.add(&new_photo("/p/b.arw", Some("2026:05:01 09:00:00")), None)
+        .unwrap();
+    c.add(&new_photo("/p/a.arw", Some("2026:06:01 09:00:00")), None)
+        .unwrap();
+    let names: Vec<_> = c.photos().unwrap().into_iter().map(|p| p.file_name).collect();
+    assert_eq!(names, ["b.arw", "a.arw", "c.arw"]);
+}
+
+#[test]
+fn recipe_roundtrip_and_edited_flag() {
+    let mut c = Catalog::open_in_memory().unwrap();
+    let (id, _) = c.add(&new_photo("/p/a.arw", None), None).unwrap();
+    assert_eq!(c.recipe(id).unwrap(), EditRecipe::default());
+
+    let edited = EditRecipe {
+        exposure: 0.7,
+        shadows: 40.0,
+        ..Default::default()
+    };
+    c.save_recipe(id, &edited).unwrap();
+    assert_eq!(c.recipe(id).unwrap(), edited);
+    assert!(c.photo(id).unwrap().edited);
+
+    // Back to the defaults (Reset All) counts as not edited.
+    c.save_recipe(id, &EditRecipe::default()).unwrap();
+    assert_eq!(c.recipe(id).unwrap(), EditRecipe::default());
+    assert!(!c.photo(id).unwrap().edited);
+}
+
+#[test]
+fn edits_survive_closing_and_reopening_the_catalog() {
+    let dir = temp_dir("reopen");
+    let file = dir.join("catalog.db");
+    let edited = EditRecipe {
+        exposure: -1.3,
+        clarity: 25.0,
+        ..Default::default()
+    };
+    let id = {
+        let mut c = Catalog::open(&file).unwrap();
+        let (id, _) = c.add(&new_photo("/p/a.arw", None), Some(b"thumb")).unwrap();
+        c.save_recipe(id, &edited).unwrap();
+        id
+    };
+    let c = Catalog::open(&file).unwrap();
+    assert_eq!(c.recipe(id).unwrap(), edited);
+    assert_eq!(c.thumbnail(id).unwrap().as_deref(), Some(&b"thumb"[..]));
+    drop(c);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn open_creates_missing_folders() {
+    let dir = temp_dir("create");
+    let file = dir.join("a").join("b").join("catalog.db");
+    Catalog::open(&file).unwrap();
+    assert!(file.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn recipe_from_a_newer_build_is_refused() {
+    let dir = temp_dir("newer-recipe");
+    let file = dir.join("catalog.db");
+    let id = {
+        let mut c = Catalog::open(&file).unwrap();
+        c.add(&new_photo("/p/a.arw", None), None).unwrap().0
+    };
+    let raw = rusqlite::Connection::open(&file).unwrap();
+    let future = format!("{{\"process_version\": {}}}", CURRENT_PROCESS_VERSION + 1);
+    raw.execute("UPDATE photos SET recipe = ?1", [future]).unwrap();
+    drop(raw);
+    let c = Catalog::open(&file).unwrap();
+    assert!(matches!(c.recipe(id), Err(CatalogError::Recipe(_))));
+    drop(c);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn catalog_from_a_newer_build_is_refused() {
+    let dir = temp_dir("newer-schema");
+    let file = dir.join("catalog.db");
+    Catalog::open(&file).unwrap();
+    let raw = rusqlite::Connection::open(&file).unwrap();
+    raw.pragma_update(None, "user_version", 99).unwrap();
+    drop(raw);
+    assert!(matches!(
+        Catalog::open(&file),
+        Err(CatalogError::NewerVersion(99))
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn thumbnails_are_replaced_and_removed_with_the_photo() {
+    let mut c = Catalog::open_in_memory().unwrap();
+    let (id, _) = c.add(&new_photo("/p/a.arw", None), None).unwrap();
+    assert_eq!(c.thumbnail(id).unwrap(), None);
+    c.set_thumbnail(id, b"one").unwrap();
+    c.set_thumbnail(id, b"two").unwrap();
+    assert_eq!(c.thumbnail(id).unwrap().as_deref(), Some(&b"two"[..]));
+
+    c.remove(id).unwrap();
+    assert!(c.photos().unwrap().is_empty());
+    assert_eq!(c.thumbnail(id).unwrap(), None);
+    assert!(matches!(c.photo(id), Err(CatalogError::NotFound(_))));
+    assert!(matches!(c.recipe(id), Err(CatalogError::NotFound(_))));
+    assert!(matches!(
+        c.save_recipe(id, &EditRecipe::default()),
+        Err(CatalogError::NotFound(_))
+    ));
+    assert!(matches!(
+        c.set_thumbnail(id, b"x"),
+        Err(CatalogError::NotFound(_))
+    ));
+}
+
+#[test]
+fn collect_finds_raw_files_in_folders_in_any_case() {
+    let dir = temp_dir("collect");
+    for f in [
+        "a.ARW",
+        "b.jpg",
+        "sub/c.arw",
+        "sub/deeper/d.Arw",
+        ".hidden/e.arw",
+        ".f.arw",
+    ] {
+        let p = dir.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"x").unwrap();
+    }
+    let dir = dir.canonicalize().unwrap();
+    // The folder and one file inside it: the file is listed once.
+    let found = collect_raw_files(&[dir.clone(), dir.join("a.ARW"), dir.join("b.jpg")], &["arw"]);
+    let rel: Vec<_> = found
+        .iter()
+        .map(|p| p.strip_prefix(&dir).unwrap().to_path_buf())
+        .collect();
+    assert_eq!(
+        rel,
+        [
+            PathBuf::from("a.ARW"),
+            PathBuf::from("sub/c.arw"),
+            PathBuf::from("sub/deeper/d.Arw")
+        ]
+    );
+    // A missing path is skipped.
+    assert!(collect_raw_files(&[dir.join("nope.arw")], &["arw"]).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn import_adds_new_files_skips_known_ones_and_reports_failures() {
+    let dir = temp_dir("import");
+    for f in ["one.arw", "nopreview.arw", "bad.arw"] {
+        std::fs::write(dir.join(f), b"raw bytes").unwrap();
+    }
+    let files = collect_raw_files(std::slice::from_ref(&dir), &["arw"]);
+    let mut c = Catalog::open_in_memory().unwrap();
+
+    let first = import_files(&mut c, &files, &FakeDecoder);
+    assert_eq!(first.added, 2);
+    assert_eq!(first.photos.len(), 2);
+    assert_eq!(first.failed.len(), 1);
+    assert!(first.failed[0].0.ends_with("bad.arw"));
+
+    let photos = c.photos().unwrap();
+    let one = photos.iter().find(|p| p.file_name == "one.arw").unwrap();
+    assert_eq!(one.lens.as_deref(), Some("FE 28-70mm F3.5-5.6 OSS"));
+    assert!(one.has_thumbnail);
+    // The sideways 40x20 preview is stored upright.
+    let thumb = decode_thumbnail(&c.thumbnail(one.id).unwrap().unwrap()).unwrap();
+    assert_eq!((thumb.width, thumb.height), (20, 40));
+    let nopreview = photos.iter().find(|p| p.file_name == "nopreview.arw").unwrap();
+    assert!(!nopreview.has_thumbnail);
+
+    // Edits survive a second import of the same folder.
+    let edited = EditRecipe {
+        exposure: 1.0,
+        ..Default::default()
+    };
+    c.save_recipe(one.id, &edited).unwrap();
+    let again = import_files(&mut c, &files, &FakeDecoder);
+    assert_eq!(again.added, 0);
+    assert_eq!(again.photos, first.photos);
+    assert_eq!(c.recipe(one.id).unwrap(), edited);
+    assert_eq!(c.photos().unwrap().len(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn thumbnail_size_fits_and_never_enlarges() {
+    assert_eq!(thumbnail_size((6000, 4000), 320), (320, 213));
+    assert_eq!(thumbnail_size((4000, 6000), 320), (213, 320));
+    assert_eq!(thumbnail_size((100, 50), 320), (100, 50));
+    assert_eq!(thumbnail_size((10000, 1), 320), (320, 1));
+    assert_eq!(thumbnail_size((0, 0), 320), (1, 1));
+}
+
+#[test]
+fn preview_thumbnail_turns_and_scales() {
+    let preview = PreviewImage {
+        width: 1600,
+        height: 1000,
+        rgb: vec![0; 1600 * 1000 * 3],
+    };
+    let upright = preview_thumbnail(preview.clone(), Orientation::Normal, 320);
+    assert_eq!((upright.width, upright.height), (320, 200));
+    let turned = preview_thumbnail(preview, Orientation::Rotate270, 320);
+    assert_eq!((turned.width, turned.height), (200, 320));
+    assert_eq!(turned.rgb.len(), 200 * 320 * 3);
+    // A preview whose pixels do not match its size gives an empty image, not a panic.
+    let broken = PreviewImage {
+        width: 10,
+        height: 10,
+        rgb: vec![0; 5],
+    };
+    assert_eq!(preview_thumbnail(broken, Orientation::Normal, 320).width, 0);
+}
+
+#[test]
+fn thumbnail_encodes_and_decodes() {
+    let rgba: Vec<u8> = (0..32 * 16).flat_map(|_| [200, 100, 50, 255]).collect();
+    let jpeg = encode_thumbnail(32, 16, &rgba, crate::export::PixelLayout::Rgba8).unwrap();
+    let t = decode_thumbnail(&jpeg).unwrap();
+    assert_eq!((t.width, t.height), (32, 16));
+    let px = &t.rgba[..4];
+    assert!(px[0].abs_diff(200) <= 4 && px[1].abs_diff(100) <= 4 && px[2].abs_diff(50) <= 4 && px[3] == 255);
+    assert!(decode_thumbnail(b"not a jpeg").is_err());
+}
+
+#[test]
+fn refused_catalog_is_left_untouched() {
+    let dir = temp_dir("refused-untouched");
+    let file = dir.join("catalog.db");
+    let raw = rusqlite::Connection::open(&file).unwrap();
+    raw.pragma_update(None, "user_version", 99).unwrap();
+    drop(raw);
+    assert!(matches!(
+        Catalog::open(&file),
+        Err(CatalogError::NewerVersion(99))
+    ));
+    let raw = rusqlite::Connection::open(&file).unwrap();
+    let mode: String = raw
+        .pragma_query_value(None, "journal_mode", |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "delete");
+    drop(raw);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn import_reports_a_path_the_catalog_cannot_store() {
+    use std::os::unix::ffi::OsStrExt;
+    let bad = PathBuf::from(std::ffi::OsStr::from_bytes(b"/photos/\xff.arw"));
+    let mut c = Catalog::open_in_memory().unwrap();
+    let report = import_files(&mut c, &[bad], &FakeDecoder);
+    assert_eq!(report.added, 0);
+    assert_eq!(report.failed.len(), 1);
+    assert!(report.failed[0].1.contains("UTF-8"), "{}", report.failed[0].1);
+}
+
+#[test]
+fn many_connections_can_create_a_new_catalog_at_once() {
+    // First run: the UI and a worker may both open a catalog that does not exist yet. Each
+    // must see the finished schema rather than fail on the other's half-done migration.
+    let path = temp_dir("concurrent-create").join("catalog.db");
+    let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let (path, start) = (path.clone(), start.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                Catalog::open(&path).map(|c| c.photos().map(|p| p.len()))
+            })
+        })
+        .collect();
+    for handle in handles {
+        let opened = handle.join().expect("no panic");
+        assert!(matches!(opened, Ok(Ok(0))), "{opened:?}");
+    }
+}
+
+#[test]
+fn conditional_save_writes_only_while_current() {
+    let mut c = Catalog::open_in_memory().unwrap();
+    let (id, _) = c.add(&new_photo("/p/a.ARW", None), None).unwrap();
+    let newer = EditRecipe {
+        exposure: 2.0,
+        ..Default::default()
+    };
+    let older = EditRecipe {
+        exposure: 1.0,
+        ..Default::default()
+    };
+    assert!(c.save_recipe_if(id, &newer, || true).unwrap());
+    assert!(!c.save_recipe_if(id, &older, || false).unwrap());
+    assert_eq!(c.recipe(id).unwrap(), newer);
+    assert!(matches!(
+        c.save_recipe_if(PhotoId(99), &older, || true),
+        Err(CatalogError::NotFound(99))
+    ));
+}
+
+#[test]
+fn a_short_busy_timeout_fails_fast_while_another_connection_writes() {
+    let path = temp_dir("short-busy").join("catalog.db");
+    let mut writer = Catalog::open(&path).unwrap();
+    let (id, _) = writer.add(&new_photo("/p/a.ARW", None), None).unwrap();
+    let ui = Catalog::open(&path).unwrap();
+    ui.set_busy_timeout(Duration::from_millis(20)).unwrap();
+    let edits = EditRecipe {
+        exposure: 1.0,
+        ..Default::default()
+    };
+    // The writer holds the write lock while its check runs; the UI's save meanwhile must give
+    // up quickly instead of waiting out the default 5 s.
+    let saved = writer.save_recipe_if(id, &EditRecipe::default(), || {
+        let started = std::time::Instant::now();
+        assert!(ui.save_recipe(id, &edits).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        true
+    });
+    assert!(saved.unwrap());
+    ui.save_recipe(id, &edits).unwrap();
+    assert_eq!(writer.recipe(id).unwrap(), edits);
+}

@@ -46,14 +46,18 @@ crates/
                   their guide images
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
                   data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
+    src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),
+                  schema (migrations on PRAGMA user_version), import, thumbnail
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
     src/          engine (public facade), image (per-photo upload), guides (local-control
                   guide images), pipelines (shaders, develop pass, preview pacing),
                   readback (export), uniforms (WGSL layouts), device
   rawlab-app    egui / eframe UI only
-    src/          app (window shell), jobs (background work), state/ (testable logic:
-                  slider, editor, curve_edit, export_dialog, files), ui/ (panels and
-                  widgets)
+    src/          app/ (shell: window and jobs results; develop: open photo, preview,
+                  export; library: catalog, import, grid; thumbnails; save: autosave),
+                  jobs (background work), state/ (testable logic: slider, editor,
+                  curve_edit, export_dialog, files, library, pending_saves, thumb_cache),
+                  ui/ (panels and widgets)
 ```
 
 - **Layers depend downward only:** app -> gpu -> core. `rawlab-core` has no GPU or UI deps.
@@ -78,7 +82,11 @@ crates/
   tolerance.
 - **Working color space:** linear, wide gamut (Rec.2020 primaries, D65). Output transforms happen
   only at display and export.
-- **Catalog (later steps):** SQLite via `rusqlite`, one file. Recipes stored as versioned JSON.
+- **Catalog:** SQLite via `rusqlite` (bundled), one file at `~/Pictures/rawlab/rawlab-catalog.db`
+  in WAL mode. Photos are referenced by the canonical path of their original; recipes are stored
+  as versioned JSON (`NULL` = not edited) and thumbnails as small JPEGs. Schema changes are new
+  entries in `catalog/schema.rs` `MIGRATIONS`, never edits to shipped ones. A catalog or recipe
+  from a newer build is refused, never overwritten. Each thread opens its own `Catalog`.
 
 ## Code conventions
 
@@ -175,6 +183,9 @@ Follow these in every change. A PR that breaks one says why in its description.
   `egui_kittest`: find a widget by its label, click or drag it, check the recipe. A new panel
   row or dialog control gets one. Every input widget needs an accessible name (tie it to its
   label with `labelled_by`); the harness fails the test otherwise.
+- **Whole-app tests** (`rawlab-app/src/app/tests.rs`) run the real `RawlabApp` headless on a
+  GPU with a throwaway catalog (`RawlabApp::with_catalog`, never the user's): open a synthetic
+  photo, move a slider, check the rendered preview, press shortcuts. Skipped without a GPU.
 - CI launches the real app on macOS with `rawlab --smoke-test` (draws a few frames, quits).
 - RAW sample files are **not committed** (too large). Put them in `test-images/` (git-ignored).
   Tests that need them are `#[ignore]` and run with `cargo test -- --ignored`.

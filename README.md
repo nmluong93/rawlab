@@ -3,7 +3,8 @@
 An offline, non-destructive RAW photo editor. Fast and lightweight, built in Rust with GPU
 processing (wgpu, Metal on macOS). Sony ARW first, every Bayer camera supported.
 
-Status: **step 1 of 4, core prototype.** Open a RAW, adjust white balance and tone, export JPEG.
+Status: **step 3 of 4 under way.** Import RAWs into a catalog, edit them in Develop, come back
+later and carry on where you left off, export JPEG.
 
 ## Run
 
@@ -11,10 +12,21 @@ Requires Rust (stable). On macOS nothing else is needed.
 
 ```
 cargo run --release -p rawlab-app                  # opens the app
-cargo run --release -p rawlab-app -- DSC01234.ARW  # opens a file directly
+cargo run --release -p rawlab-app -- DSC01234.ARW  # imports a file and opens it
 ```
 
-Shortcuts: Cmd+O open, Cmd+E export, Cmd+Z undo, Cmd+Shift+Z redo. Double-click a slider to reset it.
+Shortcuts: Cmd+Shift+I import, Cmd+O import one file and open it, G Library, D Develop,
+Cmd+E export, Cmd+Z undo, Cmd+Shift+Z redo. Double-click a slider to reset it.
+
+## Catalog
+
+Like Lightroom Classic, rawlab keeps a catalog: `~/Pictures/rawlab/rawlab-catalog.db`, one
+SQLite file. Import adds photos (files, or whole folders searched recursively) by reference:
+originals stay where they are and are never written. The Library grid shows every photo with a
+thumbnail (first the preview embedded by the camera, then a render of your edits). Double-click
+a photo to edit it in Develop; edits are saved to the catalog automatically half a second after
+you stop changing them, and restored when you open the photo again. "Remove from catalog"
+forgets the photo and its edits and leaves the file alone.
 
 ## Test and benchmark
 
@@ -46,8 +58,8 @@ CC BY-SA 3.0; see `crates/rawlab-core/data/lensfun/LICENSE.md`.
 
 | Crate | Role |
 | --- | --- |
-| `rawlab-core` | Decoding, edit recipe, color math, CPU reference pipeline, JPEG export |
+| `rawlab-core` | Decoding, edit recipe, color math, CPU reference pipeline, JPEG export, catalog |
 | `rawlab-gpu` | GPU pipeline: demosaic once per photo, one fused develop pass per change |
-| `rawlab-app` | egui window, sliders, undo, open and export |
+| `rawlab-app` | egui window: Library grid and import, Develop sliders, undo, export |
 
 See `CLAUDE.md` for the rules this project follows.
