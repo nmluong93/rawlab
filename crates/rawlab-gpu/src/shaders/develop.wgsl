@@ -1,7 +1,7 @@
 // Pass 2, on every change: all per-pixel adjustments fused in one shader.
-// Process versions 1 and 2 (they differ only in the tone function, picked by tone_b.w). Must
-// match rawlab_core::develop::{develop_pixel, tone_v1, tone_v2, adjust_color, lens_map} and
-// rawlab_core::curve::apply.
+// Process versions 1 to 3, picked by tone_b.w: 2 changes the tone function, 3 the white
+// balance of clipped highlights. Must match rawlab_core::develop::{develop_pixel, tone_v1,
+// tone_v2, highlights, adjust_color, lens_map} and rawlab_core::curve::apply.
 
 struct DevelopParams {
     wb: vec4<f32>,
@@ -21,7 +21,7 @@ struct DevelopParams {
     view: vec4<f32>,
     // exposure gain, contrast, highlights, shadows
     tone_a: vec4<f32>,
-    // whites, blacks, mip level, process version (1 or 2)
+    // whites, blacks, mip level, process version (1, 2 or 3)
     tone_b: vec4<f32>,
     // vibrance, saturation, curve on (0/1), color stage on (0/1)
     color: vec4<f32>,
@@ -62,6 +62,9 @@ const BLACKS_V2_AMOUNT: f32 = 0.2;
 const BLACKS_V2_REACH: f32 = 0.45;
 const WHITES_V2_AMOUNT: f32 = 0.25;
 const WHITES_V2_START: f32 = 0.5;
+// rawlab_core::develop::highlights
+const RECOVERY_START: f32 = 0.85;
+const RECOVERY_FULL: f32 = 0.97;
 const CURVE_GAMMA: f32 = 2.2;
 const GUIDE_LUMA = vec3<f32>(0.25, 0.5, 0.25);
 const LOG_FLOOR: f32 = 1e-6;
@@ -163,6 +166,18 @@ fn tone_v2(v_in: f32) -> f32 {
         return SHOULDER + x - x * x / (4.0 * room);
     }
     return v;
+}
+
+// White balance and clipped highlights: versions 1 and 2 clip each balanced channel at 1;
+// version 3 keeps each channel and blends toward neutral near the sensor's clip.
+fn white_balance(cam: vec3<f32>) -> vec3<f32> {
+    let b = cam * P.wb.xyz;
+    if (P.tone_b.w < 2.5) {
+        return min(b, vec3<f32>(1.0));
+    }
+    let k = smoothstep(RECOVERY_START, RECOVERY_FULL, max(cam.x, max(cam.y, cam.z)));
+    let m = max(b.x, max(b.y, b.z));
+    return b + k * (vec3<f32>(m) - b);
 }
 
 fn tone(v: f32) -> f32 {
@@ -564,7 +579,7 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         cam = apply_detail(guide_uv, cam);
     }
 
-    let balanced = min(cam * P.wb.xyz, vec3<f32>(1.0));
+    let balanced = white_balance(cam);
     var rgb = max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0)) * P.tone_a.x * gain;
     if (P.local.w > 0.5) {
         rgb = apply_local(rgb, cam, guide_uv);

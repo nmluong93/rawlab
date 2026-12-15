@@ -42,7 +42,8 @@ crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
     src/recipe/   EditRecipe (edit), process versions, panels, crop, detail, masks (local
                   adjustments), groups (Copy/Paste setting groups)
-    src/develop/  params (recipe -> numbers, per process version), demosaic, detail
+    src/develop/  params (recipe -> numbers, per process version), demosaic, highlights
+                  (white balance and clipped-highlight reconstruction), detail
                   (sharpening, noise reduction), lens (distortion, CA and vignetting tables),
                   local_adjust (texture, clarity, dehaze), masks (linear, radial, brush),
                   tone, color_adjust, geometry (crop, straighten, zoom window), view (preview
@@ -169,7 +170,8 @@ Follow these in every change. A PR that breaks one says why in its description.
   enum, matched exhaustively), never on the raw number. A new version adds an enum variant and a
   new code path; the old path stays. `DevelopParams::resolve` branches on it, and
   `DevelopParams::process` carries it to the stage modules and (as `tone_b.w`) to the develop
-  shader, which branch on it where the math differs (today: `develop/tone.rs`). An old recipe
+  shader, which branch on it where the math differs (today: `develop/tone.rs` and
+  `develop/highlights.rs`). An old recipe
   moves to the current version only when the user asks (`EditorState::update_process_version`).
 - **Single mapping table:** a slider maps to its recipe field in one place
   (`slider_field!` in `state/slider/controls.rs`). Do not add parallel `match` blocks for get and set.

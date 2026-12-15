@@ -143,6 +143,25 @@ fn old_process_version_updates_in_one_undoable_step() {
     assert_eq!(s.recipe(), &old);
     // A current recipe has nothing to update.
     assert!(!state().has_old_process());
+    assert_eq!(state().process_update_note(), "");
+}
+
+#[test]
+fn the_update_note_says_what_an_old_version_lacks() {
+    let with = |v: u32| {
+        state().with_recipe_for_test(EditRecipe {
+            process_version: v,
+            ..Default::default()
+        })
+    };
+    assert_eq!(
+        with(1).process_update_note(),
+        "This photo uses process version 1: weaker Blacks and Whites, no highlight recovery."
+    );
+    assert_eq!(
+        with(2).process_update_note(),
+        "This photo uses process version 2: no highlight recovery."
+    );
 }
 
 #[test]

@@ -168,23 +168,47 @@ fn whites_and_blacks_match_cpu() {
 }
 
 #[test]
-fn both_process_versions_match_cpu() {
-    // Full-strength Whites and Blacks, and enough exposure to reach the shoulder, in the
-    // current version and in version 1 (old recipes must keep rendering with the old math).
-    for (process_version, whites, blacks) in [
-        (1, 100.0, -100.0),
-        (1, -100.0, 100.0),
-        (2, 100.0, -100.0),
-        (2, -100.0, 100.0),
+fn every_process_version_matches_cpu() {
+    // Full-strength Whites and Blacks, and enough exposure to reach the shoulder, in every
+    // version (old recipes must keep rendering with their own math). Pulling Exposure down
+    // shows the highlight data version 3 keeps and earlier versions clip.
+    for (process_version, exposure, whites, blacks) in [
+        (1, 0.7, 100.0, -100.0),
+        (1, 0.7, -100.0, 100.0),
+        (2, 0.7, 100.0, -100.0),
+        (2, 0.7, -100.0, 100.0),
+        (3, 0.7, 100.0, -100.0),
+        (2, -1.5, 0.0, 0.0),
+        (3, -1.5, 0.0, 0.0),
     ] {
         let r = EditRecipe {
             process_version,
-            exposure: 0.7,
+            exposure,
             whites,
             blacks,
             ..Default::default()
         };
         assert_matches_cpu(&gradient_frame(64, 48), &r);
+    }
+}
+
+#[test]
+fn highlight_reconstruction_matches_cpu_near_the_clip() {
+    // Bright flat patches: below the blend, inside it, and with a channel clipped.
+    for cam in [
+        [0.8, 0.7, 0.75],
+        [0.95, 0.9, 0.92],
+        [1.0, 1.0, 0.9],
+        [1.0, 1.0, 1.0],
+    ] {
+        for process_version in [2, 3] {
+            let r = EditRecipe {
+                process_version,
+                exposure: -1.0,
+                ..Default::default()
+            };
+            assert_matches_cpu(&flat_frame(16, 12, cam), &r);
+        }
     }
 }
 

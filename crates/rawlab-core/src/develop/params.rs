@@ -65,9 +65,12 @@ impl DevelopParams {
     /// Resolve `recipe` for `frame` with the develop math the recipe's process version asks for.
     pub fn resolve(frame: &RawFrame, recipe: &EditRecipe) -> Self {
         match recipe.process() {
-            // V2 changes only the tone function (see `tone::tone`); the numbers it reads are
-            // resolved the same way.
-            v @ (ProcessVersion::V1 | ProcessVersion::V2) => Self::resolve_with(frame, recipe, v),
+            // V2 changes only the tone function (`tone::tone`) and V3 only the white balance
+            // of clipped highlights (`highlights`); the numbers they read are resolved the same
+            // way.
+            v @ (ProcessVersion::V1 | ProcessVersion::V2 | ProcessVersion::V3) => {
+                Self::resolve_with(frame, recipe, v)
+            }
         }
     }
 

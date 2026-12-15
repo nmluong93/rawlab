@@ -4,7 +4,8 @@
 //! specification: it is used in tests and as a fallback, and GPU output must match it.
 //!
 //! One module per stage, in pipeline order, each matching a block of `develop.wgsl`:
-//! `params` (recipe to numbers, dispatched on process version), `demosaic`, `detail` (noise reduction and sharpening), `lens` (distortion,
+//! `params` (recipe to numbers, dispatched on process version), `demosaic`, `highlights`
+//! (white balance and clipped-highlight reconstruction), `detail` (noise reduction and sharpening), `lens` (distortion,
 //! chromatic aberration and vignetting), `local_adjust`
 //! (Texture, Clarity, Dehaze), `masks` (local adjustments), `tone`, `color_adjust`, `geometry` (crop, straighten and the
 //! zoomed window), `view` (preview-only options: window, clipping overlay), `white_balance` (presets and
@@ -14,6 +15,7 @@ mod color_adjust;
 mod demosaic;
 mod detail;
 pub mod geometry;
+mod highlights;
 mod lens;
 mod local_adjust;
 mod masks;
