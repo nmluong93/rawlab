@@ -93,13 +93,16 @@ pub fn read_dcp(bytes: &[u8]) -> Result<Dcp, DcpError> {
             return Ok(None);
         };
         let data = t.numbers(&e).ok_or(DcpError::Damaged("table data"))?;
-        let n = (hd as usize) * (sd as usize) * (vd as usize).max(1);
         if hd == 0 || sd == 0 {
             return Err(DcpError::Damaged("table size"));
         }
-        if n > PROFILE_MAX_ENTRIES {
-            return Err(DcpError::TooLarge);
-        }
+        // The sizes come from the file: multiply with checks so a damaged
+        // file cannot overflow.
+        let n = (hd as usize)
+            .checked_mul(sd as usize)
+            .and_then(|x| x.checked_mul((vd as usize).max(1)))
+            .filter(|&n| n <= PROFILE_MAX_ENTRIES)
+            .ok_or(DcpError::TooLarge)?;
         if data.len() < n * 3 {
             return Err(DcpError::Damaged("table data is short"));
         }
@@ -118,9 +121,9 @@ pub fn read_dcp(bytes: &[u8]) -> Result<Dcp, DcpError> {
         table(hs_dims, tag::HUE_SAT_DATA_2, hs_srgb)?,
     ];
     let look = table(dims(tag::LOOK_DIMS), tag::LOOK_DATA, srgb(tag::LOOK_ENCODING))?;
-    if hue_sat[0].as_ref().map_or(0, |t| t.entries.len()) + look.as_ref().map_or(0, |t| t.entries.len())
-        > PROFILE_MAX_ENTRIES
-    {
+    // One blended HueSatMap and the look table share the GPU buffer.
+    let size = |t: &Option<Arc<ProfileTable>>| t.as_ref().map_or(0, |t| t.entries.len());
+    if size(&hue_sat[0]).max(size(&hue_sat[1])) + size(&look) > PROFILE_MAX_ENTRIES {
         return Err(DcpError::TooLarge);
     }
     let tone_curve = t
@@ -440,6 +443,24 @@ mod tests {
         huge.retain(|f| f.0 != tag::HUE_SAT_DIMS);
         huge.push((tag::HUE_SAT_DIMS, Value::Long(vec![360, 100, 1])));
         assert!(matches!(read_dcp(&dcp(&huge, false)), Err(DcpError::TooLarge)));
+    }
+
+    #[test]
+    fn huge_table_sizes_do_not_overflow() {
+        let mut huge = fields(6, 3, 1);
+        huge.retain(|f| f.0 != tag::HUE_SAT_DIMS);
+        huge.push((tag::HUE_SAT_DIMS, Value::Long(vec![u32::MAX; 3])));
+        assert!(matches!(read_dcp(&dcp(&huge, false)), Err(DcpError::TooLarge)));
+    }
+
+    #[test]
+    fn the_second_hue_sat_map_counts_toward_the_buffer() {
+        // Only the second map is present; with the 24-row look table it no
+        // longer fits the GPU buffer.
+        let rows = (PROFILE_MAX_ENTRIES - 10) as u32;
+        let mut f = fields(rows, 1, 1);
+        f.retain(|f| f.0 != tag::HUE_SAT_DATA_1);
+        assert!(matches!(read_dcp(&dcp(&f, false)), Err(DcpError::TooLarge)));
     }
 
     #[test]
