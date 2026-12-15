@@ -15,6 +15,8 @@ use super::masks::MaskParams;
 /// Recipe values resolved into the numbers the pipeline uses directly.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DevelopParams {
+    /// The develop math to run. Stages whose math differs between versions branch on it.
+    pub process: ProcessVersion,
     /// Multipliers applied to camera RGB, scaled so the smallest is 1.
     pub wb: [f32; 3],
     /// White-balanced camera RGB to linear Rec.2020.
@@ -63,11 +65,13 @@ impl DevelopParams {
     /// Resolve `recipe` for `frame` with the develop math the recipe's process version asks for.
     pub fn resolve(frame: &RawFrame, recipe: &EditRecipe) -> Self {
         match recipe.process() {
-            ProcessVersion::V1 => Self::resolve_v1(frame, recipe),
+            // V2 changes only the tone function (see `tone::tone`); the numbers it reads are
+            // resolved the same way.
+            v @ (ProcessVersion::V1 | ProcessVersion::V2) => Self::resolve_with(frame, recipe, v),
         }
     }
 
-    fn resolve_v1(frame: &RawFrame, recipe: &EditRecipe) -> Self {
+    fn resolve_with(frame: &RawFrame, recipe: &EditRecipe, process: ProcessVersion) -> Self {
         let r = recipe.clamped();
         let mult = match r.white_balance {
             WhiteBalance::AsShot => frame.as_shot_wb,
@@ -78,6 +82,7 @@ impl DevelopParams {
         let min = mult.iter().cloned().fold(f32::INFINITY, f32::min).max(1e-6);
         let curve_on = !curve::is_identity(&r.tone_curve);
         Self {
+            process,
             wb: mult.map(|m| m / min),
             cam_to_rgb: color::cam_to_rec2020(&frame.xyz_to_cam),
             rgb_to_out: color::rec2020_to_srgb(),

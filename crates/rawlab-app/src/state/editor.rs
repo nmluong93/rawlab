@@ -2,6 +2,7 @@
 //! which records a labelled History step (memento: whole recipe snapshots) and bumps the
 //! revision.
 
+use rawlab_core::recipe::{CURRENT_PROCESS_VERSION, ProcessVersion};
 use rawlab_core::{
     Crop, CurvePoint, EditHistory, EditRecipe, LensCorrection, ProfileLens, ToneCurve, WhiteBalance,
 };
@@ -268,6 +269,19 @@ impl EditorState {
         let mut next = self.recipe().clone();
         next.white_balance = WhiteBalance::AsShot;
         self.apply(next, true);
+    }
+
+    /// The recipe was made with an older process version than new edits get.
+    pub fn has_old_process(&self) -> bool {
+        self.recipe().process() != ProcessVersion::CURRENT
+    }
+
+    /// Move the recipe to the current process version, keeping every slider value. The look
+    /// can change (that is the point), so it is one undoable History step.
+    pub fn update_process_version(&mut self) {
+        let mut next = self.recipe().clone();
+        next.process_version = CURRENT_PROCESS_VERSION;
+        self.apply_recipe(next, "Update Process Version");
     }
 
     pub fn reset_all(&mut self) {

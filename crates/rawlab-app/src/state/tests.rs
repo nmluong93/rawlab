@@ -105,6 +105,33 @@ fn reset_all_is_undoable() {
 }
 
 #[test]
+fn old_process_version_updates_in_one_undoable_step() {
+    let old = EditRecipe {
+        process_version: 1,
+        blacks: -40.0,
+        ..Default::default()
+    };
+    let mut s = state().with_recipe_for_test(old.clone());
+    assert!(s.has_old_process());
+    s.update_process_version();
+    assert!(!s.has_old_process());
+    // Every setting is kept; only the math changes.
+    assert_eq!(
+        s.recipe().process_version,
+        rawlab_core::recipe::CURRENT_PROCESS_VERSION
+    );
+    assert_eq!(s.value(Slider::Blacks), -40.0);
+    assert_eq!(
+        s.history().steps().last().map(|st| st.label.as_str()),
+        Some("Update Process Version")
+    );
+    s.undo();
+    assert_eq!(s.recipe(), &old);
+    // A current recipe has nothing to update.
+    assert!(!state().has_old_process());
+}
+
+#[test]
 fn unchanged_value_does_not_bump_revision() {
     let mut s = state();
     s.set(Slider::Blacks, 0.0, true);

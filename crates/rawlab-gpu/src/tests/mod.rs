@@ -168,6 +168,27 @@ fn whites_and_blacks_match_cpu() {
 }
 
 #[test]
+fn both_process_versions_match_cpu() {
+    // Full-strength Whites and Blacks, and enough exposure to reach the shoulder, in the
+    // current version and in version 1 (old recipes must keep rendering with the old math).
+    for (process_version, whites, blacks) in [
+        (1, 100.0, -100.0),
+        (1, -100.0, 100.0),
+        (2, 100.0, -100.0),
+        (2, -100.0, 100.0),
+    ] {
+        let r = EditRecipe {
+            process_version,
+            exposure: 0.7,
+            whites,
+            blacks,
+            ..Default::default()
+        };
+        assert_matches_cpu(&gradient_frame(64, 48), &r);
+    }
+}
+
+#[test]
 fn white_balance_matches_cpu() {
     let r = EditRecipe {
         white_balance: WhiteBalance::Custom {

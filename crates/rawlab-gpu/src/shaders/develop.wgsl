@@ -1,6 +1,7 @@
 // Pass 2, on every change: all per-pixel adjustments fused in one shader.
-// Process version 1. Must match rawlab_core::develop::{develop_pixel, tone_v1, adjust_color,
-// lens_map} and rawlab_core::curve::apply.
+// Process versions 1 and 2 (they differ only in the tone function, picked by tone_b.w). Must
+// match rawlab_core::develop::{develop_pixel, tone_v1, tone_v2, adjust_color, lens_map} and
+// rawlab_core::curve::apply.
 
 struct DevelopParams {
     wb: vec4<f32>,
@@ -20,7 +21,7 @@ struct DevelopParams {
     view: vec4<f32>,
     // exposure gain, contrast, highlights, shadows
     tone_a: vec4<f32>,
-    // whites, blacks, mip level, unused
+    // whites, blacks, mip level, process version (1 or 2)
     tone_b: vec4<f32>,
     // vibrance, saturation, curve on (0/1), color stage on (0/1)
     color: vec4<f32>,
@@ -57,6 +58,10 @@ struct DevelopParams {
 const LUMA = vec3<f32>(0.2627002, 0.6779981, 0.0593017);
 const TONE_GAMMA: f32 = 2.2;
 const SHOULDER: f32 = 0.85;
+const BLACKS_V2_AMOUNT: f32 = 0.2;
+const BLACKS_V2_REACH: f32 = 0.45;
+const WHITES_V2_AMOUNT: f32 = 0.25;
+const WHITES_V2_START: f32 = 0.5;
 const CURVE_GAMMA: f32 = 2.2;
 const GUIDE_LUMA = vec3<f32>(0.25, 0.5, 0.25);
 const LOG_FLOOR: f32 = 1e-6;
@@ -103,19 +108,9 @@ fn bell(x: f32, center: f32, width: f32) -> f32 {
     return exp(-d * d);
 }
 
-fn tone_v1(v_in: f32) -> f32 {
+// Contrast on the 0..1 part; anything above 1 is carried along unchanged.
+fn tone_contrast(v: f32) -> f32 {
     let contrast = P.tone_a.y;
-    let highlights = P.tone_a.z;
-    let shadows = P.tone_a.w;
-    let whites = P.tone_b.x;
-    let blacks = P.tone_b.y;
-    var v = v_in;
-    v += shadows * 0.25 * bell(v, 0.25, 0.22);
-    v += highlights * 0.25 * bell(v, 0.75, 0.22);
-    v += blacks * 0.08 * (1.0 - smoothstep(0.0, 0.35, v));
-    v += whites * 0.10 * smoothstep(0.55, 1.0, v);
-    v = max(v, 0.0);
-
     let b = min(v, 1.0);
     let over = v - b;
     var shaped: f32;
@@ -125,13 +120,56 @@ fn tone_v1(v_in: f32) -> f32 {
     } else {
         shaped = 0.5 + (b - 0.5) * (1.0 + 0.5 * contrast);
     }
-    v = shaped + over;
+    return shaped + over;
+}
+
+fn tone_v1(v_in: f32) -> f32 {
+    let highlights = P.tone_a.z;
+    let shadows = P.tone_a.w;
+    let whites = P.tone_b.x;
+    let blacks = P.tone_b.y;
+    var v = v_in;
+    v += shadows * 0.25 * bell(v, 0.25, 0.22);
+    v += highlights * 0.25 * bell(v, 0.75, 0.22);
+    v += blacks * 0.08 * (1.0 - smoothstep(0.0, 0.35, v));
+    v += whites * 0.10 * smoothstep(0.55, 1.0, v);
+    v = tone_contrast(max(v, 0.0));
 
     if (v > SHOULDER) {
         let room = 1.0 - SHOULDER;
         v = SHOULDER + room * (1.0 - exp(-(v - SHOULDER) / room));
     }
     return v;
+}
+
+fn tone_v2(v_in: f32) -> f32 {
+    let highlights = P.tone_a.z;
+    let shadows = P.tone_a.w;
+    let whites = P.tone_b.x;
+    let blacks = P.tone_b.y;
+    var v = v_in;
+    v += shadows * 0.25 * bell(v, 0.25, 0.22);
+    v += highlights * 0.25 * bell(v, 0.75, 0.22);
+    v += blacks * BLACKS_V2_AMOUNT * (1.0 - smoothstep(0.0, BLACKS_V2_REACH, v));
+    v += whites * WHITES_V2_AMOUNT * smoothstep(WHITES_V2_START, 1.0, v);
+    v = tone_contrast(max(v, 0.0));
+
+    let room = 1.0 - SHOULDER;
+    let x = v - SHOULDER;
+    if (x >= 2.0 * room) {
+        return 1.0;
+    }
+    if (x > 0.0) {
+        return SHOULDER + x - x * x / (4.0 * room);
+    }
+    return v;
+}
+
+fn tone(v: f32) -> f32 {
+    if (P.tone_b.w > 1.5) {
+        return tone_v2(v);
+    }
+    return tone_v1(v);
 }
 
 fn m3(m: array<vec3<f32>, 3>, v: vec3<f32>) -> vec3<f32> {
@@ -537,7 +575,7 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
 
     let l = dot(rgb, LUMA);
     let v = pow(max(l, 0.0), 1.0 / TONE_GAMMA);
-    let l2 = pow(tone_v1(v), TONE_GAMMA);
+    let l2 = pow(tone(v), TONE_GAMMA);
     var toned: vec3<f32>;
     if (l > 1e-6) {
         toned = rgb * (l2 / l);

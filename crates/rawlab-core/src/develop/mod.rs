@@ -34,7 +34,7 @@ pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_view};
 pub(crate) use pixel::{luma, working_rgb};
 pub(crate) use tone::TONE_GAMMA;
-pub use tone::tone_v1;
+pub use tone::{tone, tone_v1, tone_v2};
 pub use view::{SHADOW_CLIP_LEVEL, ViewOptions, clip_overlay, highlight_clip_level};
 pub use white_balance::{
     EYEDROPPER_HALF, WbPreset, neutral_temp_tint, picture_to_source, sample_block, sample_rect,

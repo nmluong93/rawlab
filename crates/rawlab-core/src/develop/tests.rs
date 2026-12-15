@@ -4,7 +4,7 @@ use super::*;
 use crate::color;
 use crate::decode::Orientation;
 use crate::local::LocalSample;
-use crate::recipe::{EditRecipe, HslBand};
+use crate::recipe::{EditRecipe, HslBand, ProcessVersion};
 use crate::synthetic::{flat_frame, gradient_frame};
 
 #[test]
@@ -49,6 +49,89 @@ fn sliders_move_in_the_right_direction() {
         ..Default::default()
     });
     assert!(tone_v1(0.1, &p) < 0.1);
+}
+
+fn tone_params(process_version: u32, whites: f32, blacks: f32) -> DevelopParams {
+    let r = EditRecipe {
+        process_version,
+        whites,
+        blacks,
+        ..Default::default()
+    };
+    DevelopParams::resolve(&flat_frame(2, 2, [0.0; 3]), &r)
+}
+
+#[test]
+fn params_carry_the_recipe_process_version() {
+    assert_eq!(tone_params(1, 0.0, 0.0).process, ProcessVersion::V1);
+    assert_eq!(tone_params(2, 0.0, 0.0).process, ProcessVersion::V2);
+    assert_eq!(
+        DevelopParams::resolve(&flat_frame(2, 2, [0.0; 3]), &EditRecipe::default()).process,
+        ProcessVersion::CURRENT
+    );
+}
+
+#[test]
+fn version_1_recipes_keep_the_version_1_tone() {
+    for (w, b) in [(0.0, 0.0), (100.0, -100.0), (-60.0, 40.0)] {
+        let p = tone_params(1, w, b);
+        for v in [0.0, 0.05, 0.1, 0.3, 0.6, 0.9, 1.2] {
+            assert_eq!(tone(v, &p).to_bits(), tone_v1(v, &p).to_bits(), "{v}");
+        }
+    }
+    // Version 1 Blacks barely moves black: the weak slider that version 2 fixes.
+    assert!(tone_v1(0.15, &tone_params(1, 0.0, -100.0)) > 0.09);
+}
+
+#[test]
+fn version_2_neutral_tone_is_identity_below_the_shoulder() {
+    let p = tone_params(2, 0.0, 0.0);
+    for v in [0.0, 0.1, 0.3, 0.5, 0.7, 0.85] {
+        assert!((tone_v2(v, &p) - v).abs() < 1e-6, "{v}");
+    }
+}
+
+#[test]
+fn version_2_blacks_crushes_and_lifts_the_black_point() {
+    let crush = tone_params(2, 0.0, -100.0);
+    // The darkest tones go to pure black, and deep shadows move far more than in version 1.
+    assert_eq!(tone_v2(0.05, &crush), 0.0);
+    assert_eq!(tone_v2(0.1, &crush), 0.0);
+    let v1_drop = 0.2 - tone_v1(0.2, &tone_params(1, 0.0, -100.0));
+    let v2_drop = 0.2 - tone_v2(0.2, &crush);
+    assert!(v2_drop > 2.5 * v1_drop, "v1 {v1_drop} v2 {v2_drop}");
+    // +100 lifts black to a matte grey.
+    assert!((tone_v2(0.0, &tone_params(2, 0.0, 100.0)) - 0.2).abs() < 1e-6);
+    // Midtones and highlights are left alone.
+    assert!((tone_v2(0.6, &crush) - 0.6).abs() < 1e-6);
+}
+
+#[test]
+fn version_2_shoulder_reaches_white_and_whites_can_clip() {
+    let p = tone_params(2, 0.0, 0.0);
+    assert_eq!(tone_v2(1.16, &p), 1.0);
+    assert_eq!(tone_v2(3.0, &p), 1.0);
+    // Version 1 only approaches white: the same input stays visibly grey.
+    assert!(tone_v1(1.16, &tone_params(1, 0.0, 0.0)) < 0.99);
+    // Whites +100 takes the brightest tones to white; -100 pulls them well down.
+    assert!(tone_v2(0.95, &tone_params(2, 100.0, 0.0)) >= 0.999);
+    assert!(tone_v1(0.95, &tone_params(1, 100.0, 0.0)) < 0.97);
+    assert!(tone_v2(0.95, &tone_params(2, -100.0, 0.0)) < 0.8);
+}
+
+#[test]
+fn version_2_tone_keeps_rising_for_every_whites_and_blacks() {
+    for w in [-100.0, -50.0, 0.0, 50.0, 100.0] {
+        for b in [-100.0, -50.0, 0.0, 50.0, 100.0] {
+            let p = tone_params(2, w, b);
+            let mut last = tone_v2(0.0, &p);
+            for i in 1..=300 {
+                let v = tone_v2(i as f32 / 200.0, &p);
+                assert!(v >= last - 1e-6, "whites {w} blacks {b} at {i}: {last} -> {v}");
+                last = v;
+            }
+        }
+    }
 }
 
 #[test]
