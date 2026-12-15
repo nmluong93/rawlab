@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rawlab_core::catalog::{
-    LOCK_REFRESH_SECS, LibraryLock, LockError, catalog_file, create_library, find_library, is_library,
-    mounted_volumes, open_library,
+    LIBRARY_FOLDER_NAME, LOCK_REFRESH_SECS, LibraryLock, LockError, catalog_file, create_library,
+    find_library, is_library, mounted_volumes, open_library,
 };
 
 use super::RawlabApp;
@@ -73,6 +73,24 @@ impl RawlabApp {
             Startup::Missing { folder, .. } => self.find_and_open_library(&folder),
             Startup::Choose => self.gate = Some(Gate::Choose),
         }
+    }
+
+    /// Open the library inside `parent`, creating it there first if needed, without this
+    /// computer's settings (they stay unread and unsaved). UI tests and the smoke test use it.
+    pub(super) fn open_library_in(&mut self, parent: &Path) {
+        let existing = parent.join(LIBRARY_FOLDER_NAME);
+        let folder = if is_library(&existing) {
+            existing
+        } else {
+            match create_library(parent) {
+                Ok(folder) => folder,
+                Err(e) => {
+                    self.gate = Some(Gate::Failed(existing, e.to_string()));
+                    return;
+                }
+            }
+        };
+        self.open_library(&folder, false);
     }
 
     /// Open the library last seen at `folder`. When it is not there, its drive may have

@@ -6,6 +6,7 @@
 //! - `curve_edit`: point curve editing.
 //! - `export_dialog`: export dialog choices and messages.
 //! - `files`: export naming, Open dialog formats, preview sizing.
+//! - `launch`: command-line arguments and the smoke test.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
 //! - `settings`: this computer's settings and which library to open at launch.
 //! - `gate`: what to show while no library is open.
@@ -19,6 +20,7 @@ mod editor;
 mod export_dialog;
 mod files;
 mod gate;
+mod launch;
 mod lens;
 mod library;
 mod pending_saves;
@@ -37,6 +39,7 @@ pub use export_dialog::{
 };
 pub use files::{default_export_path, open_dialog_extensions, preview_size};
 pub use gate::{Gate, gate_text};
+pub use launch::{LaunchArgs, smoke_test_done};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
     AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, grid_columns,

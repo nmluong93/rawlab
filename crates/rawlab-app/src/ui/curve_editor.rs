@@ -11,6 +11,8 @@ use crate::state::{
 pub fn curve_editor(ui: &mut egui::Ui, st: &mut EditorState, ch: CurveChannel, drag: &mut Option<usize>) {
     let side = ui.available_width().clamp(120.0, 280.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
+    // A name for screen readers and UI tests.
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Tone curve"));
     let to_screen = |x: f32, y: f32| {
         egui::pos2(
             rect.left() + x / 255.0 * rect.width(),

@@ -76,6 +76,17 @@ pub struct RawlabApp {
 
 impl RawlabApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_file: Option<PathBuf>) -> anyhow::Result<Self> {
+        Self::with_library(cc, initial_file, None)
+    }
+
+    /// [`Self::new`], but with `library: Some(parent)` it opens a library inside `parent`
+    /// (created if needed) instead of this computer's last one, without reading or saving
+    /// settings, so UI tests and the smoke test never touch the user's library.
+    pub(crate) fn with_library(
+        cc: &eframe::CreationContext<'_>,
+        initial_file: Option<PathBuf>,
+        library: Option<PathBuf>,
+    ) -> anyhow::Result<Self> {
         let rs = cc
             .wgpu_render_state
             .as_ref()
@@ -115,7 +126,10 @@ impl RawlabApp {
             queued_imports: Default::default(),
             pending_saves: Default::default(),
         };
-        app.open_startup_library();
+        match library {
+            Some(parent) => app.open_library_in(&parent),
+            None => app.open_startup_library(),
+        }
         if let Some(path) = initial_file {
             if app.catalog.is_some() {
                 app.import(vec![path], true, &cc.egui_ctx);

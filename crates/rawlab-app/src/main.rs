@@ -5,12 +5,13 @@ mod jobs;
 mod state;
 mod ui;
 
-use std::path::PathBuf;
 use std::sync::Arc;
+
+use state::{LaunchArgs, smoke_test_done};
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    let initial_file = std::env::args_os().nth(1).map(PathBuf::from);
+    let args = LaunchArgs::parse(std::env::args_os().skip(1)).map_err(|e| anyhow::anyhow!(e))?;
 
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -31,7 +32,46 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "rawlab",
         options,
-        Box::new(move |cc| Ok(Box::new(app::RawlabApp::new(cc, initial_file)?))),
+        Box::new(move |cc| {
+            Ok(if args.smoke_test {
+                // A throwaway library, so the smoke test never touches the user's.
+                let dir = std::env::temp_dir().join(format!("rawlab-smoke-{}", std::process::id()));
+                let app = app::RawlabApp::with_library(cc, args.file, Some(dir.clone()))?;
+                Box::new(SmokeTest { app, frames: 0, dir })
+            } else {
+                Box::new(app::RawlabApp::new(cc, args.file)?)
+            })
+        }),
     )
-    .map_err(|e| anyhow::anyhow!("{e}"))
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    if args.smoke_test {
+        println!("smoke test passed: window opened and drew frames");
+    }
+    Ok(())
+}
+
+/// `--smoke-test`: runs the real app in a real window, then closes it after a few frames.
+/// Only the smoke test wraps the app, so a normal launch is untouched.
+struct SmokeTest {
+    app: app::RawlabApp,
+    frames: u32,
+    /// The throwaway library's folder, removed on exit.
+    dir: std::path::PathBuf,
+}
+
+impl eframe::App for SmokeTest {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.app.ui(ui, frame);
+        self.frames += 1;
+        if smoke_test_done(self.frames) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn on_exit(&mut self) {
+        self.app.on_exit();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }

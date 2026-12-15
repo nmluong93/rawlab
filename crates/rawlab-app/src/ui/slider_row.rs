@@ -28,7 +28,8 @@ pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> RowResp
         } else {
             slider = slider.fixed_decimals(0);
         }
-        let resp = ui.add(slider);
+        // Tie the slider to its label, so screen readers and UI tests find it by name.
+        let resp = ui.add(slider).labelled_by(label.id);
         if resp.changed() {
             st.set(s, v, resp.drag_started() || !resp.dragged());
         }

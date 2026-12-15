@@ -1,0 +1,195 @@
+//! Whole-app UI tests: the real [`RawlabApp`] runs headless on a GPU through `egui_kittest`,
+//! with a throwaway library. They click and type as a user would and check what the window
+//! shows, including the rendered photo. Skipped (with a note) when no GPU adapter exists.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use egui::accesskit::Role;
+use egui_kittest::kittest::Queryable as _;
+use egui_kittest::wgpu::{WgpuTestRenderer, default_wgpu_setup};
+use egui_kittest::{Harness, HarnessBuilder};
+use rawlab_core::EditRecipe;
+use rawlab_core::synthetic::flat_frame;
+
+use super::RawlabApp;
+use crate::jobs::OpenRequest;
+use crate::state::Module;
+
+/// A folder for a library that is unique to the test and removed when the test ends.
+struct TempCatalog(PathBuf);
+
+impl TempCatalog {
+    fn new(test: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("rawlab-ui-{}-{test}", std::process::id()));
+        Self(dir)
+    }
+}
+
+impl Drop for TempCatalog {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A GPU renderer of its own for one test, or `None` (test skipped) without an adapter.
+fn gpu_renderer() -> Option<WgpuTestRenderer> {
+    let setup = default_wgpu_setup();
+    let instance = pollster::block_on(setup.new_instance());
+    let state = pollster::block_on(egui_wgpu::RenderState::create(
+        &egui_wgpu::WgpuConfiguration {
+            wgpu_setup: setup,
+            ..Default::default()
+        },
+        &instance,
+        None,
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    ));
+    match state {
+        Ok(state) => Some(WgpuTestRenderer::from_render_state(state)),
+        Err(e) => {
+            eprintln!("skipping app UI test, no GPU: {e}");
+            None
+        }
+    }
+}
+
+/// The whole app in a 1200x800 window, or `None` without a GPU.
+fn app(catalog: &TempCatalog) -> Option<Harness<'static, RawlabApp>> {
+    let renderer = gpu_renderer()?;
+    let path = catalog.0.clone();
+    let mut h = HarnessBuilder::default()
+        .with_size([1200.0, 800.0])
+        .renderer(renderer)
+        .build_eframe(move |cc| RawlabApp::with_library(cc, None, Some(path)).expect("app starts"));
+    h.run();
+    Some(h)
+}
+
+/// Hand the app a decoded synthetic photo, as the decode job does after File > Open.
+fn open_gray_photo(h: &mut Harness<'_, RawlabApp>) {
+    let request = OpenRequest {
+        path: PathBuf::from("synthetic.ARW"),
+        id: None,
+        recipe: EditRecipe::default(),
+    };
+    let frame = flat_frame(240, 160, [0.18, 0.18, 0.18]);
+    let proxy = std::sync::Arc::new(rawlab_core::AnalysisProxy::from_frame(&frame));
+    let ctx = h.ctx.clone();
+    h.state_mut().photo_decoded(
+        Box::new(request),
+        Ok((Box::new(frame), proxy, Duration::ZERO)),
+        &ctx,
+    );
+    h.run();
+}
+
+/// Mean brightness (0..255) of the middle of the photo preview as it appears on screen.
+fn preview_brightness(h: &mut Harness<'_, RawlabApp>) -> f32 {
+    let rect = h.get_by_label("Photo preview").rect();
+    let ppp = h.ctx.pixels_per_point();
+    let image = h.render().expect("render the window");
+    let c = rect.center();
+    let (cx, cy) = ((c.x * ppp) as i64, (c.y * ppp) as i64);
+    let mut sum = 0.0;
+    let mut n = 0.0;
+    for y in cy - 10..cy + 10 {
+        for x in cx - 10..cx + 10 {
+            let p = image.get_pixel(x as u32, y as u32).0;
+            sum += (p[0] as f32 + p[1] as f32 + p[2] as f32) / 3.0;
+            n += 1.0;
+        }
+    }
+    sum / n
+}
+
+fn exposure(h: &Harness<'_, RawlabApp>) -> f32 {
+    h.state()
+        .photo
+        .as_ref()
+        .expect("photo open")
+        .state
+        .recipe()
+        .exposure
+}
+
+#[test]
+fn starts_in_an_empty_library() {
+    let catalog = TempCatalog::new("empty-library");
+    let Some(h) = app(&catalog) else { return };
+    assert_eq!(h.state().module, Module::Library);
+    assert!(h.state().catalog.is_some(), "the test library opened");
+    let folder = h.state().library_folder.clone().expect("a library folder");
+    assert!(
+        folder.starts_with(catalog.0.canonicalize().unwrap()),
+        "inside the test folder"
+    );
+    assert!(
+        h.state().settings_path.is_none(),
+        "this computer's settings are left alone"
+    );
+    h.get_by_label_contains("Import photos to start (Cmd+Shift+I).");
+    assert!(h.state().photo.is_none());
+}
+
+#[test]
+fn opening_a_photo_shows_it_in_develop() {
+    let catalog = TempCatalog::new("open-photo");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    assert_eq!(h.state().module, Module::Develop);
+    h.get_by_label("Photo preview");
+    let gray = preview_brightness(&mut h);
+    assert!(gray > 10.0 && gray < 245.0, "a mid-gray photo, got {gray}");
+}
+
+#[test]
+fn exposure_slider_brightens_the_preview_and_cmd_z_undoes_it() {
+    let catalog = TempCatalog::new("exposure-undo");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    let before = preview_brightness(&mut h);
+
+    h.get_by_role_and_label(Role::Slider, "Exposure")
+        .set_value_accesskit(1.5);
+    h.run();
+    assert_eq!(exposure(&h), 1.5);
+    let brighter = preview_brightness(&mut h);
+    assert!(brighter > before + 20.0, "+1.5 EV: {before} -> {brighter}");
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run();
+    assert_eq!(exposure(&h), 0.0);
+    let back = preview_brightness(&mut h);
+    assert!(
+        (back - before).abs() < 2.0,
+        "undo restores the look: {before} vs {back}"
+    );
+}
+
+#[test]
+fn export_button_opens_the_dialog_and_cancel_closes_it() {
+    let catalog = TempCatalog::new("export-dialog");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    h.get_by_label("Export JPEG...").click();
+    h.run();
+    assert!(h.state().export_dialog);
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(!h.state().export_dialog);
+    assert!(h.query_by_label("File Settings").is_none());
+}
+
+#[test]
+fn library_button_returns_to_the_grid() {
+    let catalog = TempCatalog::new("back-to-library");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    h.get_by_label("Library").click();
+    h.run();
+    assert_eq!(h.state().module, Module::Library);
+    h.get_by_label("Develop").click();
+    h.run();
+    assert_eq!(h.state().module, Module::Develop);
+}
