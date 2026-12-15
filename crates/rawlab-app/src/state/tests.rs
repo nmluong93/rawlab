@@ -994,6 +994,18 @@ mod libraries {
     }
 
     #[test]
+    fn taking_over_names_the_other_computer_and_lost_edits() {
+        assert_eq!(
+            taken_over_status("Studio", false),
+            "Studio opened this library, so rawlab stopped using it."
+        );
+        assert_eq!(
+            taken_over_status("Studio", true),
+            "Studio opened this library, so rawlab stopped using it. Your last edits were not saved."
+        );
+    }
+
+    #[test]
     fn ages_read_naturally() {
         assert_eq!(ago(-5), "just now");
         assert_eq!(ago(59), "just now");

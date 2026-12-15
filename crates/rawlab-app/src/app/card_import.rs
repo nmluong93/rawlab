@@ -186,7 +186,10 @@ impl RawlabApp {
 
     pub(super) fn copy_finished(&mut self, report: CopyReport) {
         self.copying = None;
-        let library = self.library_folder.clone().unwrap_or_default();
+        let Some(library) = self.library_folder.clone() else {
+            // The library was closed or taken over meanwhile; its status says so.
+            return;
+        };
         self.status = copy_status(&report, &library);
         self.refresh_library();
         if let Some(first) = report.photos.first() {

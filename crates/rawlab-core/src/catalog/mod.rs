@@ -26,7 +26,7 @@ pub use copy::{
     CardPhoto, CopyProgress, CopyReport, CopyTarget, copy_photos, copy_verified, date_folder, day_of,
     free_name, scan_card,
 };
-pub use import::{ImportReport, collect_raw_files, import_files};
+pub use import::{ImportReport, collect_raw_files, import_files, import_files_while};
 pub use library::{
     CATALOG_FILE_NAME, LIBRARY_FOLDER_NAME, PHOTOS_FOLDER_NAME, catalog_file, create_library, find_library,
     is_library, mounted_volumes, open_library,

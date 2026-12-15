@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rawlab_core::catalog::{ImportReport, collect_raw_files, import_files};
+use rawlab_core::catalog::{ImportReport, collect_raw_files, import_files_while};
 use rawlab_core::{Catalog, EditRecipe, PhotoId};
 
 use super::{RawlabApp, file_name};
@@ -68,6 +68,7 @@ impl RawlabApp {
             return;
         }
         self.importing = Some("Importing...".into());
+        let released = self.lock.released.clone();
         self.jobs.spawn(ctx, move || {
             // The worker uses its own connection; the catalog's WAL mode lets the UI keep reading.
             let result = Catalog::open(&catalog_path)
@@ -75,7 +76,9 @@ impl RawlabApp {
                 .map(|mut catalog| {
                     let decoder = rawlab_core::decode::default_decoder();
                     let files = collect_raw_files(&inputs, decoder.extensions());
-                    import_files(&mut catalog, &files, decoder.as_ref())
+                    // Stop writing if another computer takes the library over meanwhile.
+                    let keep_going = || !released.load(std::sync::atomic::Ordering::SeqCst);
+                    import_files_while(&mut catalog, &files, decoder.as_ref(), keep_going)
                 });
             Job::Imported { open_first, result }
         });
@@ -100,6 +103,10 @@ impl RawlabApp {
         result: Result<ImportReport, String>,
         ctx: &egui::Context,
     ) {
+        if self.catalog.is_none() {
+            // The library was closed or taken over meanwhile; its status says so.
+            return;
+        }
         let report = match result {
             Ok(report) => report,
             Err(e) => {

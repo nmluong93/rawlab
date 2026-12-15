@@ -2,6 +2,8 @@
 //! keeping the library's lock fresh, and this computer's settings file.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rawlab_core::catalog::{
@@ -12,9 +14,25 @@ use rawlab_core::catalog::{
 use super::RawlabApp;
 use crate::jobs::Job;
 use crate::state::{
-    Gate, LibraryState, Module, Settings, Startup, THUMB_CACHE_CAPACITY, ThumbCache, UI_CATALOG_BUSY_WAIT,
-    legacy_library_folder, settings_file, startup, suggested_library_parent,
+    Gate, LibraryState, Module, PendingSaves, Settings, Startup, THUMB_CACHE_CAPACITY, ThumbCache,
+    UI_CATALOG_BUSY_WAIT, legacy_library_folder, settings_file, startup, suggested_library_parent,
+    taken_over_status,
 };
+
+/// The open library's lock and its heartbeat.
+#[derive(Default)]
+pub(super) struct LockState {
+    pub(super) lock: Option<LibraryLock>,
+    /// When the lock is next refreshed (Unix seconds).
+    pub(super) due: i64,
+    /// A refresh is running on a worker.
+    pub(super) refreshing: bool,
+    /// The library's drive went away; reported once until it is back.
+    pub(super) disconnected: bool,
+    /// Turns true once another computer took the library over. Workers that write to the
+    /// library (imports) hold a clone and stop writing then.
+    pub(super) released: Arc<AtomicBool>,
+}
 
 /// Unix seconds now.
 pub(super) fn unix_now() -> i64 {
@@ -148,9 +166,10 @@ impl RawlabApp {
         self.catalog = Some(catalog);
         self.catalog_path = Some(catalog_file(&folder));
         self.library_folder = Some(folder.clone());
-        self.lock = Some(lock);
-        self.lock_due = unix_now() + LOCK_REFRESH_SECS;
-        self.disconnected = false;
+        self.lock.lock = Some(lock);
+        self.lock.released = Arc::default();
+        self.lock.due = unix_now() + LOCK_REFRESH_SECS;
+        self.lock.disconnected = false;
         self.gate = None;
         self.refresh_library();
         self.status = if self.library.photos().is_empty() {
@@ -204,20 +223,36 @@ impl RawlabApp {
             return;
         }
         self.close_photo(None);
-        self.photo = None;
-        self.module = Module::Library;
         if let Some(catalog) = self.catalog.take()
             && let Err(e) = catalog.checkpoint()
         {
             log::warn!("could not checkpoint the catalog: {e}");
         }
-        self.lock = None;
+        self.forget_library(Gate::Choose);
+    }
+
+    /// Drop everything that belongs to the open library (without saving) and show `gate`.
+    /// Imports and copies still running stop writing to it, since its lock is let go; save
+    /// workers already running keep their own tickets, so they still finish.
+    fn forget_library(&mut self, gate: Gate) {
+        self.lock.released.store(true, Ordering::SeqCst);
+        if let Some(run) = &self.copying {
+            run.progress.cancel.store(true, Ordering::Relaxed);
+        }
+        self.queued_imports.clear();
+        self.photo = None;
+        self.module = Module::Library;
+        self.catalog = None;
+        self.lock.lock = None;
         self.catalog_path = None;
         self.library_folder = None;
         self.library = LibraryState::default();
         self.thumbs = ThumbCache::new(THUMB_CACHE_CAPACITY);
         self.confirm_remove = None;
-        self.gate = Some(Gate::Choose);
+        self.import_dialog = None;
+        // Photo IDs are per library: edits pending for this one must not reach the next.
+        self.pending_saves = PendingSaves::default();
+        self.gate = Some(gate);
     }
 
     /// Close the library on purpose (File menu): the next launch asks which one to open.
@@ -231,59 +266,47 @@ impl RawlabApp {
     /// Keep the library's lock fresh while it is open. The file is written by a worker, so a
     /// slow or half-unplugged drive never freezes the window; `lock_refreshed` takes the result.
     pub(super) fn refresh_lock(&mut self, ctx: &egui::Context) {
-        let (Some(lock), Some(folder)) = (&self.lock, &self.library_folder) else {
+        let (Some(lock), Some(folder)) = (&self.lock.lock, &self.library_folder) else {
             return;
         };
         let now = unix_now();
-        if now >= self.lock_due && !self.lock_refreshing {
-            self.lock_refreshing = true;
+        if now >= self.lock.due && !self.lock.refreshing {
+            self.lock.refreshing = true;
             let (refresher, folder) = (lock.refresher(), folder.clone());
             self.jobs
                 .spawn(ctx, move || Job::LockRefreshed(folder, refresher.refresh(now)));
         }
-        ctx.request_repaint_after(Duration::from_secs((self.lock_due - now).max(1) as u64));
+        ctx.request_repaint_after(Duration::from_secs((self.lock.due - now).max(1) as u64));
     }
 
     /// A lock refresh finished. Notice when another computer took the library over, or its
     /// drive went away (then look again shortly).
     pub(super) fn lock_refreshed(&mut self, folder: PathBuf, result: Result<(), LockError>) {
-        self.lock_refreshing = false;
+        self.lock.refreshing = false;
         if self.library_folder.as_ref() != Some(&folder) {
             return;
         }
         let now = unix_now();
         match result {
             Ok(()) => {
-                self.lock_due = now + LOCK_REFRESH_SECS;
-                if std::mem::take(&mut self.disconnected) {
+                self.lock.due = now + LOCK_REFRESH_SECS;
+                if std::mem::take(&mut self.lock.disconnected) {
                     self.status = "Library reconnected.".into();
                 }
             }
             Err(LockError::Held(owner)) => {
-                // Someone else writes to it now: stop using it, without saving over them.
-                let unsaved = self.photo.as_ref().is_some_and(|p| p.autosave.dirty());
-                self.photo = None;
-                self.catalog = None;
-                self.lock = None;
-                self.catalog_path = None;
-                self.library_folder = None;
-                self.library = LibraryState::default();
-                self.thumbs = ThumbCache::new(THUMB_CACHE_CAPACITY);
-                self.module = Module::Library;
-                self.status = if unsaved {
-                    format!(
-                        "{} opened this library, so rawlab stopped using it. Your last edits were not saved.",
-                        owner.host
-                    )
-                } else {
-                    format!("{} opened this library, so rawlab stopped using it.", owner.host)
-                };
-                self.gate = Some(Gate::Locked(folder, owner));
+                // Someone else writes to it now: stop using it, and every worker that would
+                // still write to it (save retries too), without saving over them.
+                let unsaved =
+                    self.photo.as_ref().is_some_and(|p| p.autosave.dirty()) || self.pending_saves.has_any();
+                self.pending_saves.forget_all();
+                self.status = taken_over_status(&owner.host, unsaved);
+                self.forget_library(Gate::Locked(folder, owner));
             }
             Err(e) => {
                 // Most likely the drive was unplugged: look again shortly.
-                self.lock_due = now + LOCK_RETRY_SECS;
-                self.disconnected = true;
+                self.lock.due = now + LOCK_RETRY_SECS;
+                self.lock.disconnected = true;
                 self.status = format!(
                     "Library disconnected ({e}). Plug its drive back in; your edits are kept and saved then."
                 );

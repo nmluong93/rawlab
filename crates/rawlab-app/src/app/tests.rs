@@ -193,3 +193,37 @@ fn library_button_returns_to_the_grid() {
     h.run();
     assert_eq!(h.state().module, Module::Develop);
 }
+
+#[test]
+fn a_library_taken_over_elsewhere_is_let_go() {
+    let catalog = TempCatalog::new("taken-over");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    let folder = h.state().library_folder.clone().expect("a library is open");
+    let released = h.state().lock.released.clone();
+    let owner = rawlab_core::catalog::LockOwner {
+        host: "Studio".into(),
+        pid: 1,
+        since: 0,
+        heartbeat: 0,
+    };
+    h.state_mut().lock_refreshed(
+        folder.clone(),
+        Err(rawlab_core::catalog::LockError::Held(owner.clone())),
+    );
+    h.run();
+    let app = h.state();
+    assert!(app.catalog.is_none() && app.photo.is_none() && app.library_folder.is_none());
+    assert_eq!(app.module, Module::Library);
+    assert_eq!(app.gate, Some(crate::state::Gate::Locked(folder, owner)));
+    assert!(
+        app.status.starts_with("Studio opened this library"),
+        "{}",
+        app.status
+    );
+    assert!(
+        released.load(std::sync::atomic::Ordering::SeqCst),
+        "workers are told to stop"
+    );
+    h.get_by_label("Library in use");
+}

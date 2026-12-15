@@ -78,6 +78,17 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
 /// already in the catalog keep their edits. Files are read in parallel; one that fails is
 /// reported and the rest still import.
 pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawDecoder) -> ImportReport {
+    import_files_while(catalog, files, decoder, || true)
+}
+
+/// [`import_files`], but nothing more is written once `keep_going` turns false (the library
+/// was taken over by another computer): the remaining files are left out of the report.
+pub fn import_files_while(
+    catalog: &mut Catalog,
+    files: &[PathBuf],
+    decoder: &dyn RawDecoder,
+    keep_going: impl Fn() -> bool,
+) -> ImportReport {
     let mut report = ImportReport::default();
     // Look up existing photos first, so re-importing a folder reads only the new files.
     let found: Vec<Found> = files
@@ -101,6 +112,9 @@ pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawD
     };
     let found = in_import_pool(read);
     for (file, found) in files.iter().zip(found) {
+        if !keep_going() {
+            break;
+        }
         let result = match found {
             Found::Known(id) => Ok((id, false)),
             Found::Read(Ok((photo, thumb))) => {

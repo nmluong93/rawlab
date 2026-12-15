@@ -195,7 +195,7 @@ Follow these in every change. A PR that breaks one says why in its description.
   row or dialog control gets one. Every input widget needs an accessible name (tie it to its
   label with `labelled_by`); the harness fails the test otherwise.
 - **Whole-app tests** (`rawlab-app/src/app/tests.rs`) run the real `RawlabApp` headless on a
-  GPU with a throwaway catalog (`RawlabApp::with_catalog`, never the user's): open a synthetic
+  GPU with a throwaway library (`RawlabApp::with_library`, never the user's): open a synthetic
   photo, move a slider, check the rendered preview, press shortcuts. Skipped without a GPU.
 - CI launches the real app on macOS with `rawlab --smoke-test` (draws a few frames, quits).
 - RAW sample files are **not committed** (too large). Put them in `test-images/` (git-ignored).

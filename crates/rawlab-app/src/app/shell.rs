@@ -48,13 +48,7 @@ pub struct RawlabApp {
     /// The open library's folder.
     pub(super) library_folder: Option<PathBuf>,
     /// Keeps other computers out of the open library; refreshed by `refresh_lock`.
-    pub(super) lock: Option<rawlab_core::catalog::LibraryLock>,
-    /// When the lock is next refreshed (Unix seconds).
-    pub(super) lock_due: i64,
-    /// A lock refresh is running on a worker.
-    pub(super) lock_refreshing: bool,
-    /// The library's drive went away; reported once until it is back.
-    pub(super) disconnected: bool,
+    pub(super) lock: super::library_folder::LockState,
     /// Why no library is open, shown instead of the modules; `None` while one is open.
     pub(super) gate: Option<Gate>,
     /// This computer's settings (last and recent libraries) and where they are saved.
@@ -117,10 +111,7 @@ impl RawlabApp {
             catalog: None,
             catalog_path: None,
             library_folder: None,
-            lock: None,
-            lock_due: 0,
-            lock_refreshing: false,
-            disconnected: false,
+            lock: Default::default(),
             gate: None,
             settings: Settings::default(),
             settings_path: None,

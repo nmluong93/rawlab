@@ -288,6 +288,26 @@ fn import_adds_new_files_skips_known_ones_and_reports_failures() {
 }
 
 #[test]
+fn an_import_stops_writing_once_told_to() {
+    let dir = temp_dir("import-stop");
+    for f in ["a.arw", "b.arw", "c.arw"] {
+        std::fs::write(dir.join(f), b"raw bytes").unwrap();
+    }
+    let files = collect_raw_files(std::slice::from_ref(&dir), &["arw"]);
+    let mut c = Catalog::open_in_memory().unwrap();
+    // The library is taken over after the first photo is written.
+    let written = std::cell::Cell::new(0);
+    let report = import_files_while(&mut c, &files, &FakeDecoder, || {
+        written.set(written.get() + 1);
+        written.get() <= 1
+    });
+    assert_eq!(report.added, 1);
+    assert!(report.failed.is_empty());
+    assert_eq!(c.photos().unwrap().len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn thumbnail_size_fits_and_never_enlarges() {
     assert_eq!(thumbnail_size((6000, 4000), 320), (320, 213));
     assert_eq!(thumbnail_size((4000, 6000), 320), (213, 320));

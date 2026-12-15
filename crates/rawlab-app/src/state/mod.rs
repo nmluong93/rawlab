@@ -41,7 +41,7 @@ pub use export_dialog::{
     ResizeKind, can_start_export, dialog_stays_open, export_status, export_summary, set_resize,
 };
 pub use files::{default_export_path, open_dialog_extensions, preview_size};
-pub use gate::{Gate, gate_text};
+pub use gate::{Gate, gate_text, taken_over_status};
 pub use launch::{LaunchArgs, smoke_test_done};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
