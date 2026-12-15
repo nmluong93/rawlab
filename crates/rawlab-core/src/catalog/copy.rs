@@ -198,7 +198,7 @@ fn copy_one(
         path: dest.clone(),
         ..card.photo.clone()
     };
-    match catalog.add(&photo, card.thumbnail.as_deref()) {
+    match catalog.add_copy(&photo, card.thumbnail.as_deref(), &file_name(source)) {
         Ok((id, _)) => Ok((id, bytes)),
         Err(e) => {
             // Our own copy, not an original: do not leave a photo the catalog does not list.
@@ -209,16 +209,24 @@ fn copy_one(
 }
 
 /// Copy `source` to `dest` (which must not exist): write a hidden `.name.partial` beside it
-/// while hashing, flush it to disk, read it back and compare, and only then give it its name.
+/// while hashing, flush it to disk, read it back and compare (this catches a short or
+/// mangled write; the read may come from the OS cache, so not a bad sector), and only then
+/// give it its name. The name is given by hard link, which never replaces a file that
+/// appeared meanwhile; drives without hard links (FAT, exFAT) rename after a last check.
 /// Any failure, or a cancel, removes the partial file. Returns the bytes copied.
 pub fn copy_verified(source: &Path, dest: &Path, progress: &CopyProgress) -> Result<u64, String> {
     let name = file_name(dest);
     let partial = dest.with_file_name(format!(".{name}.partial"));
     let result = write_and_check(source, &partial, progress).and_then(|bytes| {
-        if dest.exists() {
-            return Err(format!("{} already exists", dest.display()));
+        let exists = || format!("{} already exists", dest.display());
+        match std::fs::hard_link(&partial, dest) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&partial);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(exists()),
+            Err(_) if dest.exists() => return Err(exists()),
+            Err(_) => std::fs::rename(&partial, dest).map_err(|e| e.to_string())?,
         }
-        std::fs::rename(&partial, dest).map_err(|e| e.to_string())?;
         Ok(bytes)
     });
     if result.is_err() {

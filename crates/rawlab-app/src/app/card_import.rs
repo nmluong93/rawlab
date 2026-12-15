@@ -139,14 +139,15 @@ impl RawlabApp {
     }
 
     fn start_card_import(&mut self, ctx: &egui::Context) {
+        // Nothing ticked: keep the window open (the Import button is disabled then anyway).
+        let selected = match &self.import_dialog {
+            Some(dialog) if !dialog.selected().is_empty() => dialog.selected(),
+            _ => return,
+        };
         let Some(dialog) = self.import_dialog.take() else {
             return;
         };
         self.import_previews = ThumbCache::new(PREVIEW_TEXTURES);
-        let selected = dialog.selected();
-        if selected.is_empty() {
-            return;
-        }
         if dialog.mode == ImportMode::Add {
             let paths = selected.into_iter().map(|p| p.photo.path).collect();
             self.import(paths, false, ctx);

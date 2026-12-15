@@ -548,8 +548,11 @@ fn a_catalog_from_before_libraries_gets_an_id() {
     Catalog::open(&file).unwrap();
     // Turn it back into a schema 1 catalog, as PR 14 wrote them.
     let conn = rusqlite::Connection::open(&file).unwrap();
-    conn.execute_batch("DROP INDEX photos_same; DROP TABLE library; PRAGMA user_version = 1;")
-        .unwrap();
+    conn.execute_batch(
+        "DROP INDEX photos_same; ALTER TABLE photos DROP COLUMN source_name; DROP TABLE library; \
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
     drop(conn);
     assert_eq!(Catalog::read_library_id(&file), None);
     let id = Catalog::open(&file).unwrap().library_id().unwrap();
@@ -845,6 +848,33 @@ mod copy_import {
             std::fs::read(day.join("_DSC0001-2.arw")).unwrap(),
             b"_DSC0001.arw"
         );
+    }
+
+    #[test]
+    fn a_photo_renamed_on_a_clash_is_still_known_when_the_card_comes_back() {
+        let dir = temp_dir("copy-clash-again");
+        let files = card(&dir, &["_DSC0001.arw"]);
+        let library = create_library(&dir).unwrap();
+        let mut catalog = open_library(&library).unwrap();
+        // Another camera's _DSC0001.arw is already in the library, so ours becomes -2.
+        let day = library.join("Photos/2026/2026-01-01");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(day.join("_DSC0001.arw"), b"another camera").unwrap();
+        let target = CopyTarget::ByDate(library.join(PHOTOS_FOLDER_NAME));
+        let (photos, _) = scan_card(&catalog, &files, &FakeDecoder);
+        let progress = CopyProgress::default();
+        let report = copy_photos(&mut catalog, &photos, &target, "2026-12-14", &progress);
+        assert_eq!(report.photos.len(), 1);
+        assert!(day.join("_DSC0001-2.arw").exists());
+
+        let (again, _) = scan_card(&catalog, &files, &FakeDecoder);
+        assert!(
+            again.iter().all(|p| p.already_imported),
+            "the -2 copy is recognised"
+        );
+        let report = copy_photos(&mut catalog, &again, &target, "2026-12-14", &progress);
+        assert_eq!((report.photos.len(), report.skipped), (0, 1));
+        assert!(!day.join("_DSC0001-3.arw").exists());
     }
 
     #[test]
