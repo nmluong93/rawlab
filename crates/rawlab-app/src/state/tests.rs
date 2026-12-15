@@ -105,6 +105,47 @@ fn reset_all_is_undoable() {
 }
 
 #[test]
+fn slider_widget_snaps_are_not_edits() {
+    // An as-shot white balance off the slider grid, rounded by the widget when drawn.
+    assert!(Slider::Temperature.is_snap_of(5237.0, 5250.0));
+    assert!(Slider::Tint.is_snap_of(4.37, 4.0));
+    assert!(Slider::Exposure.is_snap_of(0.437, 0.45));
+    // Clamped into range.
+    assert!(Slider::Temperature.is_snap_of(1500.0, 2000.0));
+    // One step or more is a real move.
+    assert!(!Slider::Temperature.is_snap_of(5237.0, 5300.0));
+    assert!(!Slider::Tint.is_snap_of(4.0, 5.0));
+    assert!(!Slider::Exposure.is_snap_of(0.45, 0.5));
+}
+
+#[test]
+fn old_process_version_updates_in_one_undoable_step() {
+    let old = EditRecipe {
+        process_version: 1,
+        blacks: -40.0,
+        ..Default::default()
+    };
+    let mut s = state().with_recipe_for_test(old.clone());
+    assert!(s.has_old_process());
+    s.update_process_version();
+    assert!(!s.has_old_process());
+    // Every setting is kept; only the math changes.
+    assert_eq!(
+        s.recipe().process_version,
+        rawlab_core::recipe::CURRENT_PROCESS_VERSION
+    );
+    assert_eq!(s.value(Slider::Blacks), -40.0);
+    assert_eq!(
+        s.history().steps().last().map(|st| st.label.as_str()),
+        Some("Update Process Version")
+    );
+    s.undo();
+    assert_eq!(s.recipe(), &old);
+    // A current recipe has nothing to update.
+    assert!(!state().has_old_process());
+}
+
+#[test]
 fn unchanged_value_does_not_bump_revision() {
     let mut s = state();
     s.set(Slider::Blacks, 0.0, true);

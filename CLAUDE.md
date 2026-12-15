@@ -167,9 +167,10 @@ Follow these in every change. A PR that breaks one says why in its description.
   per change; shaders and the CPU pipeline read only `DevelopParams`, never the recipe.
 - **Versioned dispatch:** develop math branches on `EditRecipe::process()` (`ProcessVersion`
   enum, matched exhaustively), never on the raw number. A new version adds an enum variant and a
-  new code path; the old path stays. Today the branch is in `DevelopParams::resolve`; the first
-  version that changes per-pixel math must also carry the version in `DevelopParams` and the
-  develop uniform, so the stage modules and the shader can branch on it.
+  new code path; the old path stays. `DevelopParams::resolve` branches on it, and
+  `DevelopParams::process` carries it to the stage modules and (as `tone_b.w`) to the develop
+  shader, which branch on it where the math differs (today: `develop/tone.rs`). An old recipe
+  moves to the current version only when the user asks (`EditorState::update_process_version`).
 - **Single mapping table:** a slider maps to its recipe field in one place
   (`slider_field!` in `state/slider/controls.rs`). Do not add parallel `match` blocks for get and set.
 - **Test oracle:** the CPU pipeline is the specification. Every GPU stage has a CPU twin in

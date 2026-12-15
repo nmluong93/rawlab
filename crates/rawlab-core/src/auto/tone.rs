@@ -2,8 +2,8 @@
 //! histogram with the same tone function the pipeline runs.
 
 use crate::decode::RawFrame;
-use crate::develop::{DevelopParams, TONE_GAMMA, tone_v1};
-use crate::recipe::{EditRecipe, LensCorrection, ProcessVersion, ToneCurve};
+use crate::develop::{DevelopParams, TONE_GAMMA, tone};
+use crate::recipe::{EditRecipe, LensCorrection, ToneCurve};
 
 use super::histogram::LogHistogram;
 use super::scene::Scene;
@@ -23,19 +23,11 @@ const BLACK_TARGET: f32 = 0.03;
 /// Wanted spread between the 10th and 90th percentiles of the result (perceptual).
 const SPREAD_TARGET: f32 = 0.55;
 
-/// The tone function of `version`, on perceptual luminance.
-fn tone(version: ProcessVersion, v: f32, p: &DevelopParams) -> f32 {
-    match version {
-        ProcessVersion::V1 => tone_v1(v, p),
-    }
-}
-
 /// Solves the tone sliders for one photo. Holds the recipe it starts from with the tone
 /// sliders zeroed, so earlier tone edits never compound.
 pub(super) struct ToneSolver<'a> {
     frame: &'a RawFrame,
     base: EditRecipe,
-    version: ProcessVersion,
 }
 
 impl<'a> ToneSolver<'a> {
@@ -45,11 +37,7 @@ impl<'a> ToneSolver<'a> {
         // Only the tone numbers are read from these params: skip baking curve and lens tables.
         base.tone_curve = ToneCurve::default();
         base.lens = LensCorrection::default();
-        Self {
-            frame,
-            version: recipe.process(),
-            base,
-        }
+        Self { frame, base }
     }
 
     fn params(&self, s: &AutoSettings) -> DevelopParams {
@@ -74,10 +62,7 @@ impl<'a> ToneSolver<'a> {
         ps: [f32; N],
     ) -> [f32; N] {
         let p = self.params(s);
-        let mut out: Vec<(f32, f32)> = bins
-            .iter()
-            .map(|&(v, w)| (tone(self.version, v, &p), w))
-            .collect();
+        let mut out: Vec<(f32, f32)> = bins.iter().map(|&(v, w)| (tone(v, &p), w)).collect();
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         let total: f32 = out.iter().map(|b| b.1).sum();
         let mut res = [0.0; N];

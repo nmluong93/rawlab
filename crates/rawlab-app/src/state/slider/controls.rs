@@ -277,6 +277,11 @@ impl Slider {
         }
     }
 
+    /// See [`super::is_widget_snap`].
+    pub fn is_snap_of(self, current: f32, shown: f32) -> bool {
+        super::is_widget_snap(current, shown, self.step(), self.range())
+    }
+
     /// Decimals shown in the value box.
     pub fn decimals(self) -> usize {
         match self {

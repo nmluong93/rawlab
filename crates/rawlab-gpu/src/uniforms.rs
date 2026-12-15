@@ -106,7 +106,7 @@ impl DevelopUniform {
                 0.0,
             ],
             tone_a: [p.exposure_gain, p.contrast, p.highlights, p.shadows],
-            tone_b: [p.whites, p.blacks, lod, 0.0],
+            tone_b: [p.whites, p.blacks, lod, p.process.number() as f32],
             color: [
                 p.vibrance,
                 p.saturation,

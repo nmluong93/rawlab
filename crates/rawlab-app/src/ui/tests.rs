@@ -111,6 +111,49 @@ fn reset_all_clears_every_edit() {
 }
 
 #[test]
+fn drawing_an_off_grid_white_balance_is_not_an_edit() {
+    // Real as-shot values are rarely on the slider grid (Temperature steps by 50 K, Tint by 1).
+    let mut h = develop(Some(EditorState::new(5237.4, 4.37)));
+    h.run();
+    h.run();
+    assert!(editor(&h).is_as_shot());
+    assert!(
+        !editor(&h).can_undo(),
+        "{:?}",
+        editor(&h)
+            .history()
+            .steps()
+            .iter()
+            .map(|s| &s.label)
+            .collect::<Vec<_>>()
+    );
+    // A real move still edits.
+    set_slider(&mut h, "Temp", 6000.0);
+    assert!(!editor(&h).is_as_shot());
+}
+
+#[test]
+fn old_photos_offer_the_process_version_update() {
+    let old = rawlab_core::EditRecipe {
+        process_version: 1,
+        ..Default::default()
+    };
+    let mut h = develop(Some(EditorState::new(5200.0, 4.0).with_recipe_for_test(old)));
+    h.run();
+    h.get_by_label("Update to process version 2").click();
+    h.run();
+    assert!(!editor(&h).has_old_process());
+    assert!(h.query_by_label("Update to process version 2").is_none());
+}
+
+#[test]
+fn current_photos_show_no_process_version_update() {
+    let mut h = photo();
+    h.run();
+    assert!(h.query_by_label("Update to process version 2").is_none());
+}
+
+#[test]
 fn white_balance_menu_returns_to_as_shot() {
     let mut h = photo();
     h.run();

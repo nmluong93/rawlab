@@ -85,7 +85,7 @@ pub use settings::{
 };
 pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
-pub use slider::{CurveChannel, HslChannel, Slider};
+pub use slider::{CurveChannel, HslChannel, Slider, is_widget_snap};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
 pub use view::{ViewLayout, ViewState, Zoom, before_recipe, picture_point, view_point};
 pub use white_balance::{wb_label, wb_step_label};

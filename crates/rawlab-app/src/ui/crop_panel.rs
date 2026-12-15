@@ -1,6 +1,9 @@
 //! The Crop & Straighten section of the Develop panel.
 
-use crate::state::{Aspect, CropTool, EditorState, apply_aspect, set_angle};
+use crate::state::{Aspect, CropTool, EditorState, apply_aspect, is_widget_snap, set_angle};
+
+/// Fine step of the Angle slider, in degrees.
+const ANGLE_STEP: f32 = 0.01;
 
 /// Draw the section. Returns true when the user asked for Auto straighten.
 pub fn crop_section(
@@ -55,8 +58,9 @@ pub fn crop_section(
                 ui.add_sized([80.0, 18.0], egui::Label::new("Angle"));
                 let mut angle = crop.angle;
                 let (lo, hi) = rawlab_core::recipe::limits::ANGLE;
-                let r = ui.add(egui::Slider::new(&mut angle, lo..=hi).step_by(0.01).fixed_decimals(2).suffix("°"));
-                if r.changed() {
+                let r = ui.add(egui::Slider::new(&mut angle, lo..=hi).step_by(ANGLE_STEP as f64).fixed_decimals(2).suffix("°"));
+                // Auto straighten leaves angles off the slider's grid; snapping one is no edit.
+                if r.changed() && !is_widget_snap(crop.angle, angle, ANGLE_STEP, (lo, hi)) {
                     let a = tool.aspect.ratio(display, tool.portrait);
                     st.set_crop(set_angle(&crop, angle, a, display), r.drag_started() || !r.dragged());
                 }

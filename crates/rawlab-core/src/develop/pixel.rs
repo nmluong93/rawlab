@@ -17,7 +17,7 @@ use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
 use super::masks::{MaskSum, apply_masks};
 use super::params::DevelopParams;
-use super::tone::{TONE_GAMMA, tone_v1};
+use super::tone::{TONE_GAMMA, tone};
 use super::view::{ViewOptions, clip_overlay};
 
 /// Develop one demosaiced camera-RGB pixel (normalized 0..1, before white balance) into
@@ -52,7 +52,7 @@ fn develop_pixel_with_gain(
 
     let l = luma(rgb);
     let v = l.max(0.0).powf(1.0 / TONE_GAMMA);
-    let l2 = tone_v1(v, p).powf(TONE_GAMMA);
+    let l2 = tone(v, p).powf(TONE_GAMMA);
     let mut toned = if l > 1e-6 {
         rgb.map(|c| c * (l2 / l))
     } else {

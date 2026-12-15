@@ -3,6 +3,7 @@
 
 use rawlab_core::PhotoLens;
 use rawlab_core::develop::WbPreset;
+use rawlab_core::recipe::CURRENT_PROCESS_VERSION;
 
 use crate::state::{
     AutoTarget, CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, wb_label, wb_step_label,
@@ -83,6 +84,7 @@ pub fn develop_panel(
     response.auto_straighten = crop_section(ui, st, &mut panel.crop, display);
     masks_section(ui, st, &mut panel.masks);
     ui.separator();
+    process_version_notice(ui, st);
 
     egui::CollapsingHeader::new("Basic")
         .default_open(true)
@@ -253,4 +255,23 @@ pub fn develop_panel(
         });
     }
     response
+}
+
+/// Offer to move a recipe made with older develop math to the current process version.
+fn process_version_notice(ui: &mut egui::Ui, st: &mut EditorState) {
+    if !st.has_old_process() {
+        return;
+    }
+    ui.label(format!(
+        "This photo uses process version {}: weaker Blacks and Whites.",
+        st.recipe().process_version
+    ));
+    if ui
+        .button(format!("Update to process version {CURRENT_PROCESS_VERSION}"))
+        .on_hover_text("Keeps your settings; Blacks, Whites and the brightest tones may look different")
+        .clicked()
+    {
+        st.update_process_version();
+    }
+    ui.separator();
 }

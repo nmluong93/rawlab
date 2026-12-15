@@ -66,6 +66,11 @@ fn new_panels_roundtrip_and_default_when_missing() {
 #[test]
 fn process_version_numbers_round_trip() {
     assert_eq!(ProcessVersion::from_number(1), Some(ProcessVersion::V1));
+    assert_eq!(ProcessVersion::from_number(2), Some(ProcessVersion::V2));
+    assert_eq!(ProcessVersion::CURRENT, ProcessVersion::V2);
+    // A stored version 1 recipe stays version 1.
+    let old = EditRecipe::from_json(r#"{"process_version": 1, "blacks": -40}"#).unwrap();
+    assert_eq!(old.process(), ProcessVersion::V1);
     assert_eq!(ProcessVersion::CURRENT.number(), CURRENT_PROCESS_VERSION);
     assert_eq!(EditRecipe::default().process(), ProcessVersion::CURRENT);
     let future = EditRecipe {
