@@ -30,6 +30,13 @@ const MIGRATIONS: &[&str] = &[
         photo_id      INTEGER PRIMARY KEY REFERENCES photos (id) ON DELETE CASCADE,
         jpeg          BLOB NOT NULL
     );",
+    // 1 -> 2: the library's identity, so a library found under another folder or volume name
+    // is recognised as the same one. Photo paths inside the library folder become relative to
+    // it (rewritten in Rust when the catalog is opened, see `Catalog::open`).
+    "CREATE TABLE library (
+        id            TEXT NOT NULL
+    );
+    INSERT INTO library (id) VALUES (lower(hex(randomblob(16))));",
 ];
 
 /// The schema version this build writes.

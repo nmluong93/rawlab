@@ -1,5 +1,5 @@
 //! Whole-app UI tests: the real [`RawlabApp`] runs headless on a GPU through `egui_kittest`,
-//! with a throwaway catalog. They click and type as a user would and check what the window
+//! with a throwaway library. They click and type as a user would and check what the window
 //! shows, including the rendered photo. Skipped (with a note) when no GPU adapter exists.
 
 use std::path::PathBuf;
@@ -16,21 +16,19 @@ use super::RawlabApp;
 use crate::jobs::OpenRequest;
 use crate::state::Module;
 
-/// A catalog file that is unique to the test and removed when the test ends.
+/// A folder for a library that is unique to the test and removed when the test ends.
 struct TempCatalog(PathBuf);
 
 impl TempCatalog {
     fn new(test: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("rawlab-ui-{}-{test}", std::process::id()));
-        Self(dir.join("catalog.db"))
+        Self(dir)
     }
 }
 
 impl Drop for TempCatalog {
     fn drop(&mut self) {
-        if let Some(dir) = self.0.parent() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -63,7 +61,7 @@ fn app(catalog: &TempCatalog) -> Option<Harness<'static, RawlabApp>> {
     let mut h = HarnessBuilder::default()
         .with_size([1200.0, 800.0])
         .renderer(renderer)
-        .build_eframe(move |cc| RawlabApp::with_catalog(cc, None, Some(path)).expect("app starts"));
+        .build_eframe(move |cc| RawlabApp::with_library(cc, None, Some(path)).expect("app starts"));
     h.run();
     Some(h)
 }
@@ -120,8 +118,17 @@ fn starts_in_an_empty_library() {
     let catalog = TempCatalog::new("empty-library");
     let Some(h) = app(&catalog) else { return };
     assert_eq!(h.state().module, Module::Library);
-    assert!(h.state().catalog.is_some(), "the test catalog opened");
-    h.get_by_label("Import photos to start (Cmd+Shift+I).");
+    assert!(h.state().catalog.is_some(), "the test library opened");
+    let folder = h.state().library_folder.clone().expect("a library folder");
+    assert!(
+        folder.starts_with(catalog.0.canonicalize().unwrap()),
+        "inside the test folder"
+    );
+    assert!(
+        h.state().settings_path.is_none(),
+        "this computer's settings are left alone"
+    );
+    h.get_by_label_contains("Import photos to start (Cmd+Shift+I).");
     assert!(h.state().photo.is_none());
 }
 

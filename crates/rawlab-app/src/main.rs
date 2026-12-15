@@ -34,9 +34,9 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             Ok(if args.smoke_test {
-                // A throwaway catalog, so the smoke test never touches the user's.
+                // A throwaway library, so the smoke test never touches the user's.
                 let dir = std::env::temp_dir().join(format!("rawlab-smoke-{}", std::process::id()));
-                let app = app::RawlabApp::with_catalog(cc, args.file, Some(dir.join("catalog.db")))?;
+                let app = app::RawlabApp::with_library(cc, args.file, Some(dir.clone()))?;
                 Box::new(SmokeTest { app, frames: 0, dir })
             } else {
                 Box::new(app::RawlabApp::new(cc, args.file)?)
@@ -55,7 +55,7 @@ fn main() -> anyhow::Result<()> {
 struct SmokeTest {
     app: app::RawlabApp,
     frames: u32,
-    /// The throwaway catalog's folder, removed on exit.
+    /// The throwaway library's folder, removed on exit.
     dir: std::path::PathBuf,
 }
 

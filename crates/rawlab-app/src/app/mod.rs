@@ -4,6 +4,7 @@
 //! - `shell`: [`RawlabApp`], the toolbar, status bar, shortcuts and background job results.
 //! - `develop`: the open photo: decoding, the preview, export, thumbnails of edits.
 //! - `library`: the catalog: import, the grid, opening and removing photos.
+//! - `library_folder`: which library is open: launch, open, create, close, its lock.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
 //! - `tests`: the whole app driven headless on a GPU with `egui_kittest`.
@@ -12,6 +13,7 @@
 mod auto;
 mod develop;
 mod library;
+mod library_folder;
 mod save;
 mod shell;
 mod thumbnails;

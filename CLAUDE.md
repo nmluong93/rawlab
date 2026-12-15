@@ -49,16 +49,19 @@ crates/
     src/auto/     Auto: analysis proxy built at decode, histogram tone solve (same tone
                   function as the pipeline), vibrance/saturation, auto white balance
     src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),
-                  schema (migrations on PRAGMA user_version), import, thumbnail
+                  schema (migrations on PRAGMA user_version), import, thumbnail, library
+                  (the library folder), paths (relative photo paths), lock
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
     src/          engine (public facade), image (per-photo upload), guides (local-control
                   guide images), pipelines (shaders, develop pass, preview pacing),
                   readback (export), uniforms (WGSL layouts), device
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; develop: open photo, preview,
-                  export; library: catalog, import, grid; thumbnails; save: autosave),
+                  export; library: catalog, import, grid; library_folder: open, create,
+                  close a library, its lock; thumbnails; save: autosave),
                   jobs (background work), state/ (testable logic: slider, editor,
-                  auto, curve_edit, export_dialog, files, library, pending_saves, thumb_cache),
+                  auto, curve_edit, export_dialog, files, library, pending_saves, thumb_cache,
+                  settings, gate),
                   ui/ (panels and widgets)
 ```
 
@@ -84,11 +87,15 @@ crates/
   tolerance.
 - **Working color space:** linear, wide gamut (Rec.2020 primaries, D65). Output transforms happen
   only at display and export.
-- **Catalog:** SQLite via `rusqlite` (bundled), one file at `~/Pictures/rawlab/rawlab-catalog.db`
-  in WAL mode. Photos are referenced by the canonical path of their original; recipes are stored
-  as versioned JSON (`NULL` = not edited) and thumbnails as small JPEGs. Schema changes are new
-  entries in `catalog/schema.rs` `MIGRATIONS`, never edits to shipped ones. A catalog or recipe
-  from a newer build is refused, never overwritten. Each thread opens its own `Catalog`.
+- **Catalog:** SQLite via `rusqlite` (bundled), one file `rawlab-catalog.db` in WAL mode, inside
+  a library folder the user chooses (any drive; `catalog/library.rs`). Photos are referenced by
+  the canonical path of their original, stored relative to the library folder when inside it
+  (`catalog/paths.rs`), so a library works wherever its drive is mounted. A `.rawlab-lock` file
+  keeps a second computer out (`catalog/lock.rs`). Per-computer settings (last and recent
+  libraries) live in the OS settings folder (`state/settings.rs`), never in the app bundle or
+  the library. Recipes are stored as versioned JSON (`NULL` = not edited) and thumbnails as
+  small JPEGs. Schema changes are new entries in `catalog/schema.rs` `MIGRATIONS`, never edits
+  to shipped ones. A catalog or recipe from a newer build is refused, never overwritten. Each thread opens its own `Catalog`.
 
 ## Code conventions
 

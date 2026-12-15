@@ -20,13 +20,24 @@ Cmd+E export, Cmd+Z undo, Cmd+Shift+Z redo. Double-click a slider to reset it.
 
 ## Catalog
 
-Like Lightroom Classic, rawlab keeps a catalog: `~/Pictures/rawlab/rawlab-catalog.db`, one
-SQLite file. Import adds photos (files, or whole folders searched recursively) by reference:
-originals stay where they are and are never written. The Library grid shows every photo with a
-thumbnail (first the preview embedded by the camera, then a render of your edits). Double-click
-a photo to edit it in Develop; edits are saved to the catalog automatically half a second after
-you stop changing them, and restored when you open the photo again. "Remove from catalog"
-forgets the photo and its edits and leaves the file alone.
+Like Lightroom Classic, rawlab keeps a catalog, inside a **library**: one folder that you choose,
+for example on an external SSD. It holds `rawlab-catalog.db` (one SQLite file: the photo list,
+your edits and thumbnails) and a `Photos/` folder. Photos inside the library folder are stored by
+their path relative to it, so you can plug the SSD into another computer and keep working, even
+when the drive mounts under another name there. Use **File › Close library** before unplugging.
+
+On first launch rawlab asks you to create or open a library. A catalog from an earlier build at
+`~/Pictures/rawlab/` is opened as a library as it is. Which library was open last is remembered
+per computer, in `~/Library/Application Support/rawlab/settings.json` on macOS. If the library's
+drive is not plugged in, rawlab says so and waits; a library open on another computer is refused
+(it can be taken over if that computer crashed).
+
+Import adds photos (files, or whole folders searched recursively) by reference: originals stay
+where they are and are never written. The Library grid shows every photo with a thumbnail (first
+the preview embedded by the camera, then a render of your edits). Double-click a photo to edit
+it in Develop; edits are saved to the catalog automatically half a second after you stop
+changing them, and restored when you open the photo again. "Remove from catalog" forgets the
+photo and its edits and leaves the file alone.
 
 ## Install on macOS (Apple silicon)
 
