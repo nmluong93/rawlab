@@ -60,6 +60,8 @@ crates/
                   (edit history, snapshots), import, thumbnail, library (the library folder),
                   paths (relative photo paths), lock, sources (camera cards), copy (verified
                   copy import into dated folders)
+    src/camera_profile/  the user's DCP camera profiles: dcp (reading a file), library (the
+                  library's Profiles folder, import, matching a profile to a camera)
     src/presets/  preset files: store (shared), develop presets, export presets
     src/          history (EditHistory), histogram, straighten (auto angle), naming
                   (export file name templates)
@@ -71,7 +73,8 @@ crates/
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; develop: open photo, preview; view:
                   zoom, Before/After; export: batch export queue; library, marks;
-                  library_folder: open, create, close a library, its lock; card_import: the
+                  library_folder: open, create, close a library, its lock; profiles: the
+                  library's DCP camera profiles; card_import: the
                   import window and copy; settings: Copy/Paste, Sync, presets; history;
                   masks; crop; white_balance; histogram; thumbnails; save: autosave), jobs
                   (background work), state/ (testable logic: slider, editor, auto, history,
@@ -99,8 +102,13 @@ crates/
   2. Per change: per-pixel adjustments (exposure, white balance, camera profile, contrast,
      tone, curves, HSL, color grading, masks) are fused into one shader. The camera profile's
      lookup table runs before exposure and its base curve after the Tone sliders
-     (`shaders/profile.wgsl`, table in a storage buffer). A recipe saved before profiles
-     existed reads as `Profile::CameraMatrix`, so its look does not change. Sharpening and noise reduction also
+     (`shaders/profile.wgsl`, table in a storage buffer). A DCP profile can add a look table
+     after exposure and replace the camera matrix with its forward matrix; its two
+     calibrations blend by white balance. DCP files live in the library's `Profiles` folder
+     and reach the pipeline attached to the decoded `RawFrame` (`camera_profiles`), so
+     `DevelopParams::resolve` does no file IO; a missing DCP renders as Standard. A recipe
+     saved before profiles existed reads as `Profile::CameraMatrix`, so its look does not
+     change. Sharpening and noise reduction also
      run in that pass, sampling neighbours of the base texture (a cached full-size
      intermediate would cost about 190 MB at 24 MP). Spatial steps that need a blurred guide
      (local tone mapping, Texture, Clarity, Dehaze) are separate passes with cached outputs, so a

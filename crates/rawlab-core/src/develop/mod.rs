@@ -41,8 +41,8 @@ pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_view};
 pub(crate) use pixel::{luma, working_rgb};
 pub use profile::{
-    BaseCurve, PROFILE_MAX_ENTRIES, ProfileParams, ProfileTable, apply_base_curve, apply_profile_table,
-    hsv_to_rgb, rgb_to_hsv,
+    BaseCurve, PROFILE_MAX_ENTRIES, ProfileParams, ProfileTable, apply_base_curve, apply_profile_look,
+    apply_profile_table, calibration_weight, find_dcp, hsv_to_rgb, rgb_to_hsv,
 };
 pub(crate) use tone::TONE_GAMMA;
 pub use tone::{tone, tone_v1, tone_v2};

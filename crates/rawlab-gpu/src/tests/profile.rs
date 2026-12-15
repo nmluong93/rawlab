@@ -35,6 +35,7 @@ fn busy_table() -> ProfileTable {
         hue_divs: hd,
         sat_divs: sd,
         val_divs: vd,
+        srgb_values: false,
         entries,
     }
 }
@@ -77,10 +78,23 @@ fn profiles_match_cpu_in_export_and_preview() {
     );
     let mut busy = standard.clone();
     busy.profile.table = Some(Arc::new(busy_table()));
+    // A DCP-like profile: the busy table, plus a look table indexed by sRGB value after
+    // exposure, with its rows after the lookup table's in the buffer.
+    let mut look = busy.clone();
+    look.profile.look = Some(Arc::new(ProfileTable {
+        srgb_values: true,
+        entries: busy_table()
+            .entries
+            .iter()
+            .map(|e| [-e[0], 2.0 - e[1], e[2]])
+            .collect(),
+        ..busy_table()
+    }));
     for (what, params) in [
         ("standard", &standard),
         ("camera matrix", &matrix),
         ("busy table", &busy),
+        ("look table", &look),
     ] {
         let cpu = cpu_rgba(&frame, params);
         let (_, _, export) =
@@ -94,4 +108,5 @@ fn profiles_match_cpu_in_export_and_preview() {
     // The profiles really differ, so the comparison above means something.
     assert_ne!(cpu_rgba(&frame, &standard), cpu_rgba(&frame, &matrix));
     assert_ne!(cpu_rgba(&frame, &standard), cpu_rgba(&frame, &busy));
+    assert_ne!(cpu_rgba(&frame, &busy), cpu_rgba(&frame, &look));
 }

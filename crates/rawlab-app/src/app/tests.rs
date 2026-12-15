@@ -451,3 +451,48 @@ fn a_library_taken_over_elsewhere_is_let_go() {
     );
     h.get_by_label("Library in use");
 }
+
+#[test]
+fn an_imported_dcp_profile_is_listed_for_its_camera_and_renders() {
+    use rawlab_core::Profile;
+    let catalog = TempCatalog::new("import-profile");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    let src_dir = catalog.0.join("downloads");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    // The synthetic photo's camera is "Synthetic 240x160".
+    let mine = src_dir.join("mine.dcp");
+    let other = src_dir.join("other.dcp");
+    std::fs::write(
+        &mine,
+        rawlab_core::synthetic::profile_dcp("Plain", "Synthetic 240x160"),
+    )
+    .unwrap();
+    std::fs::write(
+        &other,
+        rawlab_core::synthetic::profile_dcp("Other", "Sony ILCE-7M2"),
+    )
+    .unwrap();
+    let app = h.state_mut();
+    let dir = app
+        .library_folder
+        .clone()
+        .unwrap()
+        .join(rawlab_core::camera_profile::PROFILES_DIR);
+    app.import_camera_profile_from(&mine, &dir);
+    app.import_camera_profile_from(&other, &dir);
+    assert!(app.status.contains("does not list it"), "{}", app.status);
+    let photo = app.photo.as_mut().unwrap();
+    let names: Vec<_> = photo
+        .frame
+        .camera_profiles
+        .iter()
+        .map(|p| p.name.clone())
+        .collect();
+    assert_eq!(names, ["Plain"]);
+    // Standard has a lookup table; this DCP has none, so picking it changes the render.
+    assert!(photo.params().profile.table.is_some());
+    photo.state.set_profile(Profile::Dcp { name: "Plain".into() });
+    assert!(photo.params().profile.table.is_none());
+    assert!(dir.join("mine.dcp").is_file() && dir.join("other.dcp").is_file());
+}

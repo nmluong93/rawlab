@@ -342,3 +342,16 @@ fn profile_is_its_own_copy_settings_group() {
     assert!(SettingGroup::default_selection().contains(&SettingGroup::Profile));
     assert_eq!(SettingGroup::Profile.label(), "Profile");
 }
+
+#[test]
+fn a_dcp_profile_is_stored_by_name() {
+    let r = EditRecipe {
+        profile: Profile::Dcp {
+            name: "Camera Vivid".into(),
+        },
+        ..Default::default()
+    };
+    assert!(r.to_json().contains("Camera Vivid"));
+    assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
+    assert_eq!(r.profile.label(), "Camera Vivid");
+}

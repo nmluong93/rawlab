@@ -223,7 +223,7 @@ impl RawlabApp {
             self.status = format!("{name} was removed from the catalog while it was opening.");
             return;
         }
-        let (frame, proxy, decode_time) = match result {
+        let (mut frame, proxy, decode_time) = match result {
             Ok(ok) => ok,
             Err(e) => {
                 self.status = format!("Could not open {name}: {e}");
@@ -240,6 +240,7 @@ impl RawlabApp {
                 return;
             }
         };
+        super::profiles::attach_camera_profiles(&self.camera_profiles, &mut frame);
         // Save the photo being replaced before it goes.
         self.close_photo(Some(ctx));
         let (temp, tint) = as_shot_temp_tint(&frame);

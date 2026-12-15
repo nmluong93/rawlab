@@ -117,6 +117,7 @@ pub(crate) fn build_frame(s: SensorImage<'_>) -> Result<RawFrame, DecodeError> {
         xyz_to_cam: s.xyz_to_cam,
         orientation: s.orientation,
         lens: s.lens,
+        camera_profiles: Vec::new(),
         data,
     };
     frame.lens.match_lensfun(&frame.make, &frame.model);

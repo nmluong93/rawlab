@@ -25,6 +25,7 @@
 //! - `histogram`: when to count the Develop histogram.
 //! - `history`: History step labels, resuming a stored history, snapshot names.
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
+//! - `profile_menu`: the camera Profile menu and the missing-profile note.
 
 mod auto;
 mod batch_export;
@@ -44,6 +45,7 @@ mod library_filter;
 mod mask_edit;
 mod pending_saves;
 mod prefetch;
+mod profile_menu;
 mod settings;
 mod settings_copy;
 mod shortcuts;
@@ -83,6 +85,7 @@ pub use mask_edit::{
 };
 pub use pending_saves::{PendingSaves, SaveTicket};
 pub use prefetch::Prefetch;
+pub use profile_menu::{missing_profile_note, profile_choices};
 pub use settings::{
     Settings, Startup, legacy_library_folder, settings_file, startup, suggested_library_parent,
 };

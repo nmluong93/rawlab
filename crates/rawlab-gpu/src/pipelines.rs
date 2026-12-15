@@ -178,8 +178,9 @@ impl Pipelines {
             // `MaskParams` keeps at most MAX_DABS, which the buffer holds.
             queue.write_buffer(&binding.dabs, 0, bytemuck::cast_slice(&params.masks.dabs));
         }
-        if let Some(table) = &params.profile.table {
-            queue.write_buffer(&binding.profile, 0, bytemuck::cast_slice(&profile_rows(table)));
+        let rows = profile_rows(&params.profile);
+        if !rows.is_empty() {
+            queue.write_buffer(&binding.profile, 0, bytemuck::cast_slice(&rows));
         }
         self.encode_pass(&mut encoder, binding, target);
         let mut in_flight = self.previews_in_flight.lock().unwrap_or_else(|e| e.into_inner());

@@ -1,13 +1,18 @@
 //! Camera color profiles: a hue, saturation and value lookup table (as in a DNG profile's
-//! HueSatMap) applied in linear ProPhoto RGB before exposure, and a base tone curve applied
-//! to luminance after the Tone sliders. The camera matrix alone gives accurate but flat color;
-//! a profile adds the starting look.
+//! HueSatMap) applied in linear ProPhoto RGB before exposure, an optional look table after
+//! exposure, and a base tone curve applied to luminance after the Tone sliders. A DCP
+//! profile can also replace the camera matrix with its forward matrix. The camera matrix alone
+//! gives accurate but flat color; a profile adds the starting look.
 
 use std::sync::{Arc, OnceLock};
 
+use crate::camera_profile::Dcp;
 use crate::color::{self, Mat3};
 use crate::curve::LUT_SIZE;
+use crate::decode::RawFrame;
 use crate::recipe::Profile;
+
+use super::tone::TONE_GAMMA;
 
 /// Most table entries a profile may have; the GPU keeps room for this many.
 pub const PROFILE_MAX_ENTRIES: usize = 16_384;
@@ -20,6 +25,8 @@ pub struct ProfileTable {
     pub hue_divs: u32,
     pub sat_divs: u32,
     pub val_divs: u32,
+    /// The value axis is indexed by sRGB-encoded value instead of linear value.
+    pub srgb_values: bool,
     pub entries: Vec<[f32; 3]>,
 }
 
@@ -30,36 +37,199 @@ pub type BaseCurve = [f32; LUT_SIZE];
 /// A profile resolved for the pipeline.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfileParams {
+    /// Lookup table applied before exposure.
     pub table: Option<Arc<ProfileTable>>,
+    /// Look table applied after exposure.
+    pub look: Option<Arc<ProfileTable>>,
     pub base_curve: Option<Arc<BaseCurve>>,
     /// Working Rec.2020 to the profile's linear ProPhoto, and back.
     pub to_profile: Mat3,
     pub from_profile: Mat3,
+    /// White-balanced camera RGB to Rec.2020 from the profile's forward matrix, replacing the
+    /// camera matrix.
+    pub cam_to_rgb: Option<Mat3>,
+    /// Exposure the profile adds, in stops.
+    pub exposure_offset: f32,
 }
 
 impl ProfileParams {
-    pub fn resolve(profile: &Profile) -> Self {
+    /// Resolve `profile` for `frame` under white balance `temperature` (kelvin), which blends
+    /// a DCP's two calibrations. A DCP that is not attached to the frame renders as Standard.
+    pub fn resolve(profile: &Profile, frame: &RawFrame, temperature: f32) -> Self {
         let to_profile = color::rec2020_to_prophoto();
         let from_profile = color::invert3(&to_profile).expect("invertible");
-        let (table, base_curve) = match profile {
-            Profile::CameraMatrix => (None, None),
-            Profile::Standard => {
-                let s = standard();
-                (Some(s.0.clone()), Some(s.1.clone()))
-            }
-        };
-        Self {
-            table,
-            base_curve,
+        let none = Self {
+            table: None,
+            look: None,
+            base_curve: None,
             to_profile,
             from_profile,
+            cam_to_rgb: None,
+            exposure_offset: 0.0,
+        };
+        let standard = || {
+            let s = standard();
+            Self {
+                table: Some(s.0.clone()),
+                base_curve: Some(s.1.clone()),
+                ..none.clone()
+            }
+        };
+        match profile {
+            Profile::CameraMatrix => none,
+            Profile::Standard => standard(),
+            Profile::Dcp { name } => match find_dcp(frame, name) {
+                Some(dcp) => from_dcp(dcp, temperature, none),
+                None => standard(),
+            },
         }
     }
 }
 
+/// The DCP of that name attached to `frame`, if any.
+pub fn find_dcp<'a>(frame: &'a RawFrame, name: &str) -> Option<&'a Dcp> {
+    frame
+        .camera_profiles
+        .iter()
+        .find(|p| p.name == name)
+        .map(|p| p.as_ref())
+}
+
+fn from_dcp(dcp: &Dcp, temperature: f32, base: ProfileParams) -> ProfileParams {
+    let g = calibration_weight(dcp.illuminants, temperature);
+    let table = match &dcp.hue_sat {
+        [Some(a), Some(b)] => Some(blend_tables(a, b, g)),
+        [Some(a), None] | [None, Some(a)] => Some(a.clone()),
+        [None, None] => None,
+    };
+    let forward = match dcp.forward {
+        [Some(a), Some(b)] => Some(std::array::from_fn(|r| {
+            std::array::from_fn(|c| b[r][c] + (a[r][c] - b[r][c]) * g)
+        })),
+        [Some(a), None] | [None, Some(a)] => Some(a),
+        [None, None] => None,
+    };
+    ProfileParams {
+        table,
+        look: dcp.look.clone(),
+        base_curve: dcp
+            .tone_curve
+            .as_deref()
+            .map(|pts| Arc::new(base_curve_from_points(pts))),
+        cam_to_rgb: forward.map(|fm| forward_to_rec2020(&fm)),
+        exposure_offset: dcp.exposure_offset,
+        ..base
+    }
+}
+
+/// Color temperature (kelvin) of an EXIF light source code, or 0 when it has none.
+fn illuminant_kelvin(code: u16) -> f32 {
+    match code {
+        1 | 4 | 9 => 5500.0,
+        2 | 14 => 4150.0,
+        3 => 2850.0,
+        10 => 6500.0,
+        11 => 7500.0,
+        12 => 6430.0,
+        13 => 5000.0,
+        15 => 3450.0,
+        16 => 2940.0,
+        17 => 2856.0,
+        18 => 4874.0,
+        19 => 6774.0,
+        20 => 5503.0,
+        21 => 6504.0,
+        22 => 7504.0,
+        23 => 5003.0,
+        24 => 3200.0,
+        _ => 0.0,
+    }
+}
+
+/// Weight of calibration 1 (0..1) at `temperature`, linear in inverse temperature between the
+/// two calibrations, as the DNG specification does.
+pub fn calibration_weight(illuminants: [u16; 2], temperature: f32) -> f32 {
+    let (t1, t2) = (
+        illuminant_kelvin(illuminants[0]),
+        illuminant_kelvin(illuminants[1]),
+    );
+    if t1 <= 0.0 || t2 <= 0.0 || t1 == t2 || !temperature.is_finite() || temperature <= 0.0 {
+        return 1.0;
+    }
+    let w = (1.0 / temperature - 1.0 / t2) / (1.0 / t1 - 1.0 / t2);
+    w.clamp(0.0, 1.0)
+}
+
+/// `a * g + b * (1 - g)`, entry by entry; `a` alone when the sizes differ.
+fn blend_tables(a: &Arc<ProfileTable>, b: &Arc<ProfileTable>, g: f32) -> Arc<ProfileTable> {
+    let same = (a.hue_divs, a.sat_divs, a.val_divs) == (b.hue_divs, b.sat_divs, b.val_divs);
+    if !same || g >= 1.0 {
+        return a.clone();
+    }
+    if g <= 0.0 {
+        return b.clone();
+    }
+    Arc::new(ProfileTable {
+        entries: a
+            .entries
+            .iter()
+            .zip(&b.entries)
+            .map(|(x, y)| std::array::from_fn(|c| y[c] + (x[c] - y[c]) * g))
+            .collect(),
+        ..(**a).clone()
+    })
+}
+
+/// A DCP forward matrix (balanced camera to XYZ D50) as balanced camera to Rec.2020 (D65),
+/// rows normalized so a balanced neutral stays exactly neutral.
+fn forward_to_rec2020(fm: &Mat3) -> Mat3 {
+    let xyz50_to_xyz65 = color::invert3(&color::BRADFORD_D65_TO_D50).expect("invertible");
+    let xyz_to_rec2020 = color::invert3(&color::REC2020_TO_XYZ).expect("invertible");
+    let mut m = color::mul(&xyz_to_rec2020, &color::mul(&xyz50_to_xyz65, fm));
+    for row in m.iter_mut() {
+        let sum: f32 = row.iter().sum();
+        if sum.abs() > 1e-6 {
+            row.iter_mut().for_each(|v| *v /= sum);
+        }
+    }
+    m
+}
+
+/// A tone curve on linear values (DCP points) as a base curve on perceptual luminance.
+fn base_curve_from_points(points: &[(f32, f32)]) -> BaseCurve {
+    let curve = |x: f32| -> f32 {
+        let i = points.partition_point(|p| p.0 < x);
+        if i == 0 {
+            return points[0].1;
+        }
+        if i >= points.len() {
+            return points[points.len() - 1].1;
+        }
+        let (a, b) = (points[i - 1], points[i]);
+        let span = b.0 - a.0;
+        if span <= 0.0 {
+            return b.1;
+        }
+        a.1 + (b.1 - a.1) * (x - a.0) / span
+    };
+    std::array::from_fn(|i| {
+        let v = i as f32 / (LUT_SIZE - 1) as f32;
+        curve(v.powf(TONE_GAMMA)).max(0.0).powf(1.0 / TONE_GAMMA)
+    })
+}
+
 /// Apply the profile's lookup table to a linear Rec.2020 pixel (before exposure).
 pub fn apply_profile_table(rgb: [f32; 3], p: &ProfileParams) -> [f32; 3] {
-    let Some(t) = &p.table else { return rgb };
+    apply_in_prophoto(rgb, p.table.as_deref(), p)
+}
+
+/// Apply the profile's look table to a linear Rec.2020 pixel (after exposure).
+pub fn apply_profile_look(rgb: [f32; 3], p: &ProfileParams) -> [f32; 3] {
+    apply_in_prophoto(rgb, p.look.as_deref(), p)
+}
+
+fn apply_in_prophoto(rgb: [f32; 3], table: Option<&ProfileTable>, p: &ProfileParams) -> [f32; 3] {
+    let Some(t) = table else { return rgb };
     let pro = color::mul_vec(&p.to_profile, rgb);
     let mapped = apply_table(pro, t);
     color::mul_vec(&p.from_profile, mapped).map(|c| c.max(0.0))
@@ -149,6 +319,11 @@ fn lookup(t: &ProfileTable, h: f32, s: f32, v: f32) -> [f32; 3] {
         (i, i + 1, f - i as f32)
     };
     let (s0, s1, ts) = axis(s, sd);
+    let v = if t.srgb_values {
+        color::srgb_encode(v.clamp(0.0, 1.0))
+    } else {
+        v
+    };
     let (v0, v1, tv) = axis(v, vd);
     let at = |vi: usize, hi: usize, si: usize| t.entries[(vi * hd + hi) * sd + si];
     let lerp = |a: [f32; 3], b: [f32; 3], k: f32| std::array::from_fn(|c| a[c] + (b[c] - a[c]) * k);
@@ -206,6 +381,7 @@ fn standard_table() -> ProfileTable {
         hue_divs: hd,
         sat_divs: sd,
         val_divs: 1,
+        srgb_values: false,
         entries,
     }
 }
@@ -222,8 +398,12 @@ fn standard_curve() -> BaseCurve {
 mod tests {
     use super::*;
 
+    fn resolve(p: &Profile) -> ProfileParams {
+        ProfileParams::resolve(p, &crate::synthetic::flat_frame(2, 2, [0.2; 3]), 5500.0)
+    }
+
     fn standard_params() -> ProfileParams {
-        ProfileParams::resolve(&Profile::Standard)
+        resolve(&Profile::Standard)
     }
 
     #[test]
@@ -249,11 +429,12 @@ mod tests {
             hue_divs: 6,
             sat_divs: 3,
             val_divs: 2,
+            srgb_values: false,
             entries: vec![[0.0, 1.0, 1.0]; 36],
         };
         let p = ProfileParams {
             table: Some(Arc::new(t)),
-            ..ProfileParams::resolve(&Profile::CameraMatrix)
+            ..resolve(&Profile::CameraMatrix)
         };
         for rgb in [[0.2, 0.5, 0.9], [0.9, 0.1, 0.3], [0.18; 3]] {
             let out = apply_profile_table(rgb, &p);
@@ -270,6 +451,7 @@ mod tests {
             hue_divs: 4,
             sat_divs: 2,
             val_divs: 1,
+            srgb_values: false,
             entries: vec![[60.0, 1.0, 1.0]; 8],
         };
         let red = apply_table([0.8, 0.0, 0.0], &t);
@@ -280,7 +462,7 @@ mod tests {
 
     #[test]
     fn camera_matrix_has_no_profile_stage() {
-        let p = ProfileParams::resolve(&Profile::CameraMatrix);
+        let p = resolve(&Profile::CameraMatrix);
         assert!(p.table.is_none() && p.base_curve.is_none());
         assert_eq!(apply_profile_table([0.2, 0.5, 0.9], &p), [0.2, 0.5, 0.9]);
         assert_eq!(apply_base_curve(0.3, &p), 0.3);
@@ -344,5 +526,125 @@ mod tests {
         // Rec.2020 green is inside ProPhoto, so it maps to a positive mix.
         let g = color::mul_vec(&m, [0.0, 1.0, 0.0]);
         assert!(g.iter().all(|&c| c >= -1e-3), "{g:?}");
+    }
+
+    fn sample_dcp() -> Dcp {
+        let table = |shift: f32| {
+            Arc::new(ProfileTable {
+                hue_divs: 6,
+                sat_divs: 2,
+                val_divs: 1,
+                srgb_values: false,
+                entries: vec![[shift, 1.2, 1.0]; 12],
+            })
+        };
+        Dcp {
+            name: "Camera Vivid".into(),
+            camera: "Synthetic 2x2".into(),
+            illuminants: [17, 21],
+            forward: [Some(color::PROPHOTO_TO_XYZ_D50), Some(color::PROPHOTO_TO_XYZ_D50)],
+            hue_sat: [Some(table(10.0)), Some(table(-10.0))],
+            look: Some(table(0.0)),
+            tone_curve: Some(vec![(0.0, 0.0), (0.18, 0.25), (1.0, 1.0)]),
+            exposure_offset: 0.5,
+        }
+    }
+
+    fn frame_with(dcp: Dcp) -> RawFrame {
+        let mut f = crate::synthetic::flat_frame(2, 2, [0.2; 3]);
+        f.camera_profiles = vec![Arc::new(dcp)];
+        f
+    }
+
+    #[test]
+    fn calibrations_blend_by_inverse_temperature() {
+        let ill = [17, 21];
+        assert_eq!(calibration_weight(ill, 2000.0), 1.0);
+        assert_eq!(calibration_weight(ill, 2856.0), 1.0);
+        assert_eq!(calibration_weight(ill, 9000.0), 0.0);
+        let mid = 2.0 / (1.0 / 2856.0 + 1.0 / 6504.0);
+        assert!((calibration_weight(ill, mid) - 0.5).abs() < 1e-4);
+        // Unknown or equal illuminants use calibration 1.
+        assert_eq!(calibration_weight([0, 21], 4000.0), 1.0);
+        assert_eq!(calibration_weight([21, 21], 4000.0), 1.0);
+    }
+
+    #[test]
+    fn a_dcp_brings_its_tables_curve_matrix_and_exposure() {
+        let frame = frame_with(sample_dcp());
+        let dcp = Profile::Dcp {
+            name: "Camera Vivid".into(),
+        };
+        let warm = ProfileParams::resolve(&dcp, &frame, 2856.0);
+        let cool = ProfileParams::resolve(&dcp, &frame, 6504.0);
+        assert_eq!(warm.table.as_ref().unwrap().entries[0][0], 10.0);
+        assert_eq!(cool.table.as_ref().unwrap().entries[0][0], -10.0);
+        let mid = ProfileParams::resolve(&dcp, &frame, 2.0 / (1.0 / 2856.0 + 1.0 / 6504.0));
+        assert!(mid.table.as_ref().unwrap().entries[0][0].abs() < 1e-3);
+        assert!(warm.look.is_some());
+        assert_eq!(warm.exposure_offset, 0.5);
+        // The forward matrix keeps a balanced neutral neutral.
+        let m = warm.cam_to_rgb.unwrap();
+        for c in color::mul_vec(&m, [1.0; 3]) {
+            assert!((c - 1.0).abs() < 1e-5);
+        }
+        // The tone curve lifts middle grey (0.18 -> 0.25 linear).
+        let v = 0.18f32.powf(1.0 / TONE_GAMMA);
+        let out = apply_base_curve(v, &warm).powf(TONE_GAMMA);
+        assert!((out - 0.25).abs() < 0.01, "{out}");
+        // DevelopParams picks them up.
+        let r = crate::recipe::EditRecipe {
+            profile: dcp,
+            exposure: 1.0,
+            ..Default::default()
+        };
+        let p = super::super::params::DevelopParams::resolve(&frame, &r);
+        assert!((p.exposure_gain - 1.5f32.exp2()).abs() < 1e-4);
+        assert!(p.profile.look.is_some());
+    }
+
+    #[test]
+    fn a_missing_dcp_renders_as_standard() {
+        let frame = frame_with(sample_dcp());
+        let gone = ProfileParams::resolve(
+            &Profile::Dcp {
+                name: "Deleted".into(),
+            },
+            &frame,
+            5000.0,
+        );
+        assert_eq!(gone, standard_params());
+        assert!(find_dcp(&frame, "Deleted").is_none());
+        assert!(find_dcp(&frame, "Camera Vivid").is_some());
+    }
+
+    #[test]
+    fn srgb_value_encoding_indexes_the_value_axis_by_encoded_value() {
+        let table = |srgb_values| ProfileTable {
+            hue_divs: 1,
+            sat_divs: 2,
+            val_divs: 2,
+            srgb_values,
+            // Value plane 0 keeps value, plane 1 halves it.
+            entries: vec![[0.0, 1.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.5], [0.0, 1.0, 0.5]],
+        };
+        let px = [0.18, 0.1, 0.05];
+        let lin = apply_table(px, &table(false));
+        let enc = apply_table(px, &table(true));
+        // 0.18 sits at 0.18 of the linear axis but at about 0.46 of the encoded one.
+        assert!((lin[0] / px[0] - (1.0 - 0.5 * 0.18)).abs() < 1e-3, "{lin:?}");
+        assert!(
+            (enc[0] / px[0] - (1.0 - 0.5 * color::srgb_encode(0.18))).abs() < 1e-3,
+            "{enc:?}"
+        );
+    }
+
+    #[test]
+    fn a_linear_identity_tone_curve_is_an_identity_base_curve() {
+        let c = base_curve_from_points(&[(0.0, 0.0), (1.0, 1.0)]);
+        for (i, v) in c.iter().enumerate() {
+            let x = i as f32 / (LUT_SIZE - 1) as f32;
+            assert!((v - x).abs() < 1e-4, "{i}: {v}");
+        }
     }
 }
