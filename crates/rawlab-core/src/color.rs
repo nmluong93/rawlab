@@ -18,6 +18,20 @@ pub const SRGB_TO_XYZ: Mat3 = [
     [0.019_333_9, 0.119_192, 0.950_304_1],
 ];
 
+/// Linear ProPhoto RGB (ROMM, D50) to CIE XYZ (D50).
+pub const PROPHOTO_TO_XYZ_D50: Mat3 = [
+    [0.797_674_9, 0.135_191_7, 0.031_353_4],
+    [0.288_040_2, 0.711_874_1, 0.000_085_7],
+    [0.0, 0.0, 0.825_21],
+];
+
+/// Bradford chromatic adaptation of CIE XYZ from D65 to D50.
+pub const BRADFORD_D65_TO_D50: Mat3 = [
+    [1.047_811_2, 0.022_886_6, -0.050_127],
+    [0.029_542_4, 0.990_484_4, -0.017_049_1],
+    [-0.009_234_5, 0.015_043_6, 0.752_131_6],
+];
+
 /// Luminance weights of Rec.2020 primaries.
 pub const REC2020_LUMA: [f32; 3] = [0.262_700_2, 0.677_998_1, 0.059_301_7];
 
@@ -68,6 +82,18 @@ pub fn invert3(m: &Mat3) -> Option<Mat3> {
 /// Linear Rec.2020 to linear sRGB.
 pub fn rec2020_to_srgb() -> Mat3 {
     mul(&invert3(&SRGB_TO_XYZ).expect("invertible"), &REC2020_TO_XYZ)
+}
+
+/// Linear Rec.2020 (D65) to linear ProPhoto RGB (D50), the space camera profiles work in
+/// (as DNG profiles do). Rows are normalized so neutral stays exactly neutral.
+pub fn rec2020_to_prophoto() -> Mat3 {
+    let to_xyz50 = mul(&BRADFORD_D65_TO_D50, &REC2020_TO_XYZ);
+    let mut m = mul(&invert3(&PROPHOTO_TO_XYZ_D50).expect("invertible"), &to_xyz50);
+    for row in m.iter_mut() {
+        let sum: f32 = row.iter().sum();
+        row.iter_mut().for_each(|v| *v /= sum);
+    }
+    m
 }
 
 /// White-balanced camera RGB to linear Rec.2020.

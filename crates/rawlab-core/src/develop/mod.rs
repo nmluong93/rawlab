@@ -8,7 +8,8 @@
 //! gradient-corrected, per process version), `highlights`
 //! (white balance and clipped-highlight reconstruction), `detail` (noise reduction and sharpening), `lens` (distortion,
 //! chromatic aberration and vignetting), `local_adjust`
-//! (Texture, Clarity, Dehaze), `masks` (local adjustments), `tone`, `color_adjust`, `geometry` (crop, straighten and the
+//! (Texture, Clarity, Dehaze), `masks` (local adjustments), `profile` (camera color profile:
+//! lookup table before exposure, base curve after `tone`), `tone`, `color_adjust`, `geometry` (crop, straighten and the
 //! zoomed window), `view` (preview-only options: window, clipping overlay), `white_balance` (presets and
 //! the eyedropper), and `pixel` (the chain for one pixel and the full CPU render).
 
@@ -22,6 +23,7 @@ mod local_adjust;
 mod masks;
 mod params;
 mod pixel;
+mod profile;
 mod tone;
 mod view;
 mod white_balance;
@@ -38,6 +40,10 @@ pub use masks::{MaskParams, MaskSum, apply_masks, mask_weight};
 pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_view};
 pub(crate) use pixel::{luma, working_rgb};
+pub use profile::{
+    BaseCurve, PROFILE_MAX_ENTRIES, ProfileParams, ProfileTable, apply_base_curve, apply_profile_table,
+    hsv_to_rgb, rgb_to_hsv,
+};
 pub(crate) use tone::TONE_GAMMA;
 pub use tone::{tone, tone_v1, tone_v2};
 pub use view::{SHADOW_CLIP_LEVEL, ViewOptions, clip_overlay, highlight_clip_level};

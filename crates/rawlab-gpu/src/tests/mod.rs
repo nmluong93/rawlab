@@ -14,6 +14,7 @@ use rawlab_core::develop::Demosaic;
 
 mod detail;
 mod masks;
+mod profile;
 mod sample;
 mod view;
 use crate::device::Headless;

@@ -315,3 +315,15 @@ fn every_symbol_the_ui_draws_has_a_glyph() {
         assert!(ctx.fonts_mut(|f| f.has_glyph(&font, c)), "no glyph for {c}");
     }
 }
+
+#[test]
+fn profile_menu_switches_the_camera_profile() {
+    let mut h = photo();
+    h.run();
+    assert_eq!(editor(&h).recipe().profile, rawlab_core::Profile::Standard);
+    h.get_by_label("Camera profile").click();
+    h.run();
+    h.get_by_label("Camera Matrix").click();
+    h.run();
+    assert_eq!(editor(&h).recipe().profile, rawlab_core::Profile::CameraMatrix);
+}

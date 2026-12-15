@@ -1,6 +1,7 @@
 // Pass 2, on every change: all per-pixel adjustments fused in one shader.
-// Process versions 1 to 3, picked by tone_b.w: 2 changes the tone function, 3 the white
-// balance of clipped highlights. Must match rawlab_core::develop::{develop_pixel, tone_v1,
+// Process versions 1 to 4, picked by tone_b.w: 2 changes the tone function, 3 the white
+// balance of clipped highlights (4 changes only the demosaic). The camera profile stage is
+// in profile.wgsl, appended to this file. Must match rawlab_core::develop::{develop_pixel, tone_v1,
 // tone_v2, highlights, adjust_color, lens_map} and rawlab_core::curve::apply.
 
 struct DevelopParams {
@@ -21,7 +22,7 @@ struct DevelopParams {
     view: vec4<f32>,
     // exposure gain, contrast, highlights, shadows
     tone_a: vec4<f32>,
-    // whites, blacks, mip level, process version (1, 2 or 3)
+    // whites, blacks, mip level, process version (1 to 4)
     tone_b: vec4<f32>,
     // vibrance, saturation, curve on (0/1), color stage on (0/1)
     color: vec4<f32>,
@@ -36,7 +37,7 @@ struct DevelopParams {
     lens_remap: array<vec4<f32>, 64>,
     // By source radius 0..1, four entries per row: profile vignetting gain
     lens_vignette: array<vec4<f32>, 16>,
-    // Tone curve table: r, g, b, unused for 256 input levels
+    // Tone curve table: r, g, b, and the profile's base curve (w) for 256 input levels
     curve: array<vec4<f32>, 256>,
     // Masks: count, photo aspect (width / height), unused, unused
     mask_info: vec4<f32>,
@@ -44,6 +45,11 @@ struct DevelopParams {
     // 1 radial, 2 brush), angle, feather, invert; exposure, contrast, temperature, tint;
     // saturation, unused x3
     masks: array<vec4<f32>, 32>,
+    // Camera profile (profile.wgsl): Rec.2020 -> ProPhoto, ProPhoto -> Rec.2020, and
+    // hue, saturation, value divisions and flags (1 table, 2 base curve)
+    profile_in: array<vec4<f32>, 3>,
+    profile_out: array<vec4<f32>, 3>,
+    profile_info: vec4<f32>,
 };
 
 @group(0) @binding(0) var base: texture_2d<f32>;
@@ -580,7 +586,7 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     }
 
     let balanced = white_balance(cam);
-    var rgb = max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0)) * P.tone_a.x * gain;
+    var rgb = apply_profile_table(max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0))) * P.tone_a.x * gain;
     if (P.local.w > 0.5) {
         rgb = apply_local(rgb, cam, guide_uv);
     }
@@ -590,7 +596,7 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
 
     let l = dot(rgb, LUMA);
     let v = pow(max(l, 0.0), 1.0 / TONE_GAMMA);
-    let l2 = pow(tone(v), TONE_GAMMA);
+    let l2 = pow(max(apply_base_curve(tone(v)), 0.0), TONE_GAMMA);
     var toned: vec3<f32>;
     if (l > 1e-6) {
         toned = rgb * (l2 / l);
