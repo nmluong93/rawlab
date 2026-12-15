@@ -36,6 +36,9 @@ pub struct RawlabApp {
     pub(super) opening_id: Option<rawlab_core::PhotoId>,
     /// Counts requests to open a photo; a decode finishing for an older one is dropped.
     pub(super) open_requests: u64,
+    /// The open photo's base image being rebuilt for another demosaic: its generation and
+    /// the demosaic asked for.
+    pub(super) reloading: Option<(u64, rawlab_core::develop::Demosaic)>,
     pub(super) preview: Option<wgpu::Texture>,
     pub(super) preview_id: Option<egui::TextureId>,
     /// What the preview was last rendered for.
@@ -150,6 +153,7 @@ impl RawlabApp {
             open_when_prefetched: None,
             opening_id: None,
             open_requests: 0,
+            reloading: None,
             exporting: None,
             importing: None,
             auto_running: false,
@@ -202,6 +206,7 @@ impl RawlabApp {
                     self.decode_finished(request_number, request, result, ctx);
                 }
                 Job::Prefetched(path, result) => self.prefetched(path, result, ctx),
+                Job::Reloaded(generation, result) => self.reloaded(generation, result),
                 Job::Exported(name, result) => self.export_finished(name, result, ctx),
                 Job::Imported { open_first, result } => {
                     self.importing = None;
@@ -450,6 +455,7 @@ impl eframe::App for RawlabApp {
         self.poll_jobs(&ctx);
         self.shortcuts(&ctx);
         self.autosave(&ctx);
+        self.reload_if_demosaic_changed(&ctx);
         self.start_heartbeat(&ctx);
 
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &ctx));

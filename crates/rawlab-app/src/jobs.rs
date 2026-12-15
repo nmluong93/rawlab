@@ -28,6 +28,8 @@ pub type Decoded = (Box<RawFrame>, Arc<AnalysisProxy>, Duration);
 pub enum Job {
     /// The photo asked for, decoded, with the number of the open request that asked for it.
     Decoded(u64, Box<OpenRequest>, Result<Decoded, String>),
+    /// The open photo (by generation) loaded on the GPU again with another demosaic.
+    Reloaded(u64, Result<Arc<rawlab_gpu::GpuImage>, String>),
     /// A photo decoded ahead of time, in case it is opened next.
     Prefetched(PathBuf, Result<Decoded, String>),
     /// An Auto result for the photo at the path, requested at a recipe revision.

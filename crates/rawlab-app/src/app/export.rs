@@ -1,6 +1,7 @@
 //! JPEG export of one photo or a batch: the dialog, export presets, and the queue that
 //! exports one photo at a time in the background.
 
+use rawlab_core::develop::Demosaic;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -134,7 +135,13 @@ impl RawlabApp {
     }
 
     fn export_task(&self, source: &ExportSource) -> Result<ExportTask, String> {
-        if let Some(p) = self.photo.as_ref().filter(|p| p.path == source.path) {
+        // The open photo is reused only while its base image matches the recipe's demosaic
+        // (it is being loaded again right after a process version change).
+        if let Some(p) = self
+            .photo
+            .as_ref()
+            .filter(|p| p.path == source.path && p.demosaic_current())
+        {
             return Ok(ExportTask::Loaded {
                 image: p.image.clone(),
                 params: Box::new(p.params()),
@@ -267,7 +274,8 @@ fn export_one(
         ExportTask::Loaded { image, params } => (image, *params),
         ExportTask::File { recipe } => {
             let frame = rawlab_core::decode_file(&item.source).map_err(|e| e.to_string())?;
-            let image = engine.load(&frame).map_err(|e| e.to_string())?;
+            let demosaic = Demosaic::for_process(recipe.process());
+            let image = engine.load(&frame, demosaic).map_err(|e| e.to_string())?;
             (Arc::new(image), DevelopParams::resolve(&frame, &recipe))
         }
     };

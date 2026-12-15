@@ -13,10 +13,11 @@ pub(crate) struct DemosaicUniform {
     pub(crate) cfa: [u32; 4],
     pub(crate) black: [f32; 4],
     pub(crate) info: [f32; 4],
+    pub(crate) gains: [f32; 4],
 }
 
-/// `struct DemosaicParams` in `shaders/demosaic.wgsl`: cfa, black, info (3 rows).
-const _: () = assert!(std::mem::size_of::<DemosaicUniform>() == 16 * 3);
+/// `struct DemosaicParams` in `shaders/demosaic.wgsl`: cfa, black, info, gains (4 rows).
+const _: () = assert!(std::mem::size_of::<DemosaicUniform>() == 16 * 4);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

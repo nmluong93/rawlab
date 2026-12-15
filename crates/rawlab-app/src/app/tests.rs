@@ -247,6 +247,38 @@ fn a_slow_decode_does_not_replace_the_photo_moved_on_to() {
 }
 
 #[test]
+fn changing_the_process_version_rebuilds_the_base_image_with_its_demosaic() {
+    use rawlab_core::develop::Demosaic;
+    let catalog = TempCatalog::new("reload-demosaic");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let photo = app.photo.as_mut().unwrap();
+    assert!(photo.demosaic_current());
+    let generation = photo.generation;
+    // Moving the recipe back to process version 3 asks for the bilinear demosaic.
+    let mut old = photo.state.recipe().clone();
+    old.process_version = 3;
+    photo.state.apply_recipe(old, "Old version");
+    assert!(!app.photo.as_ref().unwrap().demosaic_current());
+    app.reload_if_demosaic_changed(&ctx);
+    assert_eq!(app.reloading, Some((generation, Demosaic::Bilinear)));
+    let frame = flat_frame(240, 160, [0.18, 0.18, 0.18]);
+    let rebuilt = std::sync::Arc::new(app.engine.load(&frame, Demosaic::Bilinear).unwrap());
+    // A rebuild for a photo no longer open is dropped.
+    app.reloaded(generation + 1, Ok(rebuilt.clone()));
+    assert!(!app.photo.as_ref().unwrap().demosaic_current());
+    // The open photo's rebuild replaces its base image and asks for a new frame.
+    app.reloaded(generation, Ok(rebuilt));
+    assert!(app.photo.as_ref().unwrap().demosaic_current());
+    assert!(app.rendered.is_none());
+    assert_eq!(app.reloading, None);
+    app.reload_if_demosaic_changed(&ctx);
+    assert_eq!(app.reloading, None);
+}
+
+#[test]
 fn the_library_thumbnail_stands_in_while_a_photo_decodes() {
     let catalog = TempCatalog::new("loading-thumb");
     let Some(mut h) = app(&catalog) else { return };

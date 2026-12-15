@@ -4,12 +4,13 @@
 
 use std::sync::OnceLock;
 
-use rawlab_core::synthetic::{flat_frame, gradient_frame};
+use rawlab_core::synthetic::{flat_frame, gradient_frame, pattern_frame};
 use rawlab_core::{
     DevelopParams, EditRecipe, LensCorrection, LensProfile, Orientation, RawFrame, WhiteBalance, render_cpu,
 };
 
 use super::*;
+use rawlab_core::develop::Demosaic;
 
 mod detail;
 mod masks;
@@ -39,8 +40,14 @@ fn gpu() -> Option<&'static Gpu> {
     .as_ref()
 }
 
+/// The demosaic new recipes (`EditRecipe::default()`) render with.
+fn current_demosaic() -> Demosaic {
+    Demosaic::for_process(rawlab_core::recipe::ProcessVersion::CURRENT)
+}
+
 fn render_gpu(g: &Gpu, frame: &RawFrame, recipe: &EditRecipe) -> (u32, u32, Vec<u8>) {
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, frame).unwrap();
+    let demosaic = Demosaic::for_process(recipe.process());
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, frame, demosaic).unwrap();
     let params = DevelopParams::resolve(frame, recipe);
     g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
         .unwrap()
@@ -180,6 +187,8 @@ fn every_process_version_matches_cpu() {
         (3, 0.7, 100.0, -100.0),
         (2, -1.5, 0.0, 0.0),
         (3, -1.5, 0.0, 0.0),
+        (4, 0.7, 100.0, -100.0),
+        (4, -1.5, 0.0, 0.0),
     ] {
         let r = EditRecipe {
             process_version,
@@ -189,6 +198,25 @@ fn every_process_version_matches_cpu() {
             ..Default::default()
         };
         assert_matches_cpu(&gradient_frame(64, 48), &r);
+    }
+}
+
+#[test]
+fn both_demosaics_match_cpu_on_fine_detail_and_borders() {
+    // Fine colored stripes reach the gradient corrections; an odd size and a white balanced
+    // mosaic check the parity-keeping border reflection and the balancing gains.
+    let mut frame = pattern_frame(37, 29, |x, y| {
+        let t = (x as f32 + 0.5 * y as f32) * std::f32::consts::TAU / 5.0;
+        let s = 0.45 + 0.3 * t.sin();
+        [s * 0.7, s, s * 0.5]
+    });
+    frame.as_shot_wb = [2.1, 1.0, 1.6];
+    for process_version in [3, 4] {
+        let r = EditRecipe {
+            process_version,
+            ..Default::default()
+        };
+        assert_matches_cpu(&frame, &r);
     }
 }
 
@@ -246,7 +274,7 @@ fn every_orientation_matches_cpu() {
 fn small_preview_uses_mips_and_keeps_color() {
     let Some(g) = gpu() else { return };
     let frame = flat_frame(512, 256, [0.3, 0.4, 0.5]);
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, current_demosaic()).unwrap();
     let params = DevelopParams::resolve(&frame, &EditRecipe::default());
     let (_, _, full) =
         g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
@@ -268,7 +296,7 @@ fn rejects_images_larger_than_the_gpu_allows() {
     let max = g.h.device.limits().max_texture_dimension_2d;
     let mut f = flat_frame(2, 2, [0.1; 3]);
     f.width = max + 2; // metadata only; upload must refuse before touching the data
-    match GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &f) {
+    match GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &f, current_demosaic()) {
         Err(GpuError::TooLarge(..)) => {}
         Err(e) => panic!("wrong error: {e}"),
         Ok(_) => panic!("should refuse"),
@@ -280,7 +308,7 @@ fn display_size_follows_orientation() {
     let Some(g) = gpu() else { return };
     let mut f = flat_frame(30, 20, [0.2; 3]);
     f.orientation = Orientation::Rotate270;
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &f).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &f, current_demosaic()).unwrap();
     assert_eq!(img.display_size(), (20, 30));
     assert!(img.gpu_bytes() > 30 * 20 * 8);
 }
@@ -329,7 +357,7 @@ fn engine() -> Option<&'static Engine> {
 fn engine_preview_recreates_only_on_resize() {
     let Some(e) = engine() else { return };
     let frame = gradient_frame(128, 96);
-    let img = e.load(&frame).unwrap();
+    let img = e.load(&frame, current_demosaic()).unwrap();
     let p = DevelopParams::resolve(&frame, &EditRecipe::default());
     let mut target = None;
     assert!(e.render_preview(&img, &p, &mut target, (64, 48)));
@@ -363,7 +391,7 @@ fn export_writes_full_size_jpeg_in_display_orientation() {
     let Some(e) = engine() else { return };
     let mut frame = gradient_frame(120, 80);
     frame.orientation = Orientation::Rotate90;
-    let img = e.load(&frame).unwrap();
+    let img = e.load(&frame, current_demosaic()).unwrap();
     let p = DevelopParams::resolve(
         &frame,
         &EditRecipe {
@@ -385,7 +413,7 @@ fn reused_uniform_buffer_tracks_each_render() {
     // recipes must each use their own values.
     let Some(g) = gpu() else { return };
     let frame = gradient_frame(48, 32);
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, current_demosaic()).unwrap();
     for recipe in [
         EditRecipe {
             exposure: 1.0,
@@ -421,7 +449,9 @@ fn export_ignores_previews_rendered_at_the_same_time() {
     // image with whatever the sliders say now. The export must use its own recipe only.
     let Some(g) = gpu() else { return };
     let frame = gradient_frame(64, 40);
-    let img = std::sync::Arc::new(GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap());
+    let img = std::sync::Arc::new(
+        GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, current_demosaic()).unwrap(),
+    );
     let export_recipe = EditRecipe {
         exposure: 1.0,
         ..Default::default()
@@ -468,7 +498,7 @@ fn resized_export_has_the_requested_size_and_same_look() {
     use rawlab_core::export::{Resize, output_size};
     let Some(e) = engine() else { return };
     let frame = gradient_frame(240, 160);
-    let img = e.load(&frame).unwrap();
+    let img = e.load(&frame, current_demosaic()).unwrap();
     let params = DevelopParams::resolve(&frame, &EditRecipe::default());
     let size = output_size(img.display_size(), Resize::LongEdge(60), true);
     let (w, h, small) = e.render_rgba(&img, &params, size).unwrap();
@@ -506,7 +536,7 @@ fn vibrance_and_saturation_match_cpu() {
 fn oversized_export_is_an_error() {
     let Some(e) = engine() else { return };
     let frame = gradient_frame(16, 16);
-    let img = e.load(&frame).unwrap();
+    let img = e.load(&frame, current_demosaic()).unwrap();
     let params = DevelopParams::resolve(&frame, &EditRecipe::default());
     let too_big = e.device.limits().max_texture_dimension_2d + 1;
     assert!(matches!(
@@ -636,7 +666,7 @@ fn local_controls_follow_orientation() {
 /// A smooth but detailed frame with Sony-style lens data: barrel distortion, red and blue CA
 /// and a stop of vignetting toward the corners.
 fn lens_frame(w: u32, h: u32) -> RawFrame {
-    let mut f = rawlab_core::synthetic::pattern_frame(w, h, |x, y| {
+    let mut f = pattern_frame(w, h, |x, y| {
         let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
         // Fine enough that a pixel of misplaced red or blue shows clearly.
         let wave = 0.5 + 0.3 * (u * w as f32 / 5.0).sin() * (v * h as f32 / 7.0).cos();
@@ -756,7 +786,7 @@ fn lens_corrections_change_the_picture() {
 fn guides_are_built_at_the_planned_size() {
     let Some(g) = gpu() else { return };
     let frame = gradient_frame(2100, 30);
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, current_demosaic()).unwrap();
     let (cb, tb) = rawlab_core::local::guide_blocks(2100, 30);
     assert_eq!((cb, tb), (4, 1));
     let t = &img.local_textures(&g.h.device, &g.h.queue, &g.p).guides;
@@ -770,7 +800,7 @@ fn guides_are_built_only_when_a_recipe_needs_them() {
     // Opening a photo must not pay for Texture, Clarity and Dehaze until one is used.
     let Some(g) = gpu() else { return };
     let frame = gradient_frame(64, 40);
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, current_demosaic()).unwrap();
     let base_only = img.gpu_bytes();
     let target = create_output_texture(&g.h.device, 64, 40);
 
@@ -839,7 +869,9 @@ fn export_builds_guides_while_previews_render() {
     // while the UI thread keeps rendering plain previews of the same image.
     let Some(g) = gpu() else { return };
     let frame = gradient_frame(64, 40);
-    let img = std::sync::Arc::new(GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap());
+    let img = std::sync::Arc::new(
+        GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, current_demosaic()).unwrap(),
+    );
     let export_recipe = EditRecipe {
         clarity: 60.0,
         dehaze: 30.0,
@@ -868,7 +900,7 @@ fn export_builds_guides_while_previews_render() {
 /// size and the full-size export box-downscaled to the same size in linear light.
 fn preview_vs_downscaled_export(g: &Gpu, frame: &RawFrame, recipe: &EditRecipe) -> f32 {
     const K: u32 = 4;
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, frame, current_demosaic()).unwrap();
     let params = DevelopParams::resolve(frame, recipe);
     let (w, h, full) =
         g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
@@ -941,7 +973,7 @@ fn local_controls_match_cpu_on_detailed_image_with_large_guide_blocks() {
     let Some(g) = gpu() else { return };
     let (w, h) = (4200, 96);
     assert_eq!(rawlab_core::local::guide_blocks(w, h), (8, 2));
-    let frame = rawlab_core::synthetic::pattern_frame(w, h, |x, y| {
+    let frame = pattern_frame(w, h, |x, y| {
         let step = if (x / 300) % 2 == 0 { 0.15 } else { 0.35 };
         let stripe = if (x / 3) % 2 == 0 { 0.04 } else { -0.04 };
         let v = step + stripe + 0.1 * (y as f32 / h as f32);
@@ -1032,7 +1064,7 @@ fn develop_output_is_opaque() {
 fn prepare_guides_builds_them_ahead_of_the_first_local_render() {
     let Some(e) = engine() else { return };
     let frame = gradient_frame(64, 40);
-    let img = e.load(&frame).unwrap();
+    let img = e.load(&frame, current_demosaic()).unwrap();
     assert!(!img.has_guides());
     e.prepare_guides(&img);
     assert!(img.has_guides());
@@ -1053,7 +1085,7 @@ fn preview_renders_never_queue_more_than_the_limit() {
     // A private pipeline set, so other tests' previews do not share the counter.
     let p = Pipelines::new(&g.h.device);
     let frame = gradient_frame(64, 40);
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &p, &frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &p, &frame, current_demosaic()).unwrap();
     let params = DevelopParams::resolve(&frame, &EditRecipe::default());
     let target = create_output_texture(&g.h.device, 64, 40);
     for _ in 0..200 {

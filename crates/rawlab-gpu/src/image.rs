@@ -1,5 +1,6 @@
 //! A photo on the GPU: the once-per-photo upload, demosaic and mip chain.
 
+use rawlab_core::develop::{Demosaic, demosaic_gains};
 use rawlab_core::recipe::MAX_DABS;
 use rawlab_core::{Orientation, RawFrame};
 use wgpu::util::DeviceExt;
@@ -17,6 +18,8 @@ pub struct GpuImage {
     pub(crate) mip_levels: u32,
     /// Demosaiced linear camera RGB with its mip chain.
     pub(crate) base: wgpu::Texture,
+    /// How `base` was demosaiced (it follows the recipe's process version).
+    pub(crate) demosaic: Demosaic,
     /// As-shot white balance, needed to build the guides.
     pub(crate) as_shot_wb: [f32; 3],
     /// Preview binding with placeholder guides, for recipes without Texture, Clarity or Dehaze.
@@ -137,6 +140,7 @@ impl GpuImage {
         queue: &wgpu::Queue,
         pipelines: &Pipelines,
         frame: &RawFrame,
+        demosaic: Demosaic,
     ) -> Result<Self, GpuError> {
         let (w, h) = (frame.width, frame.height);
         let max = device.limits().max_texture_dimension_2d;
@@ -190,7 +194,11 @@ impl GpuImage {
         let uniform = DemosaicUniform {
             cfa: frame.cfa.map(u32::from),
             black: frame.black,
-            info: [frame.white, w as f32, h as f32, 0.0],
+            info: [frame.white, w as f32, h as f32, demosaic.shader_mode() as f32],
+            gains: {
+                let g = demosaic_gains(frame);
+                [g[0], g[1], g[2], 0.0]
+            },
         };
         let ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("demosaic params"),
@@ -258,10 +266,17 @@ impl GpuImage {
             orientation: frame.orientation,
             mip_levels,
             base,
+            demosaic,
             as_shot_wb: frame.as_shot_wb,
             preview_binding,
             local: std::sync::OnceLock::new(),
         })
+    }
+
+    /// How this photo was demosaiced. A recipe whose process version asks for another one
+    /// needs the photo loaded again.
+    pub fn demosaic(&self) -> Demosaic {
+        self.demosaic
     }
 
     /// Size of the upright image.

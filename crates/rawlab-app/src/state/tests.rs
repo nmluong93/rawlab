@@ -156,11 +156,15 @@ fn the_update_note_says_what_an_old_version_lacks() {
     };
     assert_eq!(
         with(1).process_update_note(),
-        "This photo uses process version 1: weaker Blacks and Whites, no highlight recovery."
+        "This photo uses process version 1: weaker Blacks and Whites, no highlight recovery, softer demosaic."
     );
     assert_eq!(
         with(2).process_update_note(),
-        "This photo uses process version 2: no highlight recovery."
+        "This photo uses process version 2: no highlight recovery, softer demosaic."
+    );
+    assert_eq!(
+        with(3).process_update_note(),
+        "This photo uses process version 3: softer demosaic with more color fringes at 1:1."
     );
 }
 

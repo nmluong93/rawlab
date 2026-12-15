@@ -17,11 +17,13 @@ pub enum ProcessVersion {
     /// V2 plus highlight reconstruction: red and blue keep their data above the green clip,
     /// and only pixels near the sensor's clip blend toward neutral.
     V3,
+    /// V3 plus a gradient-corrected demosaic: sharper, with much less false color.
+    V4,
 }
 
 impl ProcessVersion {
     /// The version new edits are made with.
-    pub const CURRENT: Self = Self::V3;
+    pub const CURRENT: Self = Self::V4;
 
     /// The version stored as `n` in a recipe, if this build knows it.
     pub const fn from_number(n: u32) -> Option<Self> {
@@ -29,6 +31,7 @@ impl ProcessVersion {
             1 => Some(Self::V1),
             2 => Some(Self::V2),
             3 => Some(Self::V3),
+            4 => Some(Self::V4),
             _ => None,
         }
     }
@@ -39,6 +42,7 @@ impl ProcessVersion {
             Self::V1 => 1,
             Self::V2 => 2,
             Self::V3 => 3,
+            Self::V4 => 4,
         }
     }
 }

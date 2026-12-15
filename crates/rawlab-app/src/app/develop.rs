@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use rawlab_core::catalog::Snapshot;
 use rawlab_core::catalog::{THUMBNAIL_SIDE, encode_thumbnail, thumbnail_size};
+use rawlab_core::develop::Demosaic;
 use rawlab_core::export::PixelLayout;
 use rawlab_core::{AnalysisProxy, DevelopParams, PhotoId, RawFrame, as_shot_temp_tint};
 use rawlab_gpu::{Engine, GpuImage};
@@ -44,8 +45,62 @@ impl Photo {
         DevelopParams::resolve(&self.frame, self.state.recipe())
     }
 
+    /// The demosaic the recipe's process version asks for.
+    fn wanted_demosaic(&self) -> Demosaic {
+        Demosaic::for_process(self.state.recipe().process())
+    }
+
+    /// The base image on the GPU was demosaiced the way the recipe asks.
+    pub(super) fn demosaic_current(&self) -> bool {
+        self.image.demosaic() == self.wanted_demosaic()
+    }
+
     fn thumbnail_stale(&self) -> bool {
         self.thumb_revision != Some(self.state.revision())
+    }
+}
+
+impl RawlabApp {
+    /// After a process version change (or its undo) that switches the demosaic, decode the
+    /// open photo again and rebuild its base image. The sensor data is not kept after a photo
+    /// is on the GPU, so this costs one decode; until it is done the old base image is shown.
+    pub(super) fn reload_if_demosaic_changed(&mut self, ctx: &egui::Context) {
+        let Some(photo) = &self.photo else { return };
+        let wanted = photo.wanted_demosaic();
+        if photo.image.demosaic() == wanted || self.reloading == Some((photo.generation, wanted)) {
+            return;
+        }
+        self.reloading = Some((photo.generation, wanted));
+        let (path, generation) = (photo.path.clone(), photo.generation);
+        let engine = self.engine.clone();
+        self.jobs.spawn(ctx, move || {
+            let result = decode(&path).and_then(|(frame, _, _)| {
+                engine
+                    .load(&frame, wanted)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string())
+            });
+            Job::Reloaded(generation, result)
+        });
+    }
+
+    /// A photo's base image was rebuilt for another demosaic: use it if the photo is still
+    /// open and still wants that demosaic.
+    pub(super) fn reloaded(&mut self, generation: u64, result: Result<Arc<GpuImage>, String>) {
+        self.reloading = None;
+        let Some(photo) = self.photo.as_mut().filter(|p| p.generation == generation) else {
+            return;
+        };
+        match result {
+            Ok(image) if image.demosaic() == photo.wanted_demosaic() => {
+                photo.image = image;
+                photo.thumb_revision = None;
+                self.rendered = None;
+            }
+            // The user switched back meanwhile; the next frame asks again if needed.
+            Ok(_) => {}
+            Err(e) => self.status = format!("Could not reload {}: {e}", file_name(&photo.path)),
+        }
     }
 }
 
@@ -165,7 +220,10 @@ impl RawlabApp {
                 return;
             }
         };
-        let image = match self.engine.load(&frame) {
+        let image = match self
+            .engine
+            .load(&frame, Demosaic::for_process(request.recipe.process()))
+        {
             Ok(image) => image,
             Err(e) => {
                 self.status = format!("Could not load {name}: {e}");

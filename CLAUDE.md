@@ -88,8 +88,12 @@ crates/
 - **GPU pipeline shape:**
   1. Once per photo: upload the raw sensor data, normalize (black/white levels) and demosaic on
      the GPU into a linear camera-RGB `rgba16float` base texture (half-float) with a mip chain.
-     White balance and the color matrix are applied per change (bilinear demosaic commutes with
-     per-channel gains), so the white balance sliders stay cheap.
+     White balance and the color matrix are applied per change, so the white balance sliders
+     stay cheap. The demosaic depends on the process version (`develop::Demosaic`): bilinear
+     up to version 3, gradient-corrected (Malvar-He-Cutler) from version 4. The
+     gradient-corrected one balances the mosaic with the as-shot gains and divides them back
+     out, so the base stays camera RGB. A version change that switches the demosaic rebuilds
+     the base image (`app/develop.rs` `reload_if_demosaic_changed`).
   2. Per change: per-pixel adjustments (exposure, white balance, contrast, tone, curves, HSL,
      color grading, masks) are fused into one shader. Sharpening and noise reduction also
      run in that pass, sampling neighbours of the base texture (a cached full-size
@@ -171,8 +175,9 @@ Follow these in every change. A PR that breaks one says why in its description.
   new code path; the old path stays. `DevelopParams::resolve` branches on it, and
   `DevelopParams::process` carries it to the stage modules and (as `tone_b.w`) to the develop
   shader, which branch on it where the math differs (today: `develop/tone.rs` and
-  `develop/highlights.rs`). An old recipe
-  moves to the current version only when the user asks (`EditorState::update_process_version`).
+  `develop/highlights.rs`). The demosaic is chosen per photo upload instead
+  (`Demosaic::for_process`, passed to `Engine::load`). An old recipe moves to the current
+  version only when the user asks (`EditorState::update_process_version`).
 - **Single mapping table:** a slider maps to its recipe field in one place
   (`slider_field!` in `state/slider/controls.rs`). Do not add parallel `match` blocks for get and set.
 - **Test oracle:** the CPU pipeline is the specification. Every GPU stage has a CPU twin in

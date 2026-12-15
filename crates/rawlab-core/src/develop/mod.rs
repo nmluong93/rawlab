@@ -4,7 +4,8 @@
 //! specification: it is used in tests and as a fallback, and GPU output must match it.
 //!
 //! One module per stage, in pipeline order, each matching a block of `develop.wgsl`:
-//! `params` (recipe to numbers, dispatched on process version), `demosaic`, `highlights`
+//! `params` (recipe to numbers, dispatched on process version), `demosaic` (bilinear or
+//! gradient-corrected, per process version), `highlights`
 //! (white balance and clipped-highlight reconstruction), `detail` (noise reduction and sharpening), `lens` (distortion,
 //! chromatic aberration and vignetting), `local_adjust`
 //! (Texture, Clarity, Dehaze), `masks` (local adjustments), `tone`, `color_adjust`, `geometry` (crop, straighten and the
@@ -26,7 +27,9 @@ mod view;
 mod white_balance;
 
 pub use color_adjust::{HSL_CENTERS_DEG, adjust_color, hsl_weights, sin_cos_small};
-pub use demosaic::{demosaic_bilinear, round_to_f16};
+pub use demosaic::{
+    Demosaic, demosaic, demosaic_bilinear, demosaic_gains, demosaic_gradient_corrected, round_to_f16,
+};
 pub use detail::{DetailParams, apply_detail};
 pub(crate) use lens::lens_map;
 pub use lens::{LENS_TABLE, LensParams};

@@ -42,6 +42,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let avg = sum / n;
     let lum = avg.x * GUIDE_LUMA.x + avg.y * GUIDE_LUMA.y + avg.z * GUIDE_LUMA.z;
     let lp = log2(max(lum, LOG_FLOOR));
+    // Clipped at 1 on purpose: Dehaze's dark channel measures haze in the displayable range,
+    // so reconstructed highlights above 1 must not count as haze.
     let dark = min(min(min(avg.x * P.wb.x, avg.y * P.wb.y), avg.z * P.wb.z), 1.0);
     return vec4<f32>(round_to_f16(lp), round_to_f16(dark), 0.0, 1.0);
 }
