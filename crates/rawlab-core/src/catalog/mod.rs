@@ -31,7 +31,9 @@ pub use library::{
     CATALOG_FILE_NAME, LIBRARY_FOLDER_NAME, PHOTOS_FOLDER_NAME, catalog_file, create_library, find_library,
     is_library, mounted_volumes, open_library,
 };
-pub use lock::{LOCK_REFRESH_SECS, LOCK_STALE_SECS, LibraryLock, LockError, LockOwner, LockRefresher};
+pub use lock::{
+    LOCK_REFRESH_SECS, LOCK_RETRY_SECS, LOCK_STALE_SECS, LibraryLock, LockError, LockOwner, LockRefresher,
+};
 pub use sources::{CAMERA_FOLDER, card_volumes, is_card};
 pub use store::{Catalog, CatalogError, CatalogPhoto, NewPhoto, PhotoId};
 pub use thumbnail::{

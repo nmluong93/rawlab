@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::library::volumes_in;
+use super::lock::LOCK_FILE_NAME;
 use super::*;
 use crate::RawFrame;
 use crate::decode::{DecodeError, Orientation, PhotoSummary, PreviewImage, RawDecoder};
@@ -888,6 +889,56 @@ fn a_worker_refreshes_the_lock_and_learns_of_a_take_over() {
     let lock = LibraryLock::acquire(&gone, "Air", 1_000, false).unwrap();
     std::fs::remove_dir_all(&gone).unwrap();
     assert!(matches!(lock.refresher().refresh(1_030), Err(LockError::Io(_))));
+}
+
+#[test]
+fn a_lock_is_claimed_whole_and_leaves_no_temporary_file() {
+    let folder = temp_dir("lock-whole");
+    let lock = LibraryLock::acquire(&folder, "Air M2", 1_000, false).unwrap();
+    let names: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, [LOCK_FILE_NAME]);
+    let text = std::fs::read_to_string(folder.join(LOCK_FILE_NAME)).unwrap();
+    assert!(text.starts_with("host=Air M2\n"), "{text}");
+    drop(lock);
+    assert!(std::fs::read_dir(&folder).unwrap().next().is_none());
+}
+
+#[test]
+fn the_heartbeat_keeps_the_lock_fresh_until_stopped_or_taken() {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let folder = temp_dir("lock-heartbeat");
+    let lock = LibraryLock::acquire(&folder, "Air", 0, false).unwrap();
+    // A fake clock that a one-second wait moves on, and a stop after three refreshes.
+    let clock = Cell::new(0);
+    let stop = AtomicBool::new(false);
+    let mut refreshed = Vec::new();
+    lock.refresher().keep_fresh(
+        &stop,
+        || clock.get(),
+        |_| clock.set(clock.get() + 1),
+        |result| {
+            assert!(result.is_ok());
+            refreshed.push(clock.get());
+            if refreshed.len() == 3 {
+                stop.store(true, Ordering::SeqCst);
+            }
+        },
+    );
+    assert_eq!(refreshed, [30, 60, 90]);
+    // Still fresh for another computer long after the window last drew a frame.
+    assert!(LibraryLock::acquire(&folder, "Studio", 90 + LOCK_STALE_SECS - 1, false).is_err());
+
+    // Taken over: one Held report, then the heartbeat ends by itself.
+    let _theirs = LibraryLock::acquire(&folder, "Studio", 100, true).unwrap();
+    let mut reports = Vec::new();
+    let stop = AtomicBool::new(false);
+    lock.refresher()
+        .keep_fresh(&stop, || 200, |_| {}, |r| reports.push(r));
+    assert!(matches!(reports.as_slice(), [Err(LockError::Held(o))] if o.host == "Studio"));
 }
 
 #[test]

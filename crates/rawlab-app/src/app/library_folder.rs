@@ -4,11 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rawlab_core::catalog::{
-    LIBRARY_FOLDER_NAME, LOCK_REFRESH_SECS, LibraryLock, LockError, catalog_file, create_library,
-    find_library, is_library, mounted_volumes, open_library,
+    LIBRARY_FOLDER_NAME, LibraryLock, LockError, catalog_file, create_library, find_library, is_library,
+    mounted_volumes, open_library,
 };
 
 use super::RawlabApp;
@@ -23,14 +23,12 @@ use crate::state::{
 #[derive(Default)]
 pub(super) struct LockState {
     pub(super) lock: Option<LibraryLock>,
-    /// When the lock is next refreshed (Unix seconds).
-    pub(super) due: i64,
-    /// A refresh is running on a worker.
-    pub(super) refreshing: bool,
+    /// The heartbeat thread of the open lock is running.
+    pub(super) heartbeat: bool,
     /// The library's drive went away; reported once until it is back.
     pub(super) disconnected: bool,
-    /// Turns true once another computer took the library over. Workers that write to the
-    /// library (imports) hold a clone and stop writing then.
+    /// Turns true once the library is closed or another computer took it over. Workers that
+    /// write to the library (imports, the heartbeat) hold a clone and stop then.
     pub(super) released: Arc<AtomicBool>,
 }
 
@@ -61,9 +59,6 @@ pub(super) fn computer_name() -> String {
         .or_else(|| run("hostname", &[]))
         .unwrap_or_else(|| "this computer".into())
 }
-
-/// How soon to look again for a library whose drive went away (seconds).
-const LOCK_RETRY_SECS: i64 = 5;
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -168,7 +163,7 @@ impl RawlabApp {
         self.library_folder = Some(folder.clone());
         self.lock.lock = Some(lock);
         self.lock.released = Arc::default();
-        self.lock.due = unix_now() + LOCK_REFRESH_SECS;
+        self.lock.heartbeat = false;
         self.lock.disconnected = false;
         self.gate = None;
         self.refresh_library();
@@ -263,33 +258,33 @@ impl RawlabApp {
         self.status = "Library closed. Its drive can be unplugged now.".into();
     }
 
-    /// Keep the library's lock fresh while it is open. The file is written by a worker, so a
-    /// slow or half-unplugged drive never freezes the window; `lock_refreshed` takes the result.
-    pub(super) fn refresh_lock(&mut self, ctx: &egui::Context) {
+    /// Start the open library's lock heartbeat once. It runs on a thread of its own, so the
+    /// lock stays fresh while the window is hidden or napping, and a slow or half-unplugged
+    /// drive never freezes the window; `lock_refreshed` takes each result.
+    pub(super) fn start_heartbeat(&mut self, ctx: &egui::Context) {
         let (Some(lock), Some(folder)) = (&self.lock.lock, &self.library_folder) else {
             return;
         };
-        let now = unix_now();
-        if now >= self.lock.due && !self.lock.refreshing {
-            self.lock.refreshing = true;
-            let (refresher, folder) = (lock.refresher(), folder.clone());
-            self.jobs
-                .spawn(ctx, move || Job::LockRefreshed(folder, refresher.refresh(now)));
+        if std::mem::replace(&mut self.lock.heartbeat, true) {
+            return;
         }
-        ctx.request_repaint_after(Duration::from_secs((self.lock.due - now).max(1) as u64));
+        let (refresher, folder) = (lock.refresher(), folder.clone());
+        let stop = self.lock.released.clone();
+        self.jobs.spawn_reporting(ctx, move |report| {
+            refresher.keep_fresh(&stop, unix_now, std::thread::sleep, |result| {
+                report(Job::LockRefreshed(folder.clone(), result));
+            });
+        });
     }
 
     /// A lock refresh finished. Notice when another computer took the library over, or its
     /// drive went away (then look again shortly).
     pub(super) fn lock_refreshed(&mut self, folder: PathBuf, result: Result<(), LockError>) {
-        self.lock.refreshing = false;
         if self.library_folder.as_ref() != Some(&folder) {
             return;
         }
-        let now = unix_now();
         match result {
             Ok(()) => {
-                self.lock.due = now + LOCK_REFRESH_SECS;
                 if std::mem::take(&mut self.lock.disconnected) {
                     self.status = "Library reconnected.".into();
                 }
@@ -304,8 +299,7 @@ impl RawlabApp {
                 self.forget_library(Gate::Locked(folder, owner));
             }
             Err(e) => {
-                // Most likely the drive was unplugged: look again shortly.
-                self.lock.due = now + LOCK_RETRY_SECS;
+                // Most likely the drive was unplugged; the heartbeat looks again shortly.
                 self.lock.disconnected = true;
                 self.status = format!(
                     "Library disconnected ({e}). Plug its drive back in; your edits are kept and saved then."

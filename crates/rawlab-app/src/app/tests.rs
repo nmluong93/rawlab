@@ -201,6 +201,10 @@ fn a_library_taken_over_elsewhere_is_let_go() {
     open_gray_photo(&mut h);
     let folder = h.state().library_folder.clone().expect("a library is open");
     let released = h.state().lock.released.clone();
+    assert!(
+        h.state().lock.heartbeat,
+        "the lock heartbeat runs on its own thread"
+    );
     let owner = rawlab_core::catalog::LockOwner {
         host: "Studio".into(),
         pid: 1,

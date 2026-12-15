@@ -47,7 +47,7 @@ pub struct RawlabApp {
     pub(super) catalog_path: Option<PathBuf>,
     /// The open library's folder.
     pub(super) library_folder: Option<PathBuf>,
-    /// Keeps other computers out of the open library; refreshed by `refresh_lock`.
+    /// Keeps other computers out of the open library; refreshed by `start_heartbeat`.
     pub(super) lock: super::library_folder::LockState,
     /// Why no library is open, shown instead of the modules; `None` while one is open.
     pub(super) gate: Option<Gate>,
@@ -379,7 +379,7 @@ impl eframe::App for RawlabApp {
         self.poll_jobs(&ctx);
         self.shortcuts(&ctx);
         self.autosave(&ctx);
-        self.refresh_lock(&ctx);
+        self.start_heartbeat(&ctx);
 
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &ctx));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));

@@ -10,7 +10,9 @@ use super::{Catalog, CatalogError};
 
 impl Catalog {
     /// Store photos inside the library folder by their path relative to it. Catalogs made
-    /// before libraries kept absolute paths; this rewrites the ones now under the folder.
+    /// before libraries kept absolute paths; this rewrites the ones now under the folder. A
+    /// library folder whose path is not valid UTF-8 is left as it is: its photos keep
+    /// absolute paths, so it opens only where it was made.
     pub(super) fn make_paths_relative(&mut self) -> Result<(), CatalogError> {
         let Some(root) = self.root.clone() else {
             return Ok(());
