@@ -18,10 +18,13 @@ mod tone;
 
 pub use color_adjust::{HSL_CENTERS_DEG, adjust_color, hsl_weights, sin_cos_small};
 pub use demosaic::{demosaic_bilinear, round_to_f16};
+pub(crate) use lens::lens_map;
 pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;
 pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu};
+pub(crate) use pixel::{luma, working_rgb};
+pub(crate) use tone::TONE_GAMMA;
 pub use tone::tone_v1;
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {

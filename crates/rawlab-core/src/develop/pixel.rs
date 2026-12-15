@@ -31,19 +31,12 @@ pub fn develop_pixel_local(cam: [f32; 3], ls: LocalSample, p: &DevelopParams) ->
 /// [`develop_pixel_local`] with a brightness `gain` from lens vignetting correction. The gain
 /// scales like exposure, after the white balance clip, so clipped highlights stay neutral.
 fn develop_pixel_with_gain(cam: [f32; 3], ls: LocalSample, gain: f32, p: &DevelopParams) -> [f32; 3] {
-    // White balance, then clip so saturated highlights stay neutral instead of turning pink.
-    let wb = [
-        (cam[0] * p.wb[0]).min(1.0),
-        (cam[1] * p.wb[1]).min(1.0),
-        (cam[2] * p.wb[2]).min(1.0),
-    ];
-    let mut rgb = color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0) * p.exposure_gain * gain);
+    let mut rgb = working_rgb(cam, p).map(|c| c * p.exposure_gain * gain);
     if p.local_on {
         rgb = apply_local(rgb, cam, ls, p);
     }
 
-    let l =
-        rgb[0] * color::REC2020_LUMA[0] + rgb[1] * color::REC2020_LUMA[1] + rgb[2] * color::REC2020_LUMA[2];
+    let l = luma(rgb);
     let v = l.max(0.0).powf(1.0 / TONE_GAMMA);
     let l2 = tone_v1(v, p).powf(TONE_GAMMA);
     let mut toned = if l > 1e-6 {
@@ -66,6 +59,18 @@ fn develop_pixel_with_gain(cam: [f32; 3], ls: LocalSample, gain: f32, p: &Develo
         out = adjust_color(out, p);
     }
     out.map(|c| c.clamp(0.0, 1.0))
+}
+
+/// White balance (clipped, so saturated highlights stay neutral instead of turning pink) and
+/// the color matrix: linear Rec.2020 at exposure 0. Auto measures the photo with this too.
+pub(crate) fn working_rgb(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
+    let wb = std::array::from_fn(|c| (cam[c] * p.wb[c]).min(1.0));
+    color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0))
+}
+
+/// Rec.2020 luminance, which the tone stage works on.
+pub(crate) fn luma(rgb: [f32; 3]) -> f32 {
+    rgb[0] * color::REC2020_LUMA[0] + rgb[1] * color::REC2020_LUMA[1] + rgb[2] * color::REC2020_LUMA[2]
 }
 
 /// An 8-bit sRGB image, 3 bytes per pixel.

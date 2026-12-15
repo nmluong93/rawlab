@@ -76,9 +76,13 @@ fn open_gray_photo(h: &mut Harness<'_, RawlabApp>) {
         recipe: EditRecipe::default(),
     };
     let frame = flat_frame(240, 160, [0.18, 0.18, 0.18]);
+    let proxy = std::sync::Arc::new(rawlab_core::AnalysisProxy::from_frame(&frame));
     let ctx = h.ctx.clone();
-    h.state_mut()
-        .photo_decoded(Box::new(request), Ok((Box::new(frame), Duration::ZERO)), &ctx);
+    h.state_mut().photo_decoded(
+        Box::new(request),
+        Ok((Box::new(frame), proxy, Duration::ZERO)),
+        &ctx,
+    );
     h.run();
 }
 

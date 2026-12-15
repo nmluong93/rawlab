@@ -11,7 +11,7 @@ use rawlab_gpu::Engine;
 
 use super::develop::Photo;
 use crate::jobs::{Job, Jobs};
-use crate::state::{LibraryState, Module, THUMB_CACHE_CAPACITY, ThumbCache, dialog_stays_open};
+use crate::state::{AutoTarget, LibraryState, Module, THUMB_CACHE_CAPACITY, ThumbCache, dialog_stays_open};
 use crate::ui::{PanelResponse, PanelState, develop_panel};
 
 pub struct RawlabApp {
@@ -31,6 +31,8 @@ pub struct RawlabApp {
     pub(super) opening: Option<String>,
     pub(super) exporting: Option<String>,
     pub(super) importing: Option<String>,
+    /// An Auto request is running; further requests wait until it reports back.
+    pub(super) auto_running: bool,
     pub(super) status: String,
     /// JPEG export settings, kept for the session.
     pub(super) export_settings: JpegSettings,
@@ -81,6 +83,7 @@ impl RawlabApp {
             opening: None,
             exporting: None,
             importing: None,
+            auto_running: false,
             status: String::new(),
             export_settings: JpegSettings::default(),
             export_dialog: false,
@@ -119,13 +122,22 @@ impl RawlabApp {
                 Job::Thumbnails(thumbs) => self.thumbnails_loaded(thumbs, ctx),
                 Job::ThumbnailRendered(id, result) => self.thumbnail_rendered(id, result),
                 Job::RecipeSaved(id, ticket, result) => self.recipe_saved(id, ticket, result),
+                Job::Auto {
+                    path,
+                    revision,
+                    target,
+                    result,
+                } => {
+                    self.auto_running = false;
+                    self.auto_finished(path, revision, target, result);
+                }
             }
         }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
-        let (open, import, export, redo, undo, library, develop) = ctx.input_mut(|i| {
+        let (open, import, export, redo, undo, library, develop, auto_wb, auto) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             let cmd = Modifiers::COMMAND;
             // Lightroom's G (grid) and D (develop), only while no text field has focus.
@@ -140,6 +152,9 @@ impl RawlabApp {
                 i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Z)),
                 g,
                 d,
+                // Auto white balance first, for the same reason as redo.
+                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::U)),
+                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::U)),
             )
         });
         if open {
@@ -156,6 +171,13 @@ impl RawlabApp {
         }
         if export && self.photo.is_some() {
             self.export_dialog = true;
+        }
+        if self.module == Module::Develop {
+            if auto_wb {
+                self.start_auto(AutoTarget::WhiteBalance, ctx);
+            } else if auto {
+                self.start_auto(AutoTarget::Tone, ctx);
+            }
         }
         if let Some(p) = &mut self.photo
             && self.module == Module::Develop
@@ -258,6 +280,10 @@ impl RawlabApp {
             && let Some(photo) = &self.photo
         {
             self.engine.prepare_guides(&photo.image);
+        }
+        if let Some(target) = panel_response.auto {
+            let ctx = ui.ctx().clone();
+            self.start_auto(target, &ctx);
         }
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));
     }

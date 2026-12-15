@@ -7,7 +7,9 @@
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
 //! - `tests`: the whole app driven headless on a GPU with `egui_kittest`.
+//! - `auto`: Auto requests, run on a worker and applied to the open photo.
 
+mod auto;
 mod develop;
 mod library;
 mod save;
