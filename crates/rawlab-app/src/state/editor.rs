@@ -276,6 +276,17 @@ impl EditorState {
         self.recipe().process() != ProcessVersion::CURRENT
     }
 
+    /// What updating an old recipe changes, for the Develop panel's notice.
+    pub fn process_update_note(&self) -> String {
+        let v = self.recipe().process_version;
+        let changes = match self.recipe().process() {
+            ProcessVersion::V1 => "weaker Blacks and Whites, no highlight recovery",
+            ProcessVersion::V2 => "no highlight recovery",
+            ProcessVersion::V3 => return String::new(),
+        };
+        format!("This photo uses process version {v}: {changes}.")
+    }
+
     /// Move the recipe to the current process version, keeping every slider value. The look
     /// can change (that is the point), so it is one undoable History step.
     pub fn update_process_version(&mut self) {

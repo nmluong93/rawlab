@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use crate::color;
 use crate::curve;
 use crate::decode::RawFrame;
-use crate::recipe::EditRecipe;
+use crate::recipe::{EditRecipe, ProcessVersion};
 
 use crate::local::{self, LocalSample};
 
@@ -13,6 +13,7 @@ use super::color_adjust::adjust_color;
 use super::demosaic::demosaic_bilinear;
 use super::detail::apply_detail;
 use super::geometry;
+use super::highlights;
 use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
 use super::masks::{MaskSum, apply_masks};
@@ -75,10 +76,14 @@ fn develop_pixel_with_gain(
     out.map(|c| c.clamp(0.0, 1.0))
 }
 
-/// White balance (clipped, so saturated highlights stay neutral instead of turning pink) and
-/// the color matrix: linear Rec.2020 at exposure 0. Auto measures the photo with this too.
+/// White balance (with the process version's handling of clipped highlights, so they stay
+/// neutral instead of turning pink) and the color matrix: linear Rec.2020 at exposure 0. Auto
+/// measures the photo with this too.
 pub(crate) fn working_rgb(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
-    let wb = std::array::from_fn(|c| (cam[c] * p.wb[c]).min(1.0));
+    let wb = match p.process {
+        ProcessVersion::V1 | ProcessVersion::V2 => highlights::clip(cam, p.wb),
+        ProcessVersion::V3 => highlights::reconstruct(cam, p.wb),
+    };
     color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0))
 }
 

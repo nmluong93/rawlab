@@ -262,13 +262,10 @@ fn process_version_notice(ui: &mut egui::Ui, st: &mut EditorState) {
     if !st.has_old_process() {
         return;
     }
-    ui.label(format!(
-        "This photo uses process version {}: weaker Blacks and Whites.",
-        st.recipe().process_version
-    ));
+    ui.label(st.process_update_note());
     if ui
         .button(format!("Update to process version {CURRENT_PROCESS_VERSION}"))
-        .on_hover_text("Keeps your settings; Blacks, Whites and the brightest tones may look different")
+        .on_hover_text("Keeps your settings; the shadows and the brightest tones may look different")
         .clicked()
     {
         st.update_process_version();

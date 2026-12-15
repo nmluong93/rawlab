@@ -22,7 +22,7 @@ const WHITES_V2_START: f32 = 0.5;
 pub fn tone(v: f32, p: &DevelopParams) -> f32 {
     match p.process {
         ProcessVersion::V1 => tone_v1(v, p),
-        ProcessVersion::V2 => tone_v2(v, p),
+        ProcessVersion::V2 | ProcessVersion::V3 => tone_v2(v, p),
     }
 }
 

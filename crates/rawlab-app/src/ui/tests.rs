@@ -140,17 +140,17 @@ fn old_photos_offer_the_process_version_update() {
     };
     let mut h = develop(Some(EditorState::new(5200.0, 4.0).with_recipe_for_test(old)));
     h.run();
-    h.get_by_label("Update to process version 2").click();
+    h.get_by_label("Update to process version 3").click();
     h.run();
     assert!(!editor(&h).has_old_process());
-    assert!(h.query_by_label("Update to process version 2").is_none());
+    assert!(h.query_by_label("Update to process version 3").is_none());
 }
 
 #[test]
 fn current_photos_show_no_process_version_update() {
     let mut h = photo();
     h.run();
-    assert!(h.query_by_label("Update to process version 2").is_none());
+    assert!(h.query_by_label("Update to process version 3").is_none());
 }
 
 #[test]

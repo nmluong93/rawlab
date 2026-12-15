@@ -14,17 +14,21 @@ pub enum ProcessVersion {
     /// Stronger Blacks (can crush or lift the black point) and Whites, and a highlight
     /// shoulder that reaches pure white.
     V2,
+    /// V2 plus highlight reconstruction: red and blue keep their data above the green clip,
+    /// and only pixels near the sensor's clip blend toward neutral.
+    V3,
 }
 
 impl ProcessVersion {
     /// The version new edits are made with.
-    pub const CURRENT: Self = Self::V2;
+    pub const CURRENT: Self = Self::V3;
 
     /// The version stored as `n` in a recipe, if this build knows it.
     pub const fn from_number(n: u32) -> Option<Self> {
         match n {
             1 => Some(Self::V1),
             2 => Some(Self::V2),
+            3 => Some(Self::V3),
             _ => None,
         }
     }
@@ -34,6 +38,7 @@ impl ProcessVersion {
         match self {
             Self::V1 => 1,
             Self::V2 => 2,
+            Self::V3 => 3,
         }
     }
 }
