@@ -2,7 +2,7 @@
 //! `crate::state::SHORTCUTS`; keep it in step with these handlers.
 
 use super::RawlabApp;
-use crate::state::{MaskMode, Module};
+use crate::state::{AutoTarget, MaskMode, Module};
 
 impl RawlabApp {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -20,7 +20,7 @@ impl RawlabApp {
         if self.confirm_remove.is_none() {
             self.mark_shortcuts(ctx);
         }
-        let (open, import, export, redo, undo, library, develop) = ctx.input_mut(|i| {
+        let (open, import, export, redo, undo, library, develop, auto_wb, auto) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             let cmd = Modifiers::COMMAND;
             // Lightroom's G (grid) and D (develop), only while no text field has focus.
@@ -35,6 +35,9 @@ impl RawlabApp {
                 i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Z)),
                 g,
                 d,
+                // Auto white balance first, for the same reason as redo.
+                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::U)),
+                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::U)),
             )
         });
         let (help, technical, prev, next) = ctx.input_mut(|i| {
@@ -75,6 +78,13 @@ impl RawlabApp {
         }
         if export && !self.export_sources().is_empty() {
             self.export_dialog = true;
+        }
+        if self.module == Module::Develop {
+            if auto_wb {
+                self.start_auto(AutoTarget::WhiteBalance, ctx);
+            } else if auto {
+                self.start_auto(AutoTarget::Tone, ctx);
+            }
         }
         if let Some(p) = &mut self.photo
             && self.module == Module::Develop

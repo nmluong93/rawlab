@@ -56,6 +56,8 @@ pub struct RawlabApp {
     pub(super) opening: Option<String>,
     pub(super) exporting: Option<String>,
     pub(super) importing: Option<String>,
+    /// An Auto request is running; further requests wait until it reports back.
+    pub(super) auto_running: bool,
     pub(super) status: String,
     /// Export settings, folder and file naming, kept for the session.
     pub(super) export_options: ExportOptions,
@@ -110,6 +112,7 @@ impl RawlabApp {
             opening: None,
             exporting: None,
             importing: None,
+            auto_running: false,
             status: String::new(),
             export_options: ExportOptions::default(),
             export_presets: Vec::new(),
@@ -154,6 +157,15 @@ impl RawlabApp {
                 Job::Histogram(key, result) => self.histogram_counted(key, result),
                 Job::Straightened(generation, angle) => self.straightened(generation, angle),
                 Job::Synced(done, failed) => self.synced(done, failed),
+                Job::Auto {
+                    path,
+                    revision,
+                    target,
+                    result,
+                } => {
+                    self.auto_running = false;
+                    self.auto_finished(path, revision, target, result);
+                }
             }
         }
     }
@@ -306,6 +318,10 @@ impl RawlabApp {
             && let Some(photo) = &self.photo
         {
             self.engine.prepare_guides(&photo.image);
+        }
+        if let Some(target) = panel_response.auto {
+            let ctx = ui.ctx().clone();
+            self.start_auto(target, &ctx);
         }
         if self.photo.is_some() {
             egui::Panel::top("view bar").show(ui, |ui| view_bar(ui, &mut self.view));

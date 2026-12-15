@@ -4,7 +4,7 @@ use super::params::DevelopParams;
 use super::{bell, smoothstep};
 
 /// Gamma used to move luminance into a perceptual domain for tone work.
-pub(super) const TONE_GAMMA: f32 = 2.2;
+pub(crate) const TONE_GAMMA: f32 = 2.2;
 /// Where the highlight shoulder starts (perceptual domain).
 const SHOULDER: f32 = 0.85;
 

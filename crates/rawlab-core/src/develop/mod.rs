@@ -26,11 +26,14 @@ mod white_balance;
 pub use color_adjust::{HSL_CENTERS_DEG, adjust_color, hsl_weights, sin_cos_small};
 pub use demosaic::{demosaic_bilinear, round_to_f16};
 pub use detail::{DetailParams, apply_detail};
+pub(crate) use lens::lens_map;
 pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;
 pub use masks::{MaskParams, MaskSum, apply_masks, mask_weight};
 pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_view};
+pub(crate) use pixel::{luma, working_rgb};
+pub(crate) use tone::TONE_GAMMA;
 pub use tone::tone_v1;
 pub use view::{SHADOW_CLIP_LEVEL, ViewOptions, clip_overlay, highlight_clip_level};
 pub use white_balance::{

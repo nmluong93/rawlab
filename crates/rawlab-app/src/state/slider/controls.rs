@@ -96,6 +96,18 @@ impl Slider {
         Slider::Saturation,
     ];
 
+    /// The sliders the Auto button sets, in panel order.
+    pub const AUTO: [Slider; 8] = [
+        Slider::Exposure,
+        Slider::Contrast,
+        Slider::Highlights,
+        Slider::Shadows,
+        Slider::Whites,
+        Slider::Blacks,
+        Slider::Vibrance,
+        Slider::Saturation,
+    ];
+
     /// Tone curve region sliders, in Lightroom's order.
     pub const CURVE_REGIONS: [Slider; 4] = [
         Slider::Curve(CurveParam::Highlights),

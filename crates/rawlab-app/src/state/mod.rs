@@ -1,5 +1,6 @@
 //! Editor state and UI logic that does not draw anything, so it can be unit tested.
 //!
+//! - `auto`: Auto requests, running them and applying the result.
 //! - `settings_copy`: Copy / Paste, Sync and preset dialogs.
 //! - `shortcuts`: the list of keyboard shortcuts.
 //! - `slider`: the Develop controls and the recipe field each one edits.
@@ -20,6 +21,7 @@
 //! - `history`: History step labels, resuming a stored history, snapshot names.
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
 
+mod auto;
 mod batch_export;
 mod crop_edit;
 mod curve_edit;
@@ -40,6 +42,7 @@ mod thumb_cache;
 mod view;
 mod white_balance;
 
+pub use auto::{AutoResult, AutoTarget, run_auto};
 pub use batch_export::{BatchProgress, ExportSource, naming_example, plan_targets};
 pub use crop_edit::{
     Aspect, CropDrag, CropTool, Handle, apply_aspect, canvas_recipe, hit_handle, set_angle, thirds,

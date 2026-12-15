@@ -5,7 +5,7 @@ use rawlab_core::PhotoLens;
 use rawlab_core::develop::WbPreset;
 
 use crate::state::{
-    CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, wb_label, wb_step_label,
+    AutoTarget, CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, wb_label, wb_step_label,
 };
 
 use super::crop_panel::crop_section;
@@ -54,6 +54,8 @@ pub struct PanelResponse {
     pub prepare_guides: bool,
     /// Auto straighten was pressed.
     pub auto_straighten: bool,
+    /// The user asked for Auto (button, or Shift+double-click on a slider).
+    pub auto: Option<AutoTarget>,
 }
 
 impl PanelState {
@@ -117,13 +119,32 @@ pub fn develop_panel(
                 {
                     st.reset_group(&Slider::BASIC);
                 }
+                if ui
+                    .small_button("Auto")
+                    .on_hover_text("Neutralize the light from the photo itself (Cmd+Shift+U)")
+                    .clicked()
+                {
+                    response.auto = Some(AutoTarget::WhiteBalance);
+                }
             });
             for s in Slider::BASIC {
                 if s == Slider::Exposure {
                     ui.separator();
-                    ui.label("Tone");
+                    ui.horizontal(|ui| {
+                        ui.label("Tone");
+                        if ui
+                            .small_button("Auto")
+                            .on_hover_text(
+                                "Set exposure, tone and color from the photo (Cmd+U). \
+                                 Shift+double-click a slider for just that one.",
+                            )
+                            .clicked()
+                        {
+                            response.auto = Some(AutoTarget::Tone);
+                        }
+                    });
                 }
-                slider_row(ui, st, s);
+                response.auto = response.auto.or(slider_row(ui, st, s).auto);
             }
         });
     egui::CollapsingHeader::new("Presence")
@@ -133,7 +154,9 @@ pub fn develop_panel(
                 st.reset_group(&Slider::PRESENCE);
             }
             for s in Slider::PRESENCE {
-                response.prepare_guides |= slider_row(ui, st, s) && s.needs_guides();
+                let row = slider_row(ui, st, s);
+                response.prepare_guides |= row.hovered && s.needs_guides();
+                response.auto = response.auto.or(row.auto);
             }
         });
     ui.separator();

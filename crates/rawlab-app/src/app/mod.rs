@@ -16,7 +16,9 @@
 //! - `settings`: Copy / Paste, Sync and presets.
 //! - `white_balance`: the white balance eyedropper.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
+//! - `auto`: Auto requests, run on a worker and applied to the open photo.
 
+mod auto;
 mod crop;
 mod develop;
 mod export;

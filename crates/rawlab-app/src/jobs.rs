@@ -2,15 +2,14 @@
 //! the UI drains once per frame; the UI thread never blocks on decoding or export.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use rawlab_core::catalog::{ImportReport, Thumbnail};
-use rawlab_core::{EditHistory, EditRecipe, Histogram, PhotoId, RawFrame};
+use rawlab_core::{AnalysisProxy, EditHistory, EditRecipe, Histogram, PhotoId, RawFrame};
 
-use crate::state::HistogramKey;
-
-use crate::state::ThumbLoad;
+use crate::state::{AutoResult, AutoTarget, HistogramKey, ThumbLoad};
 
 /// A photo to open in Develop: its original, its catalog entry (none when the catalog could not
 /// be opened) and the edits to start from.
@@ -24,7 +23,18 @@ pub struct OpenRequest {
 
 /// The result of one piece of background work.
 pub enum Job {
-    Decoded(Box<OpenRequest>, Result<(Box<RawFrame>, Duration), String>),
+    /// The decoded frame, its Auto analysis proxy, and how long both took.
+    Decoded(
+        Box<OpenRequest>,
+        Result<(Box<RawFrame>, Arc<AnalysisProxy>, Duration), String>,
+    ),
+    /// An Auto result for the photo at the path, requested at a recipe revision.
+    Auto {
+        path: PathBuf,
+        revision: u64,
+        target: AutoTarget,
+        result: AutoResult,
+    },
     /// One photo of an export: its original's file name, then the written file and the
     /// encoder quality used when a size limit lowered it.
     Exported(String, Result<(PathBuf, Option<u8>), String>),
