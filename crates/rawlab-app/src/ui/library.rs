@@ -1,16 +1,26 @@
 //! The Library module's widgets: the thumbnail grid, the photo info panel and the remove
 //! confirmation.
 
-use rawlab_core::{CatalogPhoto, PhotoId};
+use rawlab_core::{CatalogPhoto, Flag, PhotoId};
 
-use crate::state::{GRID_CELL, LibraryState, ThumbCache, grid_columns};
+use super::library_filter::mark_row;
+use crate::state::{GRID_CELL, LibraryState, Mark, ThumbCache, grid_columns, stars};
 
 /// What the user did in the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryAction {
     Select(PhotoId),
+    /// Cmd+click: add to or take out of the selection.
+    Toggle(PhotoId),
+    /// Shift+click: select the range up to this photo.
+    Extend(PhotoId),
+    /// Cmd+A.
+    SelectAll,
     Open(PhotoId),
     Remove(PhotoId),
+    /// A mark from the context menu: the photo joins the selection if it is not in it, then
+    /// the mark goes to the selection.
+    Mark(PhotoId, Mark),
 }
 
 /// The grid's result: an action, and the thumbnails on screen that are not loaded.
@@ -44,7 +54,7 @@ pub fn library_grid(
                 ui.horizontal(|ui| {
                     for photo in photos.iter().skip(row * columns).take(columns) {
                         let missing = library.is_missing(photo.id);
-                        let selected = library.selected() == Some(photo.id);
+                        let selected = library.is_selected(photo.id);
                         if let Some(a) = cell(ui, photo, selected, missing, thumbs, &mut out.want_thumbs) {
                             out.action = Some(a);
                         }
@@ -60,6 +70,14 @@ fn keyboard(ui: &egui::Ui, library: &LibraryState, columns: usize) -> Option<Lib
         return None;
     }
     let selected = library.selected();
+    if ui.input_mut(|i| {
+        i.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            egui::Key::A,
+        ))
+    }) {
+        return Some(LibraryAction::SelectAll);
+    }
     let step = ui.input(|i| {
         use egui::Key;
         let cols = columns as isize;
@@ -128,9 +146,35 @@ fn cell(
         }
     }
 
+    if photo.flag == Flag::Reject {
+        painter.rect_filled(thumb_area, 0.0, egui::Color32::from_black_alpha(150));
+    }
+    let marks = egui::FontId::proportional(13.0);
+    painter.text(
+        frame.left_top() + egui::vec2(6.0, 4.0),
+        egui::Align2::LEFT_TOP,
+        stars(photo.rating),
+        marks.clone(),
+        egui::Color32::from_rgb(240, 200, 80),
+    );
+    let flag = match photo.flag {
+        Flag::Pick => Some(("⚑", egui::Color32::WHITE)),
+        Flag::Reject => Some(("✖", visuals.error_fg_color)),
+        Flag::Unflagged => None,
+    };
+    if let Some((text, color)) = flag {
+        painter.text(
+            frame.right_top() + egui::vec2(-6.0, 4.0),
+            egui::Align2::RIGHT_TOP,
+            text,
+            marks,
+            color,
+        );
+    }
+
     let mut name = photo.file_name.clone();
     if photo.edited {
-        name.push_str("  ✎");
+        name.push_str("  ✏");
     }
     let text_color = if missing {
         visuals.error_fg_color
@@ -151,7 +195,14 @@ fn cell(
 
     let mut action = None;
     if response.clicked() {
-        action = Some(LibraryAction::Select(photo.id));
+        let m = ui.input(|i| i.modifiers);
+        action = Some(if m.command {
+            LibraryAction::Toggle(photo.id)
+        } else if m.shift {
+            LibraryAction::Extend(photo.id)
+        } else {
+            LibraryAction::Select(photo.id)
+        });
     }
     if response.double_clicked() {
         action = Some(LibraryAction::Open(photo.id));
@@ -162,6 +213,18 @@ fn cell(
             action = Some(LibraryAction::Open(photo.id));
             ui.close();
         }
+        ui.separator();
+        for (text, mark) in [
+            ("Pick (P)", Mark::Flag(Flag::Pick)),
+            ("Reject (X)", Mark::Flag(Flag::Reject)),
+            ("Unflag (U)", Mark::Flag(Flag::Unflagged)),
+        ] {
+            if ui.button(text).clicked() {
+                action = Some(LibraryAction::Mark(photo.id, mark));
+                ui.close();
+            }
+        }
+        ui.separator();
         if ui.button("Remove from catalog...").clicked() {
             action = Some(LibraryAction::Remove(photo.id));
             ui.close();
@@ -170,14 +233,16 @@ fn cell(
     action
 }
 
-/// Facts about the selected photo.
-pub fn photo_info(ui: &mut egui::Ui, photo: Option<&CatalogPhoto>, missing: bool) {
+/// Facts about the selected photo, with its rating and flag; returns a mark the user clicked.
+pub fn photo_info(ui: &mut egui::Ui, photo: Option<&CatalogPhoto>, missing: bool) -> Option<Mark> {
     ui.heading("Info");
     ui.add_space(4.0);
     let Some(p) = photo else {
         ui.label("Select a photo. Double-click opens it in Develop.");
-        return;
+        return None;
     };
+    let mark = mark_row(ui, p.rating, p.flag);
+    ui.add_space(4.0);
     egui::Grid::new("photo-info")
         .num_columns(2)
         .spacing([8.0, 4.0])
@@ -201,6 +266,7 @@ pub fn photo_info(ui: &mut egui::Ui, photo: Option<&CatalogPhoto>, missing: bool
     if missing {
         ui.colored_label(ui.visuals().error_fg_color, "The original file is missing.");
     }
+    mark
 }
 
 /// Ask before removing a photo from the catalog. `Some(true)`: remove, `Some(false)`: cancel,

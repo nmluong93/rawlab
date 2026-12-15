@@ -1,40 +1,47 @@
-//! The photo's recipe and its undo history. Every change goes through [`EditorState::apply`],
-//! which records undo steps (memento: whole recipe snapshots) and bumps the revision.
+//! The photo's recipe and its edit history. Every change goes through [`EditorState::apply`],
+//! which records a labelled History step (memento: whole recipe snapshots) and bumps the
+//! revision.
 
-use rawlab_core::{CurvePoint, EditRecipe, LensCorrection, ProfileLens, ToneCurve, WhiteBalance};
+use rawlab_core::{
+    Crop, CurvePoint, EditHistory, EditRecipe, LensCorrection, ProfileLens, ToneCurve, WhiteBalance,
+};
 
+use rawlab_core::recipe::Mask;
+
+use super::history::{OPENED, describe_change, resume_history};
+use super::mask_edit::MaskParam;
 use super::slider::{CurveChannel, Slider};
 
-/// The photo being edited, its recipe, and undo history.
+/// The photo being edited: its edit history (whose current step is the recipe) and the
+/// as-shot white balance.
 #[derive(Debug, Clone)]
 pub struct EditorState {
-    recipe: EditRecipe,
+    history: EditHistory,
     /// As-shot white balance as temperature and tint, shown when the recipe uses As Shot.
     as_shot: (f32, f32),
-    undo: Vec<EditRecipe>,
-    redo: Vec<EditRecipe>,
     /// Bumped on every change, so the view knows when to re-render.
     revision: u64,
 }
 
-pub(super) const MAX_UNDO: usize = 200;
-
 impl EditorState {
     pub fn new(as_shot_temp: f32, as_shot_tint: f32) -> Self {
         Self {
-            recipe: EditRecipe::default(),
+            history: EditHistory::new(OPENED, EditRecipe::default()),
             as_shot: (as_shot_temp, as_shot_tint),
-            undo: Vec::new(),
-            redo: Vec::new(),
             revision: 0,
         }
     }
 
-    /// Reopen a photo with the edits saved in the catalog. Undo history starts empty; values
-    /// outside today's slider ranges are clamped.
-    pub fn from_saved(as_shot_temp: f32, as_shot_tint: f32, recipe: &EditRecipe) -> Self {
+    /// Reopen a photo with the edits saved in the catalog, and its stored history when that
+    /// ends at those edits. Values outside today's slider ranges are clamped.
+    pub fn from_saved(
+        as_shot_temp: f32,
+        as_shot_tint: f32,
+        recipe: &EditRecipe,
+        stored: Option<EditHistory>,
+    ) -> Self {
         Self {
-            recipe: recipe.clamped(),
+            history: resume_history(&recipe.clamped(), stored),
             ..Self::new(as_shot_temp, as_shot_tint)
         }
     }
@@ -42,12 +49,24 @@ impl EditorState {
     /// A state that starts from `recipe` with no undo history (tests replaying UI gestures).
     #[cfg(test)]
     pub fn with_recipe_for_test(mut self, recipe: EditRecipe) -> Self {
-        self.recipe = recipe;
+        self.history = EditHistory::new(OPENED, recipe);
         self
     }
 
     pub fn recipe(&self) -> &EditRecipe {
-        &self.recipe
+        self.history.recipe()
+    }
+
+    /// The History panel's steps and the current one; stored in the catalog with the recipe.
+    pub fn history(&self) -> &EditHistory {
+        &self.history
+    }
+
+    /// Go to a History step (a click in the panel).
+    pub fn jump(&mut self, step: usize) {
+        if self.history.jump(step) {
+            self.revision += 1;
+        }
     }
 
     pub fn revision(&self) -> u64 {
@@ -55,7 +74,7 @@ impl EditorState {
     }
 
     pub fn value(&self, s: Slider) -> f32 {
-        let r = &self.recipe;
+        let r = self.recipe();
         let (temp, tint) = match r.white_balance {
             WhiteBalance::AsShot => self.as_shot,
             WhiteBalance::Custom { temperature, tint } => (temperature, tint),
@@ -72,22 +91,23 @@ impl EditorState {
         self.as_shot
     }
 
-    /// Replace the whole recipe as one undo step (Auto). Returns whether anything changed.
-    pub(super) fn replace(&mut self, next: EditRecipe) -> bool {
+    /// Replace the whole recipe as one History step named `label` (Auto). Returns whether
+    /// anything changed.
+    pub(super) fn replace(&mut self, next: EditRecipe, label: &str) -> bool {
         let rev = self.revision;
-        self.apply(next, true);
+        self.apply_recipe(next, label);
         rev != self.revision
     }
 
     pub fn is_as_shot(&self) -> bool {
-        self.recipe.white_balance == WhiteBalance::AsShot
+        self.recipe().white_balance == WhiteBalance::AsShot
     }
 
     /// Recipe with one slider changed, clamped to its range. Pure, so callers can preview it.
     pub fn with_value(&self, s: Slider, v: f32) -> EditRecipe {
         let (lo, hi) = s.range();
         let v = v.clamp(lo, hi);
-        let mut r = self.recipe.clone();
+        let mut r = self.recipe().clone();
         let wb = |temp: f32, tint: f32| WhiteBalance::Custom {
             temperature: temp,
             tint,
@@ -113,7 +133,7 @@ impl EditorState {
     pub fn reset(&mut self, s: Slider) {
         let next = match s {
             Slider::Temperature | Slider::Tint => {
-                let mut next = self.recipe.clone();
+                let mut next = self.recipe().clone();
                 next.white_balance = WhiteBalance::AsShot;
                 next
             }
@@ -122,13 +142,41 @@ impl EditorState {
         self.apply(next, true);
     }
 
+    /// Replace the whole recipe (paste, preset, snapshot) as one History step named `label`.
+    pub fn apply_recipe(&mut self, next: EditRecipe, label: &str) {
+        if next != *self.recipe() {
+            self.history.record(label.to_string(), next, true);
+            self.revision += 1;
+        }
+    }
+
+    /// Move a slider by `steps` of its fine step (arrow keys over a slider; Shift gives 10).
+    pub fn nudge(&mut self, s: Slider, steps: f32) {
+        self.set(s, self.value(s) + steps * s.step(), true);
+    }
+
+    /// Reset a group of sliders (a panel's Reset) as one undo step.
+    pub fn reset_group(&mut self, sliders: &[Slider]) {
+        let mut next = self.recipe().clone();
+        for &s in sliders {
+            match s {
+                Slider::Temperature | Slider::Tint => next.white_balance = WhiteBalance::AsShot,
+                _ => {
+                    *s.field_mut(&mut next)
+                        .expect("only white balance has no single field") = s.default_value()
+                }
+            }
+        }
+        self.apply(next, true);
+    }
+
     pub fn curve_points(&self, ch: CurveChannel) -> &[CurvePoint] {
-        ch.points(&self.recipe.tone_curve)
+        ch.points(&self.recipe().tone_curve)
     }
 
     /// Replace one point curve. `begin_edit` as in [`EditorState::set`].
     pub fn set_curve_points(&mut self, ch: CurveChannel, points: Vec<CurvePoint>, begin_edit: bool) {
-        let mut next = self.recipe.clone();
+        let mut next = self.recipe().clone();
         *ch.points_mut(&mut next.tone_curve) = points;
         self.apply(next, begin_edit);
     }
@@ -141,21 +189,21 @@ impl EditorState {
 
     /// Reset the whole color mixer.
     pub fn reset_hsl(&mut self) {
-        let mut next = self.recipe.clone();
+        let mut next = self.recipe().clone();
         next.hsl = EditRecipe::default().hsl;
         self.apply(next, true);
     }
 
     /// Enable Profile Corrections on or off.
     pub fn set_lens_profile(&mut self, on: bool) {
-        let mut next = self.recipe.clone();
+        let mut next = self.recipe().clone();
         next.lens.profile = on;
         self.apply(next, true);
     }
 
     /// Remove Chromatic Aberration on or off.
     pub fn set_remove_ca(&mut self, on: bool) {
-        let mut next = self.recipe.clone();
+        let mut next = self.recipe().clone();
         next.lens.remove_ca = on;
         self.apply(next, true);
     }
@@ -163,7 +211,7 @@ impl EditorState {
     /// Pick a lens profile by hand (`None` goes back to the automatic one). Picking a profile
     /// also turns profile corrections on, as choosing a lens in Lightroom does.
     pub fn set_profile_lens(&mut self, lens: Option<ProfileLens>) {
-        let mut next = self.recipe.clone();
+        let mut next = self.recipe().clone();
         next.lens.profile |= lens.is_some();
         next.lens.profile_lens = lens;
         self.apply(next, true);
@@ -171,13 +219,53 @@ impl EditorState {
 
     /// Reset the whole Lens Corrections panel.
     pub fn reset_lens(&mut self) {
-        let mut next = self.recipe.clone();
+        let mut next = self.recipe().clone();
         next.lens = LensCorrection::default();
         self.apply(next, true);
     }
 
+    /// Reset the Detail panel (sharpening and noise reduction).
+    pub fn reset_detail(&mut self) {
+        let mut next = self.recipe().clone();
+        let d = EditRecipe::default();
+        next.sharpening = d.sharpening;
+        next.noise_reduction = d.noise_reduction;
+        self.apply(next, true);
+    }
+
+    /// Replace the crop and straighten angle. `begin_edit` as in [`EditorState::set`].
+    pub fn set_crop(&mut self, crop: Crop, begin_edit: bool) {
+        let mut next = self.recipe().clone();
+        next.crop = crop.clamped();
+        self.apply(next, begin_edit);
+    }
+
+    /// Set the white balance (a preset or the eyedropper) as one History step named `label`.
+    pub fn set_white_balance(&mut self, wb: WhiteBalance, label: &str) {
+        let mut next = self.recipe().clone();
+        next.white_balance = wb;
+        self.apply_recipe(next, label);
+    }
+
+    /// Replace the masks. `begin_edit` as in [`EditorState::set`]: one drag of a handle or
+    /// one brush stroke is one History step.
+    pub fn set_masks(&mut self, masks: Vec<Mask>, begin_edit: bool) {
+        let mut next = self.recipe().clone();
+        next.masks = masks;
+        self.apply(next, begin_edit);
+    }
+
+    /// Set one setting of mask `i` (its slider), clamped to the slider's range.
+    pub fn set_mask_amount(&mut self, i: usize, param: MaskParam, v: f32, begin_edit: bool) {
+        let mut masks = self.recipe().masks.clone();
+        let Some(m) = masks.get_mut(i) else { return };
+        let (lo, hi) = param.range();
+        *param.field(&mut m.amounts) = v.clamp(lo, hi);
+        self.set_masks(masks, begin_edit);
+    }
+
     pub fn set_as_shot(&mut self) {
-        let mut next = self.recipe.clone();
+        let mut next = self.recipe().clone();
         next.white_balance = WhiteBalance::AsShot;
         self.apply(next, true);
     }
@@ -187,38 +275,35 @@ impl EditorState {
     }
 
     fn apply(&mut self, next: EditRecipe, begin_edit: bool) {
-        if next == self.recipe {
+        if next == *self.recipe() {
             return;
         }
-        if begin_edit {
-            self.undo.push(self.recipe.clone());
-            if self.undo.len() > MAX_UNDO {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-        }
-        self.recipe = next;
+        // A drag's later changes update its step, so its label compares with the step before.
+        let before = match self.history.previous() {
+            Some(prev) if !begin_edit => &prev.recipe,
+            _ => self.recipe(),
+        };
+        let label = describe_change(before, &next);
+        self.history.record(label, next, begin_edit);
         self.revision += 1;
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.history.can_undo()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.history.can_redo()
     }
 
     pub fn undo(&mut self) {
-        if let Some(prev) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.recipe, prev));
+        if self.history.undo() {
             self.revision += 1;
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.recipe, next));
+        if self.history.redo() {
             self.revision += 1;
         }
     }

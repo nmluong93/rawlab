@@ -171,6 +171,16 @@ pub fn srgb_encode(x: f32) -> f32 {
     }
 }
 
+/// Inverse of [`srgb_encode`] (encoded 0..1 to linear 0..1).
+pub fn srgb_decode(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    if x <= 0.040_45 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// Linear sRGB to Oklab's LMS cone space (Björn Ottosson, 2020).
 pub const SRGB_TO_OKLAB_LMS: Mat3 = [
     [0.412_221_46, 0.536_332_55, 0.051_445_995],

@@ -72,6 +72,7 @@ fn open_gray_photo(h: &mut Harness<'_, RawlabApp>) {
         path: PathBuf::from("synthetic.ARW"),
         id: None,
         recipe: EditRecipe::default(),
+        history: None,
     };
     let frame = flat_frame(240, 160, [0.18, 0.18, 0.18]);
     let proxy = std::sync::Arc::new(rawlab_core::AnalysisProxy::from_frame(&frame));

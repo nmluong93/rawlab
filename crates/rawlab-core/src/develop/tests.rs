@@ -5,7 +5,7 @@ use crate::color;
 use crate::decode::Orientation;
 use crate::local::LocalSample;
 use crate::recipe::{EditRecipe, HslBand};
-use crate::synthetic::flat_frame;
+use crate::synthetic::{flat_frame, gradient_frame};
 
 #[test]
 fn demosaic_recovers_flat_color() {
@@ -129,7 +129,7 @@ fn new_controls_at_default_change_nothing() {
     let p = params(EditRecipe::default());
     assert!(!p.curve_on && !p.color_on);
     // With the stages forced on, neutral settings still give the same pixel.
-    let mut forced = p;
+    let mut forced = p.clone();
     forced.curve_on = true;
     forced.color_on = true;
     for cam in [[0.1, 0.2, 0.3], [0.5, 0.5, 0.5], [0.9, 0.4, 0.05]] {
@@ -386,4 +386,72 @@ fn clarity_adds_contrast_to_a_cpu_render() {
     );
     assert_eq!(base.pixels.len(), clar.pixels.len());
     assert_ne!(base.pixels, clar.pixels);
+}
+
+#[test]
+fn crop_renders_its_part_of_the_full_picture() {
+    let frame = gradient_frame(40, 20);
+    let full = render_cpu(&frame, &EditRecipe::default());
+    let crop = crate::recipe::Crop {
+        left: 0.25,
+        top: 0.5,
+        right: 0.75,
+        bottom: 1.0,
+        angle: 0.0,
+    };
+    let cropped = render_cpu(
+        &frame,
+        &EditRecipe {
+            crop,
+            ..Default::default()
+        },
+    );
+    assert_eq!((cropped.width, cropped.height), (20, 10));
+    for y in 0..10usize {
+        for x in 0..20usize {
+            for c in 0..3 {
+                let a = cropped.pixels[(y * 20 + x) * 3 + c];
+                let b = full.pixels[((y + 10) * 40 + x + 10) * 3 + c];
+                assert!(a.abs_diff(b) <= 1, "({x}, {y}) {a} vs {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn straightened_full_frame_shows_black_off_the_photo_and_constrained_does_not() {
+    let frame = flat_frame(60, 40, [0.5; 3]);
+    let tilted = crate::recipe::Crop {
+        angle: 10.0,
+        ..Default::default()
+    };
+    let px = |c: crate::recipe::Crop| {
+        render_cpu(
+            &frame,
+            &EditRecipe {
+                crop: c,
+                ..Default::default()
+            },
+        )
+    };
+    let raw = px(tilted);
+    assert_eq!(&raw.pixels[..3], &[0, 0, 0], "corner is off the photo");
+    let fitted = px(super::geometry::constrain_crop(&tilted, (60, 40)));
+    assert!(
+        fitted.pixels.chunks(3).all(|p| p[0] > 50),
+        "no black corners once constrained"
+    );
+}
+
+#[test]
+fn zoom_window_is_a_full_resolution_part() {
+    let frame = gradient_frame(40, 20);
+    let view = ViewOptions {
+        window: [0.5, 0.0, 1.0, 0.5],
+        show_clipping: false,
+    };
+    let part = render_cpu_view(&frame, &EditRecipe::default(), &view);
+    assert_eq!((part.width, part.height), (20, 10));
+    let full = render_cpu(&frame, &EditRecipe::default());
+    assert_eq!(&part.pixels[..3], &full.pixels[20 * 3..20 * 3 + 3]);
 }

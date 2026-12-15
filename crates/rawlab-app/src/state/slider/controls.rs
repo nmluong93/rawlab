@@ -1,8 +1,10 @@
-//! The Develop panel's controls: which sliders exist, their labels, ranges and defaults, and
-//! which recipe field each one edits.
+//! Which sliders exist, their labels, ranges and defaults, and which recipe field each one
+//! edits.
 
 use rawlab_core::recipe::{HSL_BANDS, limits};
-use rawlab_core::{CurvePoint, EditRecipe, LensCorrection, ToneCurve};
+use rawlab_core::{EditRecipe, ToneCurve};
+
+use super::channels::HslChannel;
 
 /// A parametric tone curve control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,71 +16,6 @@ pub enum CurveParam {
     SplitShadows,
     SplitMidtones,
     SplitHighlights,
-}
-
-/// Which property of a color mixer range a slider changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HslChannel {
-    Hue,
-    Saturation,
-    Luminance,
-}
-
-impl HslChannel {
-    pub const ALL: [HslChannel; 3] = [HslChannel::Hue, HslChannel::Saturation, HslChannel::Luminance];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            HslChannel::Hue => "Hue",
-            HslChannel::Saturation => "Saturation",
-            HslChannel::Luminance => "Luminance",
-        }
-    }
-}
-
-/// Which point curve the curve editor shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CurveChannel {
-    Rgb,
-    Red,
-    Green,
-    Blue,
-}
-
-impl CurveChannel {
-    pub const ALL: [CurveChannel; 4] = [
-        CurveChannel::Rgb,
-        CurveChannel::Red,
-        CurveChannel::Green,
-        CurveChannel::Blue,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            CurveChannel::Rgb => "RGB",
-            CurveChannel::Red => "Red",
-            CurveChannel::Green => "Green",
-            CurveChannel::Blue => "Blue",
-        }
-    }
-
-    pub(super) fn points(self, c: &ToneCurve) -> &Vec<CurvePoint> {
-        match self {
-            CurveChannel::Rgb => &c.point,
-            CurveChannel::Red => &c.red,
-            CurveChannel::Green => &c.green,
-            CurveChannel::Blue => &c.blue,
-        }
-    }
-
-    pub(super) fn points_mut(self, c: &mut ToneCurve) -> &mut Vec<CurvePoint> {
-        match self {
-            CurveChannel::Rgb => &mut c.point,
-            CurveChannel::Red => &mut c.red,
-            CurveChannel::Green => &mut c.green,
-            CurveChannel::Blue => &mut c.blue,
-        }
-    }
 }
 
 /// Every slider in the Develop panel.
@@ -101,6 +38,22 @@ pub enum Slider {
     /// Color mixer: range index into `HSL_BANDS`, and the property.
     Hsl(usize, HslChannel),
     Lens(LensParam),
+    Detail(DetailParam),
+}
+
+/// A Detail panel slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailParam {
+    Amount,
+    Radius,
+    Detail,
+    Masking,
+    Luminance,
+    LuminanceDetail,
+    LuminanceContrast,
+    Color,
+    ColorDetail,
+    ColorSmoothness,
 }
 
 /// A Lens Corrections slider.
@@ -183,13 +136,30 @@ impl Slider {
         Slider::Lens(LensParam::Midpoint),
     ];
 
+    /// Sharpening, in Lightroom's order.
+    pub const SHARPENING: [Slider; 4] = [
+        Slider::Detail(DetailParam::Amount),
+        Slider::Detail(DetailParam::Radius),
+        Slider::Detail(DetailParam::Detail),
+        Slider::Detail(DetailParam::Masking),
+    ];
+
+    /// Noise reduction, in Lightroom's order.
+    pub const NOISE_REDUCTION: [Slider; 6] = [
+        Slider::Detail(DetailParam::Luminance),
+        Slider::Detail(DetailParam::LuminanceDetail),
+        Slider::Detail(DetailParam::LuminanceContrast),
+        Slider::Detail(DetailParam::Color),
+        Slider::Detail(DetailParam::ColorDetail),
+        Slider::Detail(DetailParam::ColorSmoothness),
+    ];
+
     /// The color mixer sliders for one property, one per color range.
     pub fn hsl(channel: HslChannel) -> [Slider; 8] {
         std::array::from_fn(|i| Slider::Hsl(i, channel))
     }
 
-    /// Every slider (used by tests to check each one maps to the recipe).
-    #[cfg(test)]
+    /// Every slider (History labels, and tests that check each one maps to the recipe).
     pub fn every() -> Vec<Slider> {
         let mut v: Vec<Slider> = Self::BASIC.into();
         v.extend(Self::PRESENCE);
@@ -200,6 +170,8 @@ impl Slider {
         }
         v.extend(Self::LENS_PROFILE);
         v.extend(Self::LENS_MANUAL);
+        v.extend(Self::SHARPENING);
+        v.extend(Self::NOISE_REDUCTION);
         v
     }
 
@@ -233,6 +205,32 @@ impl Slider {
                 LensParam::ProfileVignetting | LensParam::Vignetting => "Vignetting",
                 LensParam::Midpoint => "Midpoint",
             },
+            Slider::Detail(p) => match p {
+                DetailParam::Amount => "Amount",
+                DetailParam::Radius => "Radius",
+                DetailParam::Detail | DetailParam::LuminanceDetail | DetailParam::ColorDetail => "Detail",
+                DetailParam::Masking => "Masking",
+                DetailParam::Luminance => "Luminance",
+                DetailParam::LuminanceContrast => "Contrast",
+                DetailParam::Color => "Color",
+                DetailParam::ColorSmoothness => "Smoothness",
+            },
+        }
+    }
+
+    /// The name in the History panel, with the panel or color where the label alone is
+    /// ambiguous ("Highlights" is in Basic and in the curve).
+    pub fn history_label(self) -> String {
+        let label = self.label();
+        match self {
+            Slider::Curve(_) => format!("Curve {label}"),
+            Slider::Hsl(_, ch) => format!("{} {label}", ch.label()),
+            Slider::Lens(_) => format!("Lens {label}"),
+            Slider::Detail(
+                DetailParam::Amount | DetailParam::Radius | DetailParam::Detail | DetailParam::Masking,
+            ) => format!("Sharpening {label}"),
+            Slider::Detail(_) => format!("Noise Reduction {label}"),
+            _ => label.to_string(),
         }
     }
 
@@ -246,19 +244,20 @@ impl Slider {
             ) => limits::SPLIT,
             Slider::Lens(LensParam::ProfileDistortion | LensParam::ProfileVignetting) => limits::LENS_AMOUNT,
             Slider::Lens(LensParam::Midpoint) => limits::MIDPOINT,
+            Slider::Detail(DetailParam::Amount) => limits::SHARPEN_AMOUNT,
+            Slider::Detail(DetailParam::Radius) => limits::SHARPEN_RADIUS,
+            Slider::Detail(_) => limits::PERCENT,
             _ => limits::TONE,
         }
     }
 
     /// Value after a reset (double-click). White balance resets to As Shot separately.
-    pub(super) fn default_value(self) -> f32 {
+    pub(in crate::state) fn default_value(self) -> f32 {
         let d = ToneCurve::default();
-        if let Slider::Lens(_) = self {
-            let defaults = EditRecipe {
-                lens: LensCorrection::default(),
-                ..Default::default()
-            };
-            return *self.field(&defaults).expect("lens sliders map to a field");
+        if let Slider::Lens(_) | Slider::Detail(_) = self {
+            return *self
+                .field(&EditRecipe::default())
+                .expect("lens and detail sliders map to a field");
         }
         match self {
             Slider::Curve(CurveParam::SplitShadows) => d.split_shadows,
@@ -273,7 +272,17 @@ impl Slider {
         match self {
             Slider::Temperature => 50.0,
             Slider::Exposure => 0.05,
+            Slider::Detail(DetailParam::Radius) => 0.1,
             _ => 1.0,
+        }
+    }
+
+    /// Decimals shown in the value box.
+    pub fn decimals(self) -> usize {
+        match self {
+            Slider::Exposure => 2,
+            Slider::Detail(DetailParam::Radius) => 1,
+            _ => 0,
         }
     }
 }
@@ -317,18 +326,30 @@ macro_rules! slider_field {
                 LensParam::Vignetting => &$($m)? $r.lens.vignetting,
                 LensParam::Midpoint => &$($m)? $r.lens.vignette_midpoint,
             }),
+            Slider::Detail(p) => Some(match p {
+                DetailParam::Amount => &$($m)? $r.sharpening.amount,
+                DetailParam::Radius => &$($m)? $r.sharpening.radius,
+                DetailParam::Detail => &$($m)? $r.sharpening.detail,
+                DetailParam::Masking => &$($m)? $r.sharpening.masking,
+                DetailParam::Luminance => &$($m)? $r.noise_reduction.luminance,
+                DetailParam::LuminanceDetail => &$($m)? $r.noise_reduction.luminance_detail,
+                DetailParam::LuminanceContrast => &$($m)? $r.noise_reduction.luminance_contrast,
+                DetailParam::Color => &$($m)? $r.noise_reduction.color,
+                DetailParam::ColorDetail => &$($m)? $r.noise_reduction.color_detail,
+                DetailParam::ColorSmoothness => &$($m)? $r.noise_reduction.color_smoothness,
+            }),
         }
     };
 }
 
 impl Slider {
     /// The recipe field this slider edits; `None` for white balance.
-    pub(super) fn field(self, r: &EditRecipe) -> Option<&f32> {
+    pub(in crate::state) fn field(self, r: &EditRecipe) -> Option<&f32> {
         slider_field!(self, r)
     }
 
     /// The recipe field this slider edits, for writing; `None` for white balance.
-    pub(super) fn field_mut(self, r: &mut EditRecipe) -> Option<&mut f32> {
+    pub(in crate::state) fn field_mut(self, r: &mut EditRecipe) -> Option<&mut f32> {
         slider_field!(self, r, mut)
     }
 }

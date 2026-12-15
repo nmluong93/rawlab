@@ -8,6 +8,16 @@ struct DevelopParams {
     rgb_to_out: array<vec4<f32>, 3>,
     // Display (u, v, 1) -> source uv, two rows.
     orient: array<vec4<f32>, 2>,
+    // Output (u, v, 1) -> upright-photo uv (crop, straighten, zoomed window), two rows.
+    geom: array<vec4<f32>, 2>,
+    // Detail: sharpen gain, radius (px), halo limit, masking 0..1
+    detail_a: vec4<f32>,
+    // Detail: luminance strength, luminance mix, luminance contrast, color strength
+    detail_b: vec4<f32>,
+    // Detail: color sigma, color tap spacing (px), flags (1 sharpen, 2 luminance, 4 color), unused
+    detail_c: vec4<f32>,
+    // clipping overlay on (0/1), highlight clip level, shadow clip level, unused
+    view: vec4<f32>,
     // exposure gain, contrast, highlights, shadows
     tone_a: vec4<f32>,
     // whites, blacks, mip level, unused
@@ -27,11 +37,19 @@ struct DevelopParams {
     lens_vignette: array<vec4<f32>, 16>,
     // Tone curve table: r, g, b, unused for 256 input levels
     curve: array<vec4<f32>, 256>,
+    // Masks: count, photo aspect (width / height), unused, unused
+    mask_info: vec4<f32>,
+    // Four rows per mask (rawlab_core::develop::MaskParams::rows): shape A; kind (0 linear,
+    // 1 radial, 2 brush), angle, feather, invert; exposure, contrast, temperature, tint;
+    // saturation, unused x3
+    masks: array<vec4<f32>, 32>,
 };
 
 @group(0) @binding(0) var base: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> P: DevelopParams;
+// Brush dabs, two rows each: (x, y, radius, feather), (flow, erase, unused, unused).
+@group(0) @binding(5) var<storage, read> dabs: array<vec4<f32>>;
 // Guides for Texture, Clarity and Dehaze (rawlab_core::local), in source orientation.
 @group(0) @binding(3) var clarity_guide: texture_2d<f32>;
 @group(0) @binding(4) var texture_guide: texture_2d<f32>;
@@ -287,11 +305,202 @@ fn srgb_encode(x: f32) -> f32 {
     return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
 }
 
+// Noise reduction and sharpening. Must match rawlab_core::develop::apply_detail.
+const D_LUMA = vec3<f32>(0.25, 0.5, 0.25);
+const D_MASK_EDGE: f32 = 0.3;
+const D_LUM_SIGMA: f32 = 0.08;
+const D_SPATIAL_SIGMA: f32 = 1.5;
+const D_EPS: f32 = 1e-4;
+
+fn d_at(uv: vec2<f32>, texel: vec2<f32>, dx: f32, dy: f32) -> vec3<f32> {
+    return textureSampleLevel(base, samp, uv + vec2<f32>(dx, dy) * texel, P.tone_b.z).rgb;
+}
+
+fn apply_detail(uv: vec2<f32>, cam: vec3<f32>) -> vec3<f32> {
+    let flags = u32(P.detail_c.z + 0.5);
+    let texel = exp2(P.tone_b.z) / vec2<f32>(textureDimensions(base, 0));
+    let centre = d_at(uv, texel, 0.0, 0.0);
+    let yc = dot(D_LUMA, centre);
+    var y = yc;
+    var chroma = vec3<f32>(0.0);
+    var has_chroma = false;
+
+    if ((flags & 2u) != 0u) {
+        let s = P.detail_b.x;
+        let sigma = max(s * s * D_LUM_SIGMA * sqrt(max(yc, 0.0) + 0.001), D_EPS);
+        var sum = 0.0;
+        var wsum = 0.0;
+        for (var j = -2; j <= 2; j++) {
+            for (var i = -2; i <= 2; i++) {
+                let t = dot(D_LUMA, d_at(uv, texel, f32(i), f32(j)));
+                let ds = f32(i * i + j * j) / (2.0 * D_SPATIAL_SIGMA * D_SPATIAL_SIGMA);
+                let dr = (t - yc) * (t - yc) / (2.0 * sigma * sigma);
+                let w = exp(-ds - dr);
+                sum += w * t;
+                wsum += w;
+            }
+        }
+        let smoothed = sum / wsum;
+        y = yc + (smoothed - yc) * P.detail_b.y;
+        y += (yc - smoothed) * P.detail_b.z * 0.5 * s;
+    }
+
+    if ((flags & 4u) != 0u && yc > D_EPS) {
+        let cc = centre / yc;
+        var sum = vec3<f32>(0.0);
+        var wsum = 0.0;
+        let spread = P.detail_c.y;
+        let cs = P.detail_c.x;
+        for (var j = -2; j <= 2; j++) {
+            for (var i = -2; i <= 2; i++) {
+                let t = d_at(uv, texel, f32(i) * spread, f32(j) * spread);
+                let ty = max(dot(D_LUMA, t), D_EPS);
+                let tc = t / ty;
+                let diff = dot(tc - cc, tc - cc);
+                let ds = f32(i * i + j * j) / (2.0 * D_SPATIAL_SIGMA * D_SPATIAL_SIGMA);
+                let w = exp(-ds - diff / (2.0 * cs * cs));
+                sum += w * tc;
+                wsum += w;
+            }
+        }
+        chroma = cc + (sum / wsum - cc) * P.detail_b.w;
+        has_chroma = true;
+    }
+
+    if ((flags & 1u) != 0u) {
+        let r = P.detail_a.y;
+        let l = dot(D_LUMA, d_at(uv, texel, -r, 0.0));
+        let rt = dot(D_LUMA, d_at(uv, texel, r, 0.0));
+        let u = dot(D_LUMA, d_at(uv, texel, 0.0, -r));
+        let dn = dot(D_LUMA, d_at(uv, texel, 0.0, r));
+        let diag = dot(D_LUMA, d_at(uv, texel, -r, -r)) + dot(D_LUMA, d_at(uv, texel, r, -r))
+            + dot(D_LUMA, d_at(uv, texel, -r, r)) + dot(D_LUMA, d_at(uv, texel, r, r));
+        let blur = (4.0 * yc + 2.0 * (l + rt + u + dn) + diag) / 16.0;
+        let limit = P.detail_a.z * (max(yc, 0.0) + 0.05);
+        let high = clamp(yc - blur, -limit, limit);
+        var mask = 1.0;
+        if (P.detail_a.w > 0.0) {
+            let edge = (abs(rt - l) + abs(dn - u)) / (max(yc, 0.0) + 0.05);
+            let m = P.detail_a.w * D_MASK_EDGE;
+            let t = clamp((edge - m * 0.5) / max(m - m * 0.5, 1e-6), 0.0, 1.0);
+            mask = t * t * (3.0 - 2.0 * t);
+        }
+        y += P.detail_a.x * high * mask;
+    }
+
+    y = max(y, 0.0);
+    if (has_chroma) {
+        return max(chroma * y, vec3<f32>(0.0));
+    }
+    if (yc > D_EPS) {
+        return max(cam * (y / yc), vec3<f32>(0.0));
+    }
+    return cam;
+}
+
+// Must match rawlab_core::develop::clip_overlay; the levels come from the uniform.
+fn clip_overlay(out: vec3<f32>) -> vec3<f32> {
+    if (max(out.x, max(out.y, out.z)) >= P.view.y) {
+        return vec3<f32>(1.0, 0.0, 0.0);
+    }
+    if (min(out.x, min(out.y, out.z)) < P.view.z) {
+        return vec3<f32>(0.0, 0.0, 1.0);
+    }
+    return out;
+}
+
+// Must match rawlab_core::develop::masks::soft_disc.
+fn soft_disc(dist: f32, radius: f32, feather: f32) -> f32 {
+    return 1.0 - smoothstep(1.0 - max(feather, 1e-3), 1.0, dist / radius);
+}
+
+// Must match rawlab_core::develop::mask_weight.
+fn mask_weight(i: u32, disp: vec2<f32>) -> f32 {
+    let a = P.masks[4u * i];
+    let b = P.masks[4u * i + 1u];
+    let aspect = vec2<f32>(P.mask_info.y, 1.0);
+    let q = disp * aspect;
+    if (b.x < 0.5) {
+        let s = a.xy * aspect;
+        let v = a.zw * aspect - s;
+        let len2 = dot(v, v);
+        if (len2 < 1e-10) {
+            return 0.0;
+        }
+        let t = dot(q - s, v) / len2;
+        return 1.0 - smoothstep(0.0, 1.0, t);
+    }
+    if (b.x < 1.5) {
+        let d = q - a.xy * aspect;
+        let sn = sin(b.y);
+        let cs = cos(b.y);
+        let local = vec2<f32>(d.x * cs + d.y * sn, -d.x * sn + d.y * cs);
+        let n = length(local / a.zw);
+        let w = soft_disc(n, 1.0, b.z);
+        if (b.w > 0.5) {
+            return 1.0 - w;
+        }
+        return w;
+    }
+    var w = 0.0;
+    let start = u32(a.x);
+    let count = u32(a.y);
+    for (var k = start; k < start + count; k++) {
+        let d0 = dabs[2u * k];
+        let d1 = dabs[2u * k + 1u];
+        let dist = length(q - d0.xy * aspect);
+        let paint = soft_disc(dist, d0.z, d0.w) * d1.x;
+        if (d1.y > 0.5) {
+            w = w * (1.0 - paint);
+        } else {
+            w = max(w, paint);
+        }
+    }
+    return w;
+}
+
+// Must match rawlab_core::develop::{MaskParams::sum_at, apply_masks}.
+fn apply_masks(rgb_in: vec3<f32>, disp: vec2<f32>) -> vec3<f32> {
+    var exposure = 0.0;
+    var contrast = 0.0;
+    var temperature = 0.0;
+    var tint = 0.0;
+    var saturation = 0.0;
+    let count = u32(P.mask_info.x);
+    for (var i = 0u; i < count; i++) {
+        let w = mask_weight(i, disp);
+        let c = P.masks[4u * i + 2u];
+        exposure += w * c.x;
+        contrast += w * c.y;
+        temperature += w * c.z;
+        tint += w * c.w;
+        saturation += w * P.masks[4u * i + 3u].x;
+    }
+    var c = rgb_in * vec3<f32>(exp2(0.5 * temperature), exp2(-0.25 * tint), exp2(-0.5 * temperature));
+    c = c * exp2(exposure);
+    let l = dot(c, LUMA);
+    if (l > 1e-6) {
+        let k = max(1.0 + 0.6 * contrast, 0.1);
+        let l2 = 0.18 * pow(l / 0.18, k);
+        c = c * (l2 / l);
+    }
+    let l3 = dot(c, LUMA);
+    return max(vec3<f32>(l3) + (c - vec3<f32>(l3)) * (1.0 + saturation), vec3<f32>(0.0));
+}
+
 @fragment
 fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    // Must match rawlab_core::develop::geometry::{apply, on_photo}.
+    let disp = vec2<f32>(
+        dot(P.geom[0].xyz, vec3<f32>(uv, 1.0)),
+        dot(P.geom[1].xyz, vec3<f32>(uv, 1.0)),
+    );
+    if (any(disp < vec2<f32>(-1e-4)) || any(disp > vec2<f32>(1.0 + 1e-4))) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
     let src_uv = vec2<f32>(
-        dot(P.orient[0].xyz, vec3<f32>(uv, 1.0)),
-        dot(P.orient[1].xyz, vec3<f32>(uv, 1.0)),
+        dot(P.orient[0].xyz, vec3<f32>(disp, 1.0)),
+        dot(P.orient[1].xyz, vec3<f32>(disp, 1.0)),
     );
     var cam: vec3<f32>;
     var gain = 1.0;
@@ -313,11 +522,17 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     } else {
         cam = textureSampleLevel(base, samp, src_uv, P.tone_b.z).rgb;
     }
+    if (P.detail_c.z > 0.5) {
+        cam = apply_detail(guide_uv, cam);
+    }
 
     let balanced = min(cam * P.wb.xyz, vec3<f32>(1.0));
     var rgb = max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0)) * P.tone_a.x * gain;
     if (P.local.w > 0.5) {
         rgb = apply_local(rgb, cam, guide_uv);
+    }
+    if (P.mask_info.x > 0.5) {
+        rgb = apply_masks(rgb, disp);
     }
 
     let l = dot(rgb, LUMA);
@@ -341,6 +556,9 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     if (P.color.w > 0.5) {
         lin = adjust_color(lin);
     }
-    let out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
+    var out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (P.view.x > 0.5) {
+        out = clip_overlay(out);
+    }
     return vec4<f32>(srgb_encode(out.x), srgb_encode(out.y), srgb_encode(out.z), 1.0);
 }

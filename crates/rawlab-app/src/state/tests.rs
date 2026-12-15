@@ -1,9 +1,10 @@
 //! Unit tests for the editor state and UI logic.
 
-use super::editor::MAX_UNDO;
+use super::files::preview_size;
 use super::slider::{CurveParam, LensParam};
 use super::*;
 use rawlab_core::export::{JpegSettings, Resize};
+use rawlab_core::history::MAX_HISTORY;
 use rawlab_core::recipe::limits;
 use rawlab_core::{CurvePoint, EditRecipe, ToneCurve, WhiteBalance};
 
@@ -116,7 +117,7 @@ fn unchanged_value_does_not_bump_revision() {
 #[test]
 fn undo_history_is_bounded() {
     let mut s = state();
-    for i in 0..(MAX_UNDO + 50) {
+    for i in 0..(MAX_HISTORY + 50) {
         s.set(Slider::Exposure, (i % 2) as f32, true);
     }
     let mut steps = 0;
@@ -124,7 +125,8 @@ fn undo_history_is_bounded() {
         s.undo();
         steps += 1;
     }
-    assert_eq!(steps, MAX_UNDO);
+    // The first kept step is the oldest one left, so one fewer undo than steps.
+    assert_eq!(steps, MAX_HISTORY - 1);
 }
 
 #[test]
@@ -147,20 +149,9 @@ fn open_dialog_offers_decodable_formats_in_both_cases() {
 }
 
 #[test]
-fn export_path_never_overwrites() {
-    let dir = std::env::temp_dir().join(format!("rawlab-export-path-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let raw = dir.join("DSC01234.ARW");
-    assert_eq!(default_export_path(&raw), dir.join("DSC01234.jpg"));
-    std::fs::write(dir.join("DSC01234.jpg"), b"x").unwrap();
-    assert_eq!(default_export_path(&raw), dir.join("DSC01234-1.jpg"));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn slider_lists_cover_every_control_once() {
     let all = Slider::every();
-    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 2 + 3);
+    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 2 + 3 + 4 + 6);
     for (i, a) in all.iter().enumerate() {
         assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
     }
@@ -329,17 +320,6 @@ fn export_summary_shows_size_quality_and_limit() {
     assert_eq!(
         export_summary(&s, (20000, 10000)),
         "80000 x 40000 px, quality 80 (too large for JPEG, max 65535 px)"
-    );
-}
-
-#[test]
-fn export_status_mentions_the_size_limit_search() {
-    let mut s = JpegSettings::default();
-    assert_eq!(export_status("a.jpg", &s), "Exporting a.jpg...");
-    s.limit_kb = Some(500);
-    assert_eq!(
-        export_status("a.jpg", &s),
-        "Exporting a.jpg, finding the best quality under 500 KB..."
     );
 }
 
@@ -546,6 +526,24 @@ fn auto_button_sets_its_sliders_in_one_undo_step() {
 }
 
 #[test]
+fn auto_steps_are_named_in_history() {
+    let mut s = state();
+    assert!(s.apply_auto(s.revision(), AutoTarget::Tone, AutoResult::Tone(auto_values())));
+    assert_eq!(s.history().steps().last().unwrap().label, "Auto Tone");
+    let target = AutoTarget::Slider(Slider::Shadows);
+    assert!(s.apply_auto(
+        s.revision(),
+        target,
+        AutoResult::Tone(rawlab_core::AutoSettings {
+            shadows: 45.0,
+            ..auto_values()
+        })
+    ));
+    assert_eq!(s.history().steps().last().unwrap().label, "Auto Shadows");
+    assert_eq!(AutoTarget::WhiteBalance.history_label(), "Auto White Balance");
+}
+
+#[test]
 fn auto_values_cover_exactly_the_auto_sliders() {
     let mut r = EditRecipe::default();
     auto_values().write(&mut r);
@@ -660,6 +658,8 @@ mod library {
             captured: None,
             edited: false,
             has_thumbnail: true,
+            rating: 0,
+            flag: rawlab_core::Flag::Unflagged,
         }
     }
 
@@ -780,11 +780,29 @@ mod library {
             contrast: 20.0,
             ..Default::default()
         };
-        let s = EditorState::from_saved(5000.0, 0.0, &saved);
+        let s = EditorState::from_saved(5000.0, 0.0, &saved, None);
         assert_eq!(s.recipe().exposure, 5.0);
         assert_eq!(s.recipe().contrast, 20.0);
         assert!(!s.can_undo());
         assert_eq!(s.revision(), 0);
+    }
+
+    #[test]
+    fn reopened_photo_resumes_its_stored_history() {
+        let mut first = EditorState::new(5000.0, 0.0);
+        first.set(Slider::Exposure, 1.0, true);
+        first.set(Slider::Contrast, 15.0, true);
+        let stored = first.history().clone();
+        let s = EditorState::from_saved(5000.0, 0.0, first.recipe(), Some(stored));
+        assert!(s.can_undo());
+        assert_eq!(s.history().steps().len(), 3);
+        // Edits made elsewhere since (a Sync) start a new history at the saved recipe.
+        let synced = EditRecipe {
+            vibrance: 20.0,
+            ..first.recipe().clone()
+        };
+        let s = EditorState::from_saved(5000.0, 0.0, &synced, Some(first.history().clone()));
+        assert!(!s.can_undo());
     }
 
     #[test]
@@ -855,6 +873,301 @@ mod library {
         c.finish(new, Some(2));
         assert_eq!(c.get(PhotoId(1)), Some(&2));
     }
+}
+
+#[test]
+fn crop_drag_is_one_undo_step_and_clamped() {
+    let mut st = state();
+    let c1 = rawlab_core::Crop {
+        left: 0.1,
+        ..Default::default()
+    };
+    let c2 = rawlab_core::Crop {
+        left: 0.2,
+        ..Default::default()
+    };
+    st.set_crop(c1, true);
+    st.set_crop(c2, false);
+    assert_eq!(st.recipe().crop, c2);
+    st.undo();
+    assert!(st.recipe().crop.is_identity());
+    st.set_crop(
+        rawlab_core::Crop {
+            angle: 90.0,
+            ..Default::default()
+        },
+        true,
+    );
+    assert_eq!(st.recipe().crop.angle, 45.0);
+}
+
+#[test]
+fn detail_sliders_map_to_the_recipe_and_reset() {
+    use super::slider::DetailParam;
+    let mut st = state();
+    st.set(Slider::Detail(DetailParam::Amount), 70.0, true);
+    st.set(Slider::Detail(DetailParam::Radius), 9.0, true);
+    st.set(Slider::Detail(DetailParam::ColorSmoothness), 10.0, true);
+    let r = st.recipe();
+    assert_eq!(r.sharpening.amount, 70.0);
+    assert_eq!(r.sharpening.radius, 3.0, "clamped to the range");
+    assert_eq!(r.noise_reduction.color_smoothness, 10.0);
+    st.reset(Slider::Detail(DetailParam::Radius));
+    assert_eq!(st.recipe().sharpening.radius, 1.0);
+    st.reset_detail();
+    assert_eq!(st.recipe().sharpening, rawlab_core::Sharpening::default());
+    assert_eq!(
+        st.recipe().noise_reduction,
+        rawlab_core::NoiseReduction::default()
+    );
+    assert_eq!(Slider::Detail(DetailParam::Radius).decimals(), 1);
+}
+
+#[test]
+fn nudges_step_and_clamp() {
+    let mut st = state();
+    st.nudge(Slider::Exposure, 1.0);
+    assert!((st.value(Slider::Exposure) - 0.05).abs() < 1e-6);
+    st.nudge(Slider::Contrast, -10.0);
+    assert_eq!(st.value(Slider::Contrast), -10.0);
+    st.nudge(Slider::Contrast, -1000.0);
+    assert_eq!(st.value(Slider::Contrast), -100.0);
+    // Each nudge is its own undo step.
+    st.undo();
+    assert_eq!(st.value(Slider::Contrast), -10.0);
+}
+
+#[test]
+fn panel_reset_is_one_undo_step_and_touches_only_its_group() {
+    let mut st = state();
+    st.set(Slider::Temperature, 6500.0, true);
+    st.set(Slider::Exposure, 1.0, true);
+    st.set(Slider::Clarity, 20.0, true);
+    st.reset_group(&Slider::BASIC);
+    assert!(st.is_as_shot());
+    assert_eq!(st.value(Slider::Exposure), 0.0);
+    assert_eq!(st.value(Slider::Clarity), 20.0);
+    st.undo();
+    assert_eq!(st.value(Slider::Exposure), 1.0);
+    assert!(!st.is_as_shot());
+}
+
+// Multiple selection in the Library (Sync, batch export, ratings).
+
+mod selection {
+    use std::path::PathBuf;
+
+    use rawlab_core::{CatalogPhoto, PhotoId};
+
+    use super::super::*;
+
+    fn library(n: i64) -> LibraryState {
+        let photos = (1..=n)
+            .map(|id| CatalogPhoto {
+                id: PhotoId(id),
+                path: PathBuf::from(format!("/p/{id}.arw")),
+                file_name: format!("{id}.arw"),
+                camera: None,
+                lens: None,
+                captured: None,
+                edited: false,
+                has_thumbnail: false,
+                rating: 0,
+                flag: rawlab_core::Flag::Unflagged,
+            })
+            .collect();
+        let mut l = LibraryState::default();
+        l.set_photos(photos, |_| true);
+        l
+    }
+
+    #[test]
+    fn plain_select_replaces_the_selection() {
+        let mut l = library(4);
+        l.select(Some(PhotoId(1)));
+        l.toggle(PhotoId(3));
+        l.select(Some(PhotoId(2)));
+        assert_eq!(l.selection(), &[PhotoId(2)]);
+        l.select(None);
+        assert!(l.selection().is_empty());
+    }
+
+    #[test]
+    fn cmd_click_adds_and_removes() {
+        let mut l = library(4);
+        l.select(Some(PhotoId(1)));
+        l.toggle(PhotoId(3));
+        assert_eq!(l.selection(), &[PhotoId(1), PhotoId(3)]);
+        assert_eq!(l.selected(), Some(PhotoId(3)));
+        l.toggle(PhotoId(3));
+        assert_eq!(l.selection(), &[PhotoId(1)]);
+        assert_eq!(l.selected(), Some(PhotoId(1)));
+        l.toggle(PhotoId(99));
+        assert_eq!(l.selection(), &[PhotoId(1)]);
+    }
+
+    #[test]
+    fn shift_click_selects_a_range_either_way() {
+        let mut l = library(5);
+        l.select(Some(PhotoId(4)));
+        l.extend_to(PhotoId(2));
+        assert_eq!(l.selection(), &[PhotoId(2), PhotoId(3), PhotoId(4)]);
+        assert_eq!(l.selected(), Some(PhotoId(2)));
+        let mut l = library(5);
+        l.extend_to(PhotoId(2));
+        assert_eq!(l.selection(), &[PhotoId(2)], "nothing active: just that photo");
+    }
+
+    #[test]
+    fn select_all_and_refresh_drop_removed_photos() {
+        let mut l = library(3);
+        l.select_all();
+        assert_eq!(l.selection().len(), 3);
+        assert_eq!(l.selected(), Some(PhotoId(1)));
+        let keep: Vec<_> = l
+            .photos()
+            .iter()
+            .filter(|p| p.id != PhotoId(2))
+            .cloned()
+            .collect();
+        l.set_photos(keep, |_| true);
+        assert_eq!(l.selection(), &[PhotoId(1), PhotoId(3)]);
+        assert!(l.is_selected(PhotoId(3)) && !l.is_selected(PhotoId(2)));
+    }
+
+    #[test]
+    fn marks_go_to_the_selection_or_the_active_photo() {
+        let mut l = library(3);
+        assert!(l.mark_targets().is_empty());
+        l.select(Some(PhotoId(2)));
+        assert_eq!(l.mark_targets(), vec![PhotoId(2)]);
+        l.toggle(PhotoId(3));
+        l.set_mark(&l.mark_targets(), Mark::Rating(4));
+        let ratings: Vec<u8> = l.photos().iter().map(|p| p.rating).collect();
+        assert_eq!(ratings, vec![0, 4, 4]);
+    }
+
+    #[test]
+    fn filter_hides_photos_and_keeps_the_total() {
+        let mut l = library(4);
+        l.set_mark(&[PhotoId(2), PhotoId(4)], Mark::Flag(rawlab_core::Flag::Pick));
+        l.set_filter(LibraryFilter {
+            flag: FlagFilter::Picked,
+            ..LibraryFilter::default()
+        });
+        let shown: Vec<PhotoId> = l.photos().iter().map(|p| p.id).collect();
+        assert_eq!(shown, vec![PhotoId(2), PhotoId(4)]);
+        assert_eq!(l.total(), 4);
+        assert!(
+            l.photo(PhotoId(1)).is_some(),
+            "hidden photos are still in the catalog"
+        );
+        assert_eq!(l.neighbor(Some(PhotoId(2)), 1), Some(PhotoId(4)));
+        l.toggle(PhotoId(1));
+        assert!(!l.is_selected(PhotoId(1)), "a hidden photo cannot be added");
+    }
+
+    #[test]
+    fn rejecting_under_a_filter_moves_to_the_next_photo() {
+        let mut l = library(3);
+        l.set_filter(LibraryFilter {
+            flag: FlagFilter::NotRejected,
+            ..LibraryFilter::default()
+        });
+        l.select(Some(PhotoId(2)));
+        l.set_mark(&[PhotoId(2)], Mark::Flag(rawlab_core::Flag::Reject));
+        assert_eq!(l.photos().len(), 2);
+        assert_eq!(l.selected(), Some(PhotoId(3)));
+        assert_eq!(l.selection(), &[PhotoId(3)]);
+        l.select(Some(PhotoId(3)));
+        l.set_mark(&[PhotoId(3)], Mark::Flag(rawlab_core::Flag::Reject));
+        assert_eq!(l.selected(), Some(PhotoId(1)), "the last photo moves back");
+    }
+
+    #[test]
+    fn edited_only_filter_follows_autosave() {
+        let mut l = library(2);
+        l.set_filter(LibraryFilter {
+            edited_only: true,
+            ..LibraryFilter::default()
+        });
+        assert!(l.photos().is_empty());
+        l.set_edited(PhotoId(2), true);
+        assert_eq!(l.photos().len(), 1);
+        l.set_has_thumbnail(PhotoId(2));
+        assert!(l.photos()[0].has_thumbnail);
+    }
+}
+
+#[test]
+fn history_steps_are_named_and_a_drag_is_one_step() {
+    let mut s = state();
+    s.set(Slider::Exposure, 0.2, true);
+    s.set(Slider::Exposure, 0.4, false);
+    s.set(Slider::Exposure, 0.6, false);
+    s.set(Slider::Shadows, 25.0, true);
+    let labels: Vec<&str> = s.history().steps().iter().map(|st| st.label.as_str()).collect();
+    assert_eq!(labels, ["Opened", "Exposure +0.60", "Shadows +25"]);
+}
+
+#[test]
+fn jumping_to_a_history_step_renders_it_and_new_edits_branch_from_there() {
+    let mut s = state();
+    s.set(Slider::Exposure, 1.0, true);
+    s.set(Slider::Contrast, 20.0, true);
+    let rev = s.revision();
+    s.jump(1);
+    assert_eq!(s.revision(), rev + 1);
+    assert_eq!(s.recipe().contrast, 0.0);
+    assert!(s.can_redo());
+    s.jump(1);
+    assert_eq!(
+        s.revision(),
+        rev + 1,
+        "jumping to the current step changes nothing"
+    );
+    s.set(Slider::Clarity, 10.0, true);
+    assert!(!s.can_redo());
+    assert_eq!(s.history().steps().len(), 3);
+}
+
+#[test]
+fn whole_recipe_changes_carry_their_own_label() {
+    let mut s = state();
+    let next = EditRecipe {
+        clarity: 30.0,
+        ..s.recipe().clone()
+    };
+    s.apply_recipe(next.clone(), "Preset: Punchy");
+    s.apply_recipe(next, "Preset: Punchy");
+    assert_eq!(s.history().steps().len(), 2, "an unchanged recipe adds no step");
+    assert_eq!(s.history().steps()[1].label, "Preset: Punchy");
+}
+
+#[test]
+fn white_balance_picks_are_one_named_step() {
+    let mut s = state();
+    let daylight = rawlab_core::develop::WbPreset::Daylight.white_balance();
+    s.set_white_balance(daylight, &wb_step_label("Daylight"));
+    assert_eq!(s.recipe().white_balance, daylight);
+    assert_eq!(s.value(Slider::Temperature), 5500.0);
+    assert_eq!(s.history().steps()[1].label, "White Balance: Daylight");
+    s.undo();
+    assert!(s.is_as_shot());
+}
+
+#[test]
+fn mask_edits_go_through_history() {
+    let mut s = state();
+    let m = new_mask(linear_from_drag([0.5, 0.0], [0.5, 0.5]), &[]);
+    s.set_masks(vec![m], true);
+    s.set_mask_amount(0, MaskParam::Exposure, 9.0, true);
+    assert_eq!(s.recipe().masks[0].amounts.exposure, 4.0, "clamped to the slider");
+    s.set_mask_amount(5, MaskParam::Exposure, 1.0, true);
+    assert_eq!(s.history().steps().len(), 3, "a missing mask changes nothing");
+    s.undo();
+    s.undo();
+    assert!(s.recipe().masks.is_empty());
 }
 
 mod libraries {

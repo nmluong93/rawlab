@@ -6,11 +6,12 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use rawlab_core::PhotoLens;
-use rawlab_core::export::{JpegSettings, Resize};
+use rawlab_core::export::Resize;
 
 use crate::state::{EditorState, Slider};
 
-use super::{PanelResponse, PanelState, develop_panel, export_dialog};
+use super::{ExportDialogAction, ExportDialogInfo, PanelResponse, PanelState, develop_panel, export_dialog};
+use rawlab_core::presets::ExportOptions;
 
 /// What the Develop panel test harness owns between frames.
 struct Develop {
@@ -29,7 +30,11 @@ fn develop(editor: Option<EditorState>) -> Harness<'static, Develop> {
     };
     Harness::builder().with_size([360.0, 2400.0]).build_ui_state(
         |ui, d: &mut Develop| {
-            d.response = develop_panel(ui, d.editor.as_mut().map(|e| (e, &d.lens)), &mut d.panel);
+            d.response = develop_panel(
+                ui,
+                d.editor.as_mut().map(|e| (e, &d.lens, (6000, 4000))),
+                &mut d.panel,
+            );
         },
         state,
     )
@@ -106,17 +111,18 @@ fn reset_all_clears_every_edit() {
 }
 
 #[test]
-fn white_balance_shows_custom_and_returns_to_as_shot() {
+fn white_balance_menu_returns_to_as_shot() {
     let mut h = photo();
     h.run();
-    h.get_by_label("As Shot");
+    assert!(editor(&h).is_as_shot());
     set_slider(&mut h, "Temp", 3000.0);
     assert!(!editor(&h).is_as_shot());
 
-    h.get_by_label("Custom").click();
+    h.get_by_label("White balance").click();
+    h.run();
+    h.get_by_label("As Shot").click();
     h.run();
     assert!(editor(&h).is_as_shot());
-    h.get_by_label("As Shot");
 }
 
 #[test]
@@ -178,24 +184,33 @@ fn clicking_the_tone_curve_adds_a_point() {
 
 /// What the Export dialog harness owns between frames.
 struct Export {
-    settings: JpegSettings,
+    options: ExportOptions,
     busy: bool,
     open: bool,
-    pressed: bool,
+    preset_name: String,
+    action: Option<ExportDialogAction>,
 }
 
 fn export(busy: bool) -> Harness<'static, Export> {
     let state = Export {
-        settings: JpegSettings::default(),
+        options: ExportOptions::default(),
         busy,
         open: true,
-        pressed: false,
+        preset_name: String::new(),
+        action: None,
     };
-    Harness::builder().with_size([600.0, 600.0]).build_ui_state(
+    Harness::builder().with_size([700.0, 900.0]).build_ui_state(
         |ui, e: &mut Export| {
             if e.open {
                 let ctx = ui.ctx().clone();
-                e.pressed |= export_dialog(&ctx, &mut e.settings, (6000, 4000), e.busy, &mut e.open);
+                let info = ExportDialogInfo {
+                    count: 1,
+                    full: Some((6000, 4000)),
+                    example: "DSC01234.jpg".to_string(),
+                    busy: e.busy,
+                };
+                let action = export_dialog(&ctx, &mut e.options, &info, &[], &mut e.preset_name, &mut e.open);
+                e.action = e.action.or(action);
             }
         },
         state,
@@ -206,9 +221,9 @@ fn export(busy: bool) -> Harness<'static, Export> {
 fn export_button_reports_a_press_and_keeps_the_dialog_open() {
     let mut h = export(false);
     h.run();
-    h.get_by_label("Export...").click();
+    h.get_by_role_and_label(Role::Button, "Export").click();
     h.run();
-    assert!(h.state().pressed);
+    assert_eq!(h.state().action, Some(ExportDialogAction::Export));
     assert!(h.state().open, "the shell closes it once the export starts");
 }
 
@@ -219,16 +234,16 @@ fn cancel_closes_the_export_dialog() {
     h.get_by_label("Cancel").click();
     h.run();
     assert!(!h.state().open);
-    assert!(!h.state().pressed);
+    assert_eq!(h.state().action, None);
 }
 
 #[test]
 fn export_is_disabled_while_another_export_runs() {
     let mut h = export(true);
     h.run();
-    h.get_by_label("Export...").click();
+    h.get_by_role_and_label(Role::Button, "Export").click();
     h.run();
-    assert!(!h.state().pressed);
+    assert_eq!(h.state().action, None);
 }
 
 #[test]
@@ -238,9 +253,22 @@ fn export_quality_and_resize_edit_the_settings() {
     h.get_by_role_and_label(Role::Slider, "Quality:")
         .set_value_accesskit(60.0);
     h.run();
-    assert_eq!(h.state().settings.quality, 60);
+    assert_eq!(h.state().options.settings.quality, 60);
 
     h.get_by_role_and_label(Role::CheckBox, "Resize to Fit:").click();
     h.run();
-    assert_ne!(h.state().settings.resize, Resize::None);
+    assert_ne!(h.state().options.settings.resize, Resize::None);
+}
+
+#[test]
+fn every_symbol_the_ui_draws_has_a_glyph() {
+    // egui panics (and a release build draws a box) for a character no bundled font has.
+    // Keep this list in step with the symbols used in `ui/`.
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(Default::default(), |_| {});
+    out.textures_delta.clear();
+    let font = egui::FontId::proportional(14.0);
+    for c in "🖊🗑⚑✖✏★☆—›·°×".chars() {
+        assert!(ctx.fonts_mut(|f| f.has_glyph(&font, c)), "no glyph for {c}");
+    }
 }

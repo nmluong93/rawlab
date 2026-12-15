@@ -7,9 +7,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use rawlab_core::catalog::{CardPhoto, CopyReport, ImportReport, Thumbnail};
-use rawlab_core::{AnalysisProxy, EditRecipe, PhotoId, RawFrame};
+use rawlab_core::{AnalysisProxy, EditHistory, EditRecipe, Histogram, PhotoId, RawFrame};
 
-use crate::state::{AutoResult, AutoTarget, ThumbLoad};
+use crate::state::{AutoResult, AutoTarget, HistogramKey, ThumbLoad};
 
 /// A photo to open in Develop: its original, its catalog entry (none when the catalog could not
 /// be opened) and the edits to start from.
@@ -17,6 +17,8 @@ pub struct OpenRequest {
     pub path: PathBuf,
     pub id: Option<PhotoId>,
     pub recipe: EditRecipe,
+    /// The photo's stored edit history, resumed when it ends at `recipe`.
+    pub history: Option<EditHistory>,
 }
 
 /// The result of one piece of background work.
@@ -33,8 +35,9 @@ pub enum Job {
         target: AutoTarget,
         result: AutoResult,
     },
-    /// The written file, and the encoder quality used when a size limit lowered it.
-    Exported(Result<(PathBuf, Option<u8>), String>),
+    /// One photo of an export: its original's file name, then the written file and the
+    /// encoder quality used when a size limit lowered it.
+    Exported(String, Result<(PathBuf, Option<u8>), String>),
     /// An import finished; `open_first` asks to open its first photo in Develop.
     Imported {
         open_first: bool,
@@ -47,6 +50,12 @@ pub enum Job {
     /// Edits saved by a worker after the catalog was busy, with the hand-off's ticket;
     /// `Ok(Some(edited))` on success, `Ok(None)` when a newer save of the photo overtook it.
     RecipeSaved(PhotoId, u64, Result<Option<bool>, String>),
+    /// A histogram counted on a small render of the developed photo.
+    Histogram(HistogramKey, Result<Box<Histogram>, String>),
+    /// Auto straighten's angle for the photo of this generation, if it found one.
+    Straightened(u64, Option<f32>),
+    /// Sync finished: photos written (with whether they now have edits), and failures.
+    Synced(Vec<(PhotoId, bool)>, Vec<String>),
     /// The lock of the library in this folder was refreshed (or could not be).
     LockRefreshed(PathBuf, Result<(), rawlab_core::catalog::LockError>),
     /// A card or folder was read for the import window: its photos and the files that could
@@ -112,14 +121,17 @@ mod tests {
         let ctx = egui::Context::default();
         jobs.spawn_reporting(&ctx, |report| {
             for n in 0..3 {
-                report(Job::Exported(Ok((PathBuf::from(format!("{n}.jpg")), None))));
+                report(Job::Exported(
+                    format!("{n}.ARW"),
+                    Ok((PathBuf::from(format!("{n}.jpg")), None)),
+                ));
             }
         });
         let mut got = Vec::new();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while got.len() < 3 && std::time::Instant::now() < deadline {
             got.extend(jobs.finished().filter_map(|j| match j {
-                Job::Exported(Ok((p, _))) => Some(p),
+                Job::Exported(_, Ok((p, _))) => Some(p),
                 _ => None,
             }));
             std::thread::sleep(Duration::from_millis(5));
@@ -131,13 +143,15 @@ mod tests {
     fn spawned_job_result_arrives() {
         let jobs = Jobs::new();
         let ctx = egui::Context::default();
-        jobs.spawn(&ctx, || Job::Exported(Ok((PathBuf::from("out.jpg"), None))));
+        jobs.spawn(&ctx, || {
+            Job::Exported("a.arw".into(), Ok((PathBuf::from("out.jpg"), None)))
+        });
         let job = jobs
             .rx
             .recv_timeout(Duration::from_secs(10))
             .expect("job finished");
         assert!(
-            matches!(job, Job::Exported(Ok((p, None))) if p.as_path() == std::path::Path::new("out.jpg"))
+            matches!(job, Job::Exported(_, Ok((p, None))) if p.as_path() == std::path::Path::new("out.jpg"))
         );
         assert!(jobs.finished().next().is_none());
     }

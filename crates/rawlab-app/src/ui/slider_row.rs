@@ -1,4 +1,5 @@
-//! One labelled slider bound to a [`Slider`] of the editor state.
+//! One labelled slider bound to a [`Slider`] of the editor state: double-click the label or
+//! the slider to reset it, hover and use the arrow keys to nudge it.
 
 use crate::state::{AutoTarget, EditorState, Slider};
 
@@ -16,17 +17,19 @@ pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> RowResp
     let (lo, hi) = s.range();
     let mut v = st.value(s);
     ui.horizontal(|ui| {
-        let label = ui.add_sized(
-            [80.0, 18.0],
-            egui::Label::new(s.label()).sense(egui::Sense::click()),
-        );
+        let label = ui
+            .add_sized(
+                [80.0, 18.0],
+                egui::Label::new(s.label()).sense(egui::Sense::click()),
+            )
+            .on_hover_text(
+                "Double-click to reset, Shift+double-click for Auto. Hover and use the arrow keys \
+                 to nudge (Shift: 10x).",
+            );
         let mut slider = egui::Slider::new(&mut v, lo..=hi).step_by(s.step() as f64);
+        slider = slider.fixed_decimals(s.decimals());
         if s == Slider::Temperature {
-            slider = slider.logarithmic(true).suffix(" K").fixed_decimals(0);
-        } else if s == Slider::Exposure {
-            slider = slider.fixed_decimals(2);
-        } else {
-            slider = slider.fixed_decimals(0);
+            slider = slider.logarithmic(true).suffix(" K");
         }
         // Tie the slider to its label, so screen readers and UI tests find it by name.
         let resp = ui.add(slider).labelled_by(label.id);
@@ -40,10 +43,35 @@ pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> RowResp
                 None => st.reset(s),
             }
         }
-        RowResponse {
-            hovered: resp.hovered(),
-            auto,
+        let hovered = resp.hovered() || label.hovered();
+        // Over a slider, the arrow keys nudge it (unless its value box is being typed in).
+        if hovered && !resp.has_focus() {
+            let steps = ui.input_mut(nudge_keys);
+            if steps != 0.0 {
+                st.nudge(s, steps);
+            }
         }
+        RowResponse { hovered, auto }
     })
     .inner
+}
+
+/// Steps asked for by arrow keys this frame: Up/Right +1, Down/Left -1, times 10 with Shift.
+fn nudge_keys(i: &mut egui::InputState) -> f32 {
+    use egui::{Key, Modifiers};
+    let mut steps = 0.0;
+    for (key, dir) in [
+        (Key::ArrowUp, 1.0),
+        (Key::ArrowRight, 1.0),
+        (Key::ArrowDown, -1.0),
+        (Key::ArrowLeft, -1.0),
+    ] {
+        // Shift first: a pattern without Shift also matches a press with Shift held.
+        if i.consume_key(Modifiers::SHIFT, key) {
+            steps += 10.0 * dir;
+        } else if i.consume_key(Modifiers::NONE, key) {
+            steps += dir;
+        }
+    }
+    steps
 }

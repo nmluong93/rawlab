@@ -2,11 +2,16 @@
 //! corrections.
 
 use rawlab_core::PhotoLens;
+use rawlab_core::develop::WbPreset;
 
-use crate::state::{AutoTarget, CurveChannel, EditorState, HslChannel, Slider};
+use crate::state::{
+    AutoTarget, CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, wb_label, wb_step_label,
+};
 
+use super::crop_panel::crop_section;
 use super::curve_editor::curve_editor;
 use super::lens_panel::lens_section;
+use super::masks_panel::masks_section;
 use super::slider_row::slider_row;
 
 /// Which tabs are open in the Develop panel, and a curve point being dragged.
@@ -16,6 +21,14 @@ pub struct PanelState {
     curve_drag: Option<usize>,
     /// Maker chosen in the lens profile picker.
     lens_maker: Option<String>,
+    /// The Crop & Straighten tool.
+    pub crop: CropTool,
+    /// Show technical details (render time, GPU memory, the recipe as JSON).
+    pub technical: bool,
+    /// The white balance eyedropper is waiting for a click on the photo.
+    pub picking_wb: bool,
+    /// The Masks tool.
+    pub masks: MaskTool,
 }
 
 impl Default for PanelState {
@@ -25,6 +38,10 @@ impl Default for PanelState {
             hsl_channel: HslChannel::Hue,
             curve_drag: None,
             lens_maker: None,
+            crop: CropTool::default(),
+            technical: false,
+            picking_wb: false,
+            masks: MaskTool::default(),
         }
     }
 }
@@ -35,6 +52,8 @@ pub struct PanelResponse {
     /// The pointer reached a Texture, Clarity or Dehaze slider: build their guides now, so the
     /// first drag does not pay for them.
     pub prepare_guides: bool,
+    /// Auto straighten was pressed.
+    pub auto_straighten: bool,
     /// The user asked for Auto (button, or Shift+double-click on a slider).
     pub auto: Option<AutoTarget>,
 }
@@ -43,63 +62,105 @@ impl PanelState {
     /// Forget choices tied to the previous photo.
     pub fn photo_changed(&mut self) {
         self.lens_maker = None;
+        self.crop.close();
+        self.picking_wb = false;
+        self.masks.photo_changed();
     }
 }
 
 pub fn develop_panel(
     ui: &mut egui::Ui,
-    photo: Option<(&mut EditorState, &PhotoLens)>,
+    photo: Option<(&mut EditorState, &PhotoLens, (u32, u32))>,
     panel: &mut PanelState,
 ) -> PanelResponse {
     let mut response = PanelResponse::default();
     ui.heading("Develop");
     ui.add_space(4.0);
-    let Some((st, lens)) = photo else {
+    let Some((st, lens, display)) = photo else {
         ui.label("No photo open.");
         return response;
     };
+    response.auto_straighten = crop_section(ui, st, &mut panel.crop, display);
+    masks_section(ui, st, &mut panel.masks);
+    ui.separator();
 
-    ui.horizontal(|ui| {
-        ui.label("White balance:");
-        let label = if st.is_as_shot() { "As Shot" } else { "Custom" };
-        if ui.selectable_label(st.is_as_shot(), label).clicked() {
-            st.set_as_shot();
-        }
-        if ui
-            .button("Auto")
-            .on_hover_text("Neutralize the light from the photo itself (Cmd+Shift+U)")
-            .clicked()
-        {
-            response.auto = Some(AutoTarget::WhiteBalance);
-        }
-    });
-    for s in Slider::BASIC {
-        if s == Slider::Exposure {
-            ui.separator();
+    egui::CollapsingHeader::new("Basic")
+        .default_open(true)
+        .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Tone");
+                ui.label("WB:");
+                let current = st.recipe().white_balance;
+                let _ = egui::ComboBox::from_id_salt("wb preset")
+                    .selected_text(wb_label(&current))
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(st.is_as_shot(), "As Shot").clicked() {
+                            st.set_as_shot();
+                        }
+                        for p in WbPreset::ALL {
+                            if ui
+                                .selectable_label(WbPreset::of(&current) == Some(p), p.label())
+                                .clicked()
+                            {
+                                st.set_white_balance(p.white_balance(), &wb_step_label(p.label()));
+                            }
+                        }
+                    })
+                    .response
+                    .accessible_name("White balance");
                 if ui
-                    .button("Auto")
-                    .on_hover_text(
-                        "Set exposure, tone and color from the photo (Cmd+U). \
-                         Shift+double-click a slider for just that one.",
-                    )
+                    .selectable_label(panel.picking_wb, "🖊")
+                    .on_hover_text("White balance eyedropper (W): click something neutral grey")
                     .clicked()
                 {
-                    response.auto = Some(AutoTarget::Tone);
+                    panel.picking_wb = !panel.picking_wb;
+                }
+                if ui
+                    .small_button("Reset")
+                    .on_hover_text("Reset white balance and tone")
+                    .clicked()
+                {
+                    st.reset_group(&Slider::BASIC);
+                }
+                if ui
+                    .small_button("Auto")
+                    .on_hover_text("Neutralize the light from the photo itself (Cmd+Shift+U)")
+                    .clicked()
+                {
+                    response.auto = Some(AutoTarget::WhiteBalance);
                 }
             });
-        }
-        response.auto = response.auto.or(slider_row(ui, st, s).auto);
-    }
-    ui.separator();
-    ui.label("Presence");
-    for s in Slider::PRESENCE {
-        let row = slider_row(ui, st, s);
-        response.prepare_guides |= row.hovered && s.needs_guides();
-        response.auto = response.auto.or(row.auto);
-    }
-
+            for s in Slider::BASIC {
+                if s == Slider::Exposure {
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("Tone");
+                        if ui
+                            .small_button("Auto")
+                            .on_hover_text(
+                                "Set exposure, tone and color from the photo (Cmd+U). \
+                                 Shift+double-click a slider for just that one.",
+                            )
+                            .clicked()
+                        {
+                            response.auto = Some(AutoTarget::Tone);
+                        }
+                    });
+                }
+                response.auto = response.auto.or(slider_row(ui, st, s).auto);
+            }
+        });
+    egui::CollapsingHeader::new("Presence")
+        .default_open(true)
+        .show(ui, |ui| {
+            if ui.small_button("Reset").clicked() {
+                st.reset_group(&Slider::PRESENCE);
+            }
+            for s in Slider::PRESENCE {
+                let row = slider_row(ui, st, s);
+                response.prepare_guides |= row.hovered && s.needs_guides();
+                response.auto = response.auto.or(row.auto);
+            }
+        });
     ui.separator();
     egui::CollapsingHeader::new("Tone Curve")
         .default_open(true)
@@ -120,7 +181,12 @@ pub fn develop_panel(
             });
             curve_editor(ui, st, panel.curve_channel, &mut panel.curve_drag);
             ui.small("Click to add a point, drag to move it, double-click to remove it.");
-            ui.label("Region");
+            ui.horizontal(|ui| {
+                ui.label("Region");
+                if ui.small_button("Reset").clicked() {
+                    st.reset_group(&Slider::CURVE_REGIONS);
+                }
+            });
             for s in Slider::CURVE_REGIONS {
                 slider_row(ui, st, s);
             }
@@ -148,6 +214,24 @@ pub fn develop_panel(
                 slider_row(ui, st, s);
             }
         });
+    egui::CollapsingHeader::new("Detail")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Sharpening");
+                if ui.small_button("Reset").clicked() {
+                    st.reset_detail();
+                }
+            });
+            for s in Slider::SHARPENING {
+                slider_row(ui, st, s);
+            }
+            ui.label("Noise Reduction");
+            for s in Slider::NOISE_REDUCTION {
+                slider_row(ui, st, s);
+            }
+            ui.small("Zoom to 1:1 (Z) to judge sharpening and noise.");
+        });
     lens_section(ui, st, lens, &mut panel.lens_maker);
 
     ui.separator();
@@ -162,9 +246,11 @@ pub fn develop_panel(
             st.reset_all();
         }
     });
-    ui.add_space(8.0);
-    ui.collapsing("Edit recipe (JSON)", |ui| {
-        ui.monospace(st.recipe().to_json());
-    });
+    if panel.technical {
+        ui.add_space(8.0);
+        ui.collapsing("Edit recipe (JSON)", |ui| {
+            ui.monospace(st.recipe().to_json());
+        });
+    }
     response
 }

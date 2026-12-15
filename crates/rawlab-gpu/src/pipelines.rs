@@ -1,6 +1,7 @@
 //! Compiled shaders, the full-screen pass helper, and the per-change develop render.
 
-use rawlab_core::DevelopParams;
+use rawlab_core::develop::geometry;
+use rawlab_core::{DevelopParams, ViewOptions};
 
 use crate::guides::{CLARITY_GUIDE_FORMAT, Guides, TEXTURE_GUIDE_FORMAT, guide_texture};
 use crate::image::{DevelopBinding, GpuImage};
@@ -137,6 +138,7 @@ impl Pipelines {
 
     /// Render a developed view of `image` into `target` (an [`OUTPUT_FORMAT`] texture).
     /// The target's size decides the resolution; smaller targets read a smaller mip level.
+    #[cfg(test)]
     pub(crate) fn render(
         &self,
         device: &wgpu::Device,
@@ -145,11 +147,30 @@ impl Pipelines {
         params: &DevelopParams,
         target: &wgpu::Texture,
     ) -> wgpu::SubmissionIndex {
+        self.render_view(device, queue, image, params, &ViewOptions::default(), target)
+    }
+
+    /// [`Self::render`] of the part `view.window` of the picture, with the preview's overlays.
+    pub(crate) fn render_view(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &GpuImage,
+        params: &DevelopParams,
+        view: &ViewOptions,
+        target: &wgpu::Texture,
+    ) -> wgpu::SubmissionIndex {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("develop"),
         });
         let binding = image.preview_binding(device, queue, self, params);
-        self.encode_render(queue, &mut encoder, image, binding, params, target);
+        let uniform = Self::develop_uniform(image, params, view, target);
+        queue.write_buffer(&binding.uniform, 0, bytemuck::bytes_of(&uniform));
+        if !params.masks.dabs.is_empty() {
+            // `MaskParams` keeps at most MAX_DABS, which the buffer holds.
+            queue.write_buffer(&binding.dabs, 0, bytemuck::cast_slice(&params.masks.dabs));
+        }
+        self.encode_pass(&mut encoder, binding, target);
         let mut in_flight = self.previews_in_flight.lock().unwrap_or_else(|e| e.into_inner());
         // Wait for the oldest previews before queuing another, so at most
         // MAX_PREVIEWS_IN_FLIGHT are pending.
@@ -171,31 +192,22 @@ impl Pipelines {
         self.previews_in_flight.lock().map(|q| q.len()).unwrap_or(0)
     }
 
-    /// Develop parameters for rendering `image` into `target`. The target's size picks the mip
-    /// level to read.
+    /// Develop parameters for rendering the part `view.window` of `image` into `target`. The
+    /// target's size picks the mip level to read: how many photo pixels one target pixel spans.
     pub(crate) fn develop_uniform(
         image: &GpuImage,
         params: &DevelopParams,
+        view: &ViewOptions,
         target: &wgpu::Texture,
     ) -> DevelopUniform {
-        let (dw, dh) = image.display_size();
-        let scale = (dw as f32 / target.width().max(1) as f32).max(dh as f32 / target.height().max(1) as f32);
+        let to_display = geometry::compose(&params.geometry, &geometry::window(view.window));
+        let scale = geometry::pixel_footprint(
+            &to_display,
+            image.display_size(),
+            (target.width(), target.height()),
+        );
         let lod = scale.max(1.0).log2().min((image.mip_levels - 1) as f32);
-        DevelopUniform::new(params, image.orientation, lod)
-    }
-
-    fn encode_render(
-        &self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        image: &GpuImage,
-        binding: &DevelopBinding,
-        params: &DevelopParams,
-        target: &wgpu::Texture,
-    ) {
-        let uniform = Self::develop_uniform(image, params, target);
-        queue.write_buffer(&binding.uniform, 0, bytemuck::bytes_of(&uniform));
-        self.encode_pass(encoder, binding, target);
+        DevelopUniform::new(params, image.orientation, lod, &to_display, view.show_clipping)
     }
 
     pub(crate) fn encode_pass(

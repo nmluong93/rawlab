@@ -8,7 +8,7 @@ use super::CatalogError;
 
 /// Each entry upgrades the schema from version `i` to `i + 1`. Never edit a shipped entry; add
 /// a new one.
-const MIGRATIONS: &[&str] = &[
+pub(super) const MIGRATIONS: &[&str] = &[
     // 0 -> 1: photos and their thumbnails.
     "CREATE TABLE photos (
         id            INTEGER PRIMARY KEY,
@@ -41,6 +41,23 @@ const MIGRATIONS: &[&str] = &[
     // clash), so a card imported again finds it by that name, size and capture time.
     "ALTER TABLE photos ADD COLUMN source_name TEXT;
      CREATE INDEX photos_same ON photos (file_size, captured_at);",
+    // 3 -> 4: star rating (0 to 5) and pick flag (0 none, 1 pick, -1 reject).
+    "ALTER TABLE photos ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE photos ADD COLUMN flag INTEGER NOT NULL DEFAULT 0;",
+    // 4 -> 5: each photo's edit history (JSON) and its named snapshots.
+    "CREATE TABLE history (
+        photo_id      INTEGER PRIMARY KEY REFERENCES photos (id) ON DELETE CASCADE,
+        json          TEXT NOT NULL
+    );
+    CREATE TABLE snapshots (
+        id            INTEGER PRIMARY KEY,
+        photo_id      INTEGER NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
+        name          TEXT NOT NULL,
+        -- The EditRecipe as JSON.
+        recipe        TEXT NOT NULL,
+        created_at    INTEGER NOT NULL
+    );
+    CREATE INDEX snapshots_photo ON snapshots (photo_id, id);",
 ];
 
 /// The schema version this build writes.

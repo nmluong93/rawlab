@@ -40,6 +40,15 @@ impl AutoTarget {
         Self::for_slider(s).filter(|_| shift)
     }
 
+    /// The History panel's name for this request's step.
+    pub fn history_label(self) -> String {
+        match self {
+            AutoTarget::Tone => "Auto Tone".to_string(),
+            AutoTarget::WhiteBalance => "Auto White Balance".to_string(),
+            AutoTarget::Slider(s) => format!("Auto {}", s.label()),
+        }
+    }
+
     fn wants_white_balance(self) -> bool {
         matches!(
             self,
@@ -90,6 +99,6 @@ impl EditorState {
             }
             _ => return false,
         }
-        self.replace(next)
+        self.replace(next, &target.history_label())
     }
 }
