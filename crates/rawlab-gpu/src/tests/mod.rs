@@ -195,7 +195,12 @@ fn every_process_version_matches_cpu() {
 #[test]
 fn highlight_reconstruction_matches_cpu_near_the_clip() {
     // Bright flat patches: below the blend, inside it, and with a channel clipped.
-    for cam in [[0.8, 0.7, 0.75], [0.95, 0.9, 0.92], [1.0, 1.0, 0.9], [1.0, 1.0, 1.0]] {
+    for cam in [
+        [0.8, 0.7, 0.75],
+        [0.95, 0.9, 0.92],
+        [1.0, 1.0, 0.9],
+        [1.0, 1.0, 1.0],
+    ] {
         for process_version in [2, 3] {
             let r = EditRecipe {
                 process_version,
