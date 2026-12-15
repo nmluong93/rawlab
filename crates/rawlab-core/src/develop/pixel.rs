@@ -10,7 +10,7 @@ use crate::recipe::{EditRecipe, ProcessVersion};
 use crate::local::{self, LocalSample};
 
 use super::color_adjust::adjust_color;
-use super::demosaic::demosaic_bilinear;
+use super::demosaic::{Demosaic, demosaic};
 use super::detail::apply_detail;
 use super::geometry;
 use super::highlights;
@@ -82,7 +82,7 @@ fn develop_pixel_with_gain(
 pub(crate) fn working_rgb(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
     let wb = match p.process {
         ProcessVersion::V1 | ProcessVersion::V2 => highlights::clip(cam, p.wb),
-        ProcessVersion::V3 => highlights::reconstruct(cam, p.wb),
+        ProcessVersion::V3 | ProcessVersion::V4 => highlights::reconstruct(cam, p.wb),
     };
     color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0))
 }
@@ -109,7 +109,7 @@ pub fn render_cpu(frame: &RawFrame, recipe: &EditRecipe) -> Rgb8Image {
 /// output pixel per cropped-picture pixel), with the preview's clipping overlay when asked.
 pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions) -> Rgb8Image {
     let p = DevelopParams::resolve(frame, recipe);
-    let cam = demosaic_bilinear(frame);
+    let cam = demosaic(frame, Demosaic::for_process(p.process));
     let guides = p
         .local_on
         .then(|| local::build_guides(&cam, frame.width, frame.height, frame.as_shot_wb));

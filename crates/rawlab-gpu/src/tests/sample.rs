@@ -1,6 +1,6 @@
 //! The eyedropper's readback of the base image against its CPU twin.
 
-use rawlab_core::develop::{demosaic_bilinear, sample_block};
+use rawlab_core::develop::{Demosaic, demosaic_bilinear, sample_block};
 use rawlab_core::synthetic::gradient_frame;
 
 use super::gpu;
@@ -11,7 +11,7 @@ use crate::sample::sample_camera_rgb;
 fn eyedropper_sample_matches_cpu() {
     let Some(g) = gpu() else { return };
     let frame = gradient_frame(64, 48);
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, Demosaic::Bilinear).unwrap();
     let cpu = demosaic_bilinear(&frame);
     for (uv, half) in [
         ([0.5, 0.5], 4),

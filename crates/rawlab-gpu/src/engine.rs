@@ -1,5 +1,6 @@
 //! [`Engine`]: the one handle the app uses for everything on the GPU.
 
+use rawlab_core::develop::Demosaic;
 use rawlab_core::{DevelopParams, RawFrame, ViewOptions};
 
 use crate::GpuError;
@@ -32,9 +33,10 @@ impl Engine {
         Ok(Self::new(h.device, h.queue))
     }
 
-    /// Run the once-per-photo GPU passes.
-    pub fn load(&self, frame: &RawFrame) -> Result<GpuImage, GpuError> {
-        GpuImage::upload(&self.device, &self.queue, &self.pipelines, frame)
+    /// Run the once-per-photo GPU passes, demosaicing with `demosaic` (from the recipe's
+    /// process version, `Demosaic::for_process`).
+    pub fn load(&self, frame: &RawFrame, demosaic: Demosaic) -> Result<GpuImage, GpuError> {
+        GpuImage::upload(&self.device, &self.queue, &self.pipelines, frame, demosaic)
     }
 
     /// Render a preview of `size` pixels into `target`, creating or resizing it when needed.

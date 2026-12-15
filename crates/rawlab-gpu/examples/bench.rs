@@ -6,7 +6,8 @@
 
 use std::time::{Duration, Instant};
 
-use rawlab_core::{DevelopParams, EditRecipe, synthetic};
+use rawlab_core::develop::Demosaic;
+use rawlab_core::{DevelopParams, EditRecipe, ProcessVersion, synthetic};
 use rawlab_gpu::Engine;
 
 const PREVIEW: (u32, u32) = (2560, 1664); // MacBook Air M2 display, full Retina resolution
@@ -30,7 +31,7 @@ fn main() -> anyhow::Result<()> {
     let init = t.elapsed();
 
     let t = Instant::now();
-    let image = engine.load(&frame)?;
+    let image = engine.load(&frame, Demosaic::for_process(ProcessVersion::CURRENT))?;
     engine.wait_idle();
     let upload = t.elapsed();
     let opened_bytes = image.gpu_bytes();

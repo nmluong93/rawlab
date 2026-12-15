@@ -4,7 +4,7 @@
 use rawlab_core::synthetic::{flat_frame, gradient_frame};
 use rawlab_core::{Crop, DevelopParams, EditRecipe, Orientation, ViewOptions, render_cpu_view};
 
-use super::{assert_matches_cpu, gpu, max_diff, read_texture};
+use super::{assert_matches_cpu, current_demosaic, gpu, max_diff, read_texture};
 use crate::image::GpuImage;
 use crate::pipelines::create_output_texture;
 
@@ -13,7 +13,7 @@ use crate::pipelines::create_output_texture;
 fn assert_view_matches_cpu(frame: &rawlab_core::RawFrame, recipe: &EditRecipe, view: &ViewOptions, tol: u8) {
     let Some(g) = gpu() else { return };
     let cpu = render_cpu_view(frame, recipe, view);
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, frame, current_demosaic()).unwrap();
     let params = DevelopParams::resolve(frame, recipe);
     let target = create_output_texture(&g.h.device, cpu.width, cpu.height);
     g.p.render_view(&g.h.device, &g.h.queue, &img, &params, view, &target);
@@ -42,7 +42,7 @@ fn crop_matches_cpu_and_sets_export_size() {
     };
     assert_matches_cpu(&frame, &recipe);
     let Some(g) = gpu() else { return };
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, current_demosaic()).unwrap();
     let params = DevelopParams::resolve(&frame, &recipe);
     let (w, h, _) =
         g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
@@ -112,7 +112,7 @@ fn clipping_overlay_matches_cpu() {
     // A fully blown frame is all red.
     let Some(g) = gpu() else { return };
     let frame = flat_frame(16, 16, [1.0; 3]);
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, current_demosaic()).unwrap();
     let blown = EditRecipe {
         exposure: 3.0,
         ..Default::default()
@@ -128,7 +128,7 @@ fn clipping_overlay_matches_cpu() {
 fn export_never_shows_the_clipping_overlay() {
     let Some(g) = gpu() else { return };
     let frame = flat_frame(16, 16, [1.0; 3]);
-    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame).unwrap();
+    let img = GpuImage::upload(&g.h.device, &g.h.queue, &g.p, &frame, current_demosaic()).unwrap();
     let params = DevelopParams::resolve(&frame, &EditRecipe::default());
     let (_, _, px) =
         g.p.render_full_rgba(&g.h.device, &g.h.queue, &img, &params)
