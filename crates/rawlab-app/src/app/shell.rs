@@ -56,6 +56,16 @@ pub struct RawlabApp {
 
 impl RawlabApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_file: Option<PathBuf>) -> anyhow::Result<Self> {
+        Self::with_catalog(cc, initial_file, super::library::home_catalog_path())
+    }
+
+    /// [`Self::new`] with the catalog at `catalog` instead of its default place, so UI tests
+    /// and the smoke test never touch the user's catalog.
+    pub(crate) fn with_catalog(
+        cc: &eframe::CreationContext<'_>,
+        initial_file: Option<PathBuf>,
+        catalog: Option<PathBuf>,
+    ) -> anyhow::Result<Self> {
         let rs = cc
             .wgpu_render_state
             .as_ref()
@@ -86,7 +96,7 @@ impl RawlabApp {
             queued_imports: Default::default(),
             pending_saves: Default::default(),
         };
-        app.open_catalog();
+        app.open_catalog(catalog);
         if let Some(path) = initial_file {
             app.import(vec![path], true, &cc.egui_ctx);
         }

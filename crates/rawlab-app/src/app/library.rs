@@ -13,11 +13,16 @@ use crate::state::{
 };
 use crate::ui::{LibraryAction, confirm_remove, library_grid, photo_info};
 
+/// The catalog's default place, under the user's home folder.
+pub(super) fn home_catalog_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    home.map(|h| default_catalog_path(Path::new(&h)))
+}
+
 impl RawlabApp {
-    /// Open (or create) the catalog in its default place and list its photos.
-    pub(super) fn open_catalog(&mut self) {
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-        let Some(path) = home.map(|h| default_catalog_path(Path::new(&h))) else {
+    /// Open (or create) the catalog at `path` (`None`: no home folder) and list its photos.
+    pub(super) fn open_catalog(&mut self, path: Option<PathBuf>) {
+        let Some(path) = path else {
             self.status = "No home folder found, so there is no catalog: edits are not saved.".into();
             return;
         };

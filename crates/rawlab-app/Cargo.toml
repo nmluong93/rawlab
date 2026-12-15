@@ -21,3 +21,9 @@ rfd.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true
+
+[dev-dependencies]
+# Headless UI tests: drive the real panels by label (clicks, drags, keys) without a window.
+# `eframe` + `wgpu`: also run the whole app on a headless GPU (`app/tests.rs`).
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
+pollster.workspace = true

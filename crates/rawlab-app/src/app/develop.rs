@@ -282,7 +282,11 @@ impl RawlabApp {
         if let Some(id) = self.preview_id {
             let ppp = ui.ctx().pixels_per_point();
             let points = egui::vec2(size.0 as f32 / ppp, size.1 as f32 / ppp);
-            ui.centered_and_justified(|ui| ui.image((id, points)));
+            ui.centered_and_justified(|ui| {
+                // Named, so screen readers and UI tests can find the photo.
+                ui.image((id, points))
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Photo preview"));
+            });
         }
     }
 }
