@@ -16,6 +16,7 @@ use super::geometry;
 use super::highlights;
 use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
+use super::local_tone::apply_local_tone;
 use super::masks::{MaskSum, apply_masks};
 use super::params::DevelopParams;
 use super::profile::{apply_base_curve, apply_profile_look, apply_profile_table};
@@ -29,7 +30,7 @@ pub fn develop_pixel(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
 }
 
 /// [`develop_pixel`] with the guide values for this pixel, used when Texture, Clarity or
-/// Dehaze is set.
+/// Dehaze is set (or, from process version 5, Highlights or Shadows).
 pub fn develop_pixel_local(cam: [f32; 3], ls: LocalSample, p: &DevelopParams) -> [f32; 3] {
     develop_pixel_with_gain(cam, ls, 1.0, &MaskSum::default(), p)
 }
@@ -47,6 +48,9 @@ fn develop_pixel_with_gain(
     let exposed = apply_profile_table(working_rgb(cam, p), &p.profile).map(|c| c * p.exposure_gain * gain);
     let mut rgb = apply_profile_look(exposed, &p.profile);
     if p.local_on {
+        if p.process.local_highlights_shadows() {
+            rgb = apply_local_tone(rgb, cam, ls, p);
+        }
         rgb = apply_local(rgb, cam, ls, p);
     }
     if p.masks.on() {
@@ -84,7 +88,7 @@ fn develop_pixel_with_gain(
 pub(crate) fn working_rgb(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
     let wb = match p.process {
         ProcessVersion::V1 | ProcessVersion::V2 => highlights::clip(cam, p.wb),
-        ProcessVersion::V3 | ProcessVersion::V4 => highlights::reconstruct(cam, p.wb),
+        ProcessVersion::V3 | ProcessVersion::V4 | ProcessVersion::V5 => highlights::reconstruct(cam, p.wb),
     };
     color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0))
 }
@@ -165,7 +169,7 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
                 };
                 let ls = guides
                     .as_ref()
-                    .map(|(c, t)| local::sample_guides(c, t, guide_uv[0], guide_uv[1]))
+                    .map(|g| local::sample_guides(g, guide_uv[0], guide_uv[1]))
                     .unwrap_or_default();
                 let masks = if p.masks.on() {
                     p.masks.sum_at(d)

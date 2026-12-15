@@ -7,8 +7,8 @@
 //! `params` (recipe to numbers, dispatched on process version), `demosaic` (bilinear or
 //! gradient-corrected, per process version), `highlights`
 //! (white balance and clipped-highlight reconstruction), `detail` (noise reduction and sharpening), `lens` (distortion,
-//! chromatic aberration and vignetting), `local_adjust`
-//! (Texture, Clarity, Dehaze), `masks` (local adjustments), `profile` (camera color profile:
+//! chromatic aberration and vignetting), `local_tone` (local Highlights and Shadows, process
+//! version 5), `local_adjust` (Texture, Clarity, Dehaze), `masks` (local adjustments), `profile` (camera color profile:
 //! lookup table before exposure, base curve after `tone`), `tone`, `color_adjust`, `geometry` (crop, straighten and the
 //! zoomed window), `view` (preview-only options: window, clipping overlay), `white_balance` (presets and
 //! the eyedropper), and `pixel` (the chain for one pixel and the full CPU render).
@@ -20,6 +20,7 @@ pub mod geometry;
 mod highlights;
 mod lens;
 mod local_adjust;
+mod local_tone;
 mod masks;
 mod params;
 mod pixel;
@@ -36,6 +37,8 @@ pub use detail::{DetailParams, apply_detail};
 pub(crate) use lens::lens_map;
 pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;
+pub use local_tone::apply_local_tone;
+pub(crate) use local_tone::tone_for_histogram;
 pub use masks::{MaskParams, MaskSum, apply_masks, mask_weight};
 pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_view};
@@ -45,7 +48,7 @@ pub use profile::{
     apply_profile_table, calibration_weight, find_dcp, hsv_to_rgb, rgb_to_hsv,
 };
 pub(crate) use tone::TONE_GAMMA;
-pub use tone::{tone, tone_v1, tone_v2};
+pub use tone::{tone, tone_v1, tone_v2, tone_v5};
 pub use view::{SHADOW_CLIP_LEVEL, ViewOptions, clip_overlay, highlight_clip_level};
 pub use white_balance::{
     EYEDROPPER_HALF, WbPreset, neutral_temp_tint, picture_to_source, sample_block, sample_rect,

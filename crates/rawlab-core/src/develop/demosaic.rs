@@ -1,5 +1,5 @@
 //! Demosaic of sensor data into camera RGB, matching the GPU's half-float base image:
-//! bilinear (process versions 1 to 3) or gradient-corrected (version 4).
+//! bilinear (process versions 1 to 3) or gradient-corrected (version 4 on).
 
 use rayon::prelude::*;
 
@@ -23,7 +23,7 @@ impl Demosaic {
     pub const fn for_process(v: ProcessVersion) -> Self {
         match v {
             ProcessVersion::V1 | ProcessVersion::V2 | ProcessVersion::V3 => Self::Bilinear,
-            ProcessVersion::V4 => Self::GradientCorrected,
+            ProcessVersion::V4 | ProcessVersion::V5 => Self::GradientCorrected,
         }
     }
 

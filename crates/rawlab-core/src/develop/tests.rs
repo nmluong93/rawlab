@@ -356,6 +356,7 @@ fn clarity_and_texture_scale_local_detail() {
         clarity_base: lp - 0.5,
         texture_base: lp - 0.5,
         haze: 0.0,
+        ..Default::default()
     };
     let base = develop_pixel_local(cam, ls, &params(EditRecipe::default()));
     let more = |r: EditRecipe| develop_pixel_local(cam, ls, &params(r))[1];
@@ -382,6 +383,7 @@ fn clarity_and_texture_scale_local_detail() {
         clarity_base: lp,
         texture_base: lp,
         haze: 0.0,
+        ..Default::default()
     };
     let c = develop_pixel_local(
         cam,
@@ -402,6 +404,7 @@ fn dehaze_removes_and_adds_haze() {
         clarity_base: 0.0,
         texture_base: 0.0,
         haze: 0.45,
+        ..Default::default()
     };
     let p0 = params(EditRecipe::default());
     let rgb = [0.5, 0.55, 0.6];
@@ -453,6 +456,7 @@ fn local_controls_off_render_like_before() {
         clarity_base: -3.0,
         texture_base: 1.0,
         haze: 0.9,
+        ..Default::default()
     };
     assert_eq!(
         develop_pixel_local([0.2, 0.3, 0.4], ls, &p),
@@ -542,4 +546,18 @@ fn zoom_window_is_a_full_resolution_part() {
     assert_eq!((part.width, part.height), (20, 10));
     let full = render_cpu(&frame, &EditRecipe::default());
     assert_eq!(&part.pixels[..3], &full.pixels[20 * 3..20 * 3 + 3]);
+}
+
+#[test]
+fn version_5_tone_leaves_highlights_and_shadows_to_the_local_stage() {
+    let p = |h: f32, s: f32| DevelopParams {
+        highlights: h,
+        shadows: s,
+        ..params(EditRecipe::default())
+    };
+    for v in [0.1, 0.3, 0.6, 0.8] {
+        assert_eq!(tone_v5(v, &p(-1.0, 1.0)), tone_v5(v, &p(0.0, 0.0)));
+        assert_eq!(tone_v5(v, &p(0.0, 0.0)), tone_v2(v, &p(0.0, 0.0)));
+    }
+    assert_ne!(tone_v2(0.8, &p(-1.0, 0.0)), tone_v2(0.8, &p(0.0, 0.0)));
 }

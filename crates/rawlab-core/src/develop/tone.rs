@@ -23,6 +23,7 @@ pub fn tone(v: f32, p: &DevelopParams) -> f32 {
     match p.process {
         ProcessVersion::V1 => tone_v1(v, p),
         ProcessVersion::V2 | ProcessVersion::V3 | ProcessVersion::V4 => tone_v2(v, p),
+        ProcessVersion::V5 => tone_v5(v, p),
     }
 }
 
@@ -49,9 +50,27 @@ pub fn tone_v1(v: f32, p: &DevelopParams) -> f32 {
 /// a matte grey. Whites is stronger, and the shoulder reaches pure white at a finite input,
 /// so Whites (or Exposure) can clip on purpose; version 1 only approached white.
 pub fn tone_v2(v: f32, p: &DevelopParams) -> f32 {
+    tone_v2_rest(shadows_highlights(v, p.shadows, p.highlights), p)
+}
+
+/// Process version 5: version 2 without Shadows and Highlights, which the local stage
+/// (`develop::local_tone`) applies before this.
+pub fn tone_v5(v: f32, p: &DevelopParams) -> f32 {
+    tone_v2_rest(v, p)
+}
+
+/// The Shadows and Highlights bells of versions 1 to 4 on perceptual luminance `v`. Version 5
+/// applies the same bells to the local brightness instead of the pixel.
+pub(crate) fn shadows_highlights(v: f32, shadows: f32, highlights: f32) -> f32 {
     let mut v = v;
-    v += p.shadows * 0.25 * bell(v, 0.25, 0.22);
-    v += p.highlights * 0.25 * bell(v, 0.75, 0.22);
+    v += shadows * 0.25 * bell(v, 0.25, 0.22);
+    v += highlights * 0.25 * bell(v, 0.75, 0.22);
+    v
+}
+
+/// Version 2 after Shadows and Highlights: Blacks, Whites, Contrast and the shoulder.
+fn tone_v2_rest(v: f32, p: &DevelopParams) -> f32 {
+    let mut v = v;
     // The weight falls from 1 at black to 0 at the reach, slowly enough (slope at most 1.5 /
     // reach) that the result keeps rising with the input for every slider value.
     v += p.blacks * BLACKS_V2_AMOUNT * (1.0 - smoothstep(0.0, BLACKS_V2_REACH, v));

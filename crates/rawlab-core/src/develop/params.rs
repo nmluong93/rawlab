@@ -47,7 +47,8 @@ pub struct DevelopParams {
     pub texture: f32,
     pub clarity: f32,
     pub dehaze: f32,
-    /// True when Texture, Clarity or Dehaze is set, so the guides are read.
+    /// True when Texture, Clarity or Dehaze is set, or (from process version 5) Highlights or
+    /// Shadows, so the guides are read.
     pub local_on: bool,
     /// True when any color mixer, vibrance or saturation value is set. When false the Oklab
     /// stage is skipped, so photos without these edits render exactly as before.
@@ -69,11 +70,14 @@ impl DevelopParams {
     pub fn resolve(frame: &RawFrame, recipe: &EditRecipe) -> Self {
         match recipe.process() {
             // V2 changes only the tone function (`tone::tone`), V3 the white balance of clipped
-            // highlights (`highlights`) and V4 the demosaic (`Demosaic::for_process`, applied
-            // once per photo); the numbers they read are resolved the same way.
-            v @ (ProcessVersion::V1 | ProcessVersion::V2 | ProcessVersion::V3 | ProcessVersion::V4) => {
-                Self::resolve_with(frame, recipe, v)
-            }
+            // highlights (`highlights`), V4 the demosaic (`Demosaic::for_process`, applied
+            // once per photo) and V5 moves Highlights and Shadows into the local stage
+            // (`local_tone`); the numbers they read are resolved the same way.
+            v @ (ProcessVersion::V1
+            | ProcessVersion::V2
+            | ProcessVersion::V3
+            | ProcessVersion::V4
+            | ProcessVersion::V5) => Self::resolve_with(frame, recipe, v),
         }
     }
 
@@ -118,7 +122,10 @@ impl DevelopParams {
             texture: r.texture / 100.0 * TEXTURE_STRENGTH,
             clarity: r.clarity / 100.0 * CLARITY_STRENGTH,
             dehaze: r.dehaze / 100.0,
-            local_on: r.texture != 0.0 || r.clarity != 0.0 || r.dehaze != 0.0,
+            local_on: r.texture != 0.0
+                || r.clarity != 0.0
+                || r.dehaze != 0.0
+                || (process.local_highlights_shadows() && (r.highlights != 0.0 || r.shadows != 0.0)),
             vibrance: r.vibrance / 100.0,
             saturation: r.saturation / 100.0,
             color_on: r.vibrance != 0.0

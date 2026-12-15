@@ -150,17 +150,17 @@ fn old_photos_offer_the_process_version_update() {
     };
     let mut h = develop(Some(EditorState::new(5200.0, 4.0).with_recipe_for_test(old)));
     h.run();
-    h.get_by_label("Update to process version 4").click();
+    h.get_by_label("Update to process version 5").click();
     h.run();
     assert!(!editor(&h).has_old_process());
-    assert!(h.query_by_label("Update to process version 4").is_none());
+    assert!(h.query_by_label("Update to process version 5").is_none());
 }
 
 #[test]
 fn current_photos_show_no_process_version_update() {
     let mut h = photo();
     h.run();
-    assert!(h.query_by_label("Update to process version 4").is_none());
+    assert!(h.query_by_label("Update to process version 5").is_none());
 }
 
 #[test]
@@ -194,6 +194,18 @@ fn hovering_a_presence_slider_with_guides_asks_for_them() {
     h.run();
     assert!(!h.state().response.prepare_guides);
     h.get_all_by_role_and_label(Role::Slider, "Clarity")
+        .next()
+        .expect("slider")
+        .hover();
+    h.run();
+    assert!(h.state().response.prepare_guides);
+}
+
+#[test]
+fn hovering_shadows_asks_for_guides_from_process_version_5() {
+    let mut h = photo();
+    h.run();
+    h.get_all_by_role_and_label(Role::Slider, "Shadows")
         .next()
         .expect("slider")
         .hover();

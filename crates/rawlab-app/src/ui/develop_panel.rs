@@ -198,7 +198,9 @@ pub fn develop_panel(
                         }
                     });
                 }
-                response.auto = response.auto.or(slider_row(ui, st, s).auto);
+                let row = slider_row(ui, st, s);
+                response.prepare_guides |= row.hovered && s.needs_guides(st.recipe().process());
+                response.auto = response.auto.or(row.auto);
             }
         });
     egui::CollapsingHeader::new("Presence")
@@ -209,7 +211,7 @@ pub fn develop_panel(
             }
             for s in Slider::PRESENCE {
                 let row = slider_row(ui, st, s);
-                response.prepare_guides |= row.hovered && s.needs_guides();
+                response.prepare_guides |= row.hovered && s.needs_guides(st.recipe().process());
                 response.auto = response.auto.or(row.auto);
             }
         });

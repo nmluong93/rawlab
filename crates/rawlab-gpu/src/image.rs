@@ -119,6 +119,7 @@ impl DevelopBinding {
         let base_view = base.create_view(&Default::default());
         let clarity_view = guides.clarity.create_view(&Default::default());
         let texture_view = guides.texture.create_view(&Default::default());
+        let tone_view = guides.tone.create_view(&Default::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("develop"),
             layout: &pipelines.develop.get_bind_group_layout(0),
@@ -150,6 +151,10 @@ impl DevelopBinding {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: profile.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&tone_view),
                 },
             ],
         });
@@ -320,11 +325,10 @@ impl GpuImage {
     /// GPU memory held by this image, in bytes (half-float RGBA plus mips).
     pub fn gpu_bytes(&self) -> u64 {
         let size = |t: &wgpu::Texture, bytes: u64| t.width() as u64 * t.height() as u64 * bytes;
-        // Base with its mip chain (a third more), then the two guides once they are built.
-        let guides = self
-            .local
-            .get()
-            .map_or(0, |l| size(&l.guides.clarity, 8) + size(&l.guides.texture, 4));
+        // Base with its mip chain (a third more), then the guides once they are built.
+        let guides = self.local.get().map_or(0, |l| {
+            size(&l.guides.clarity, 8) + size(&l.guides.texture, 4) + size(&l.guides.tone, 4)
+        });
         size(&self.base, 8) * 4 / 3 + guides
     }
 }

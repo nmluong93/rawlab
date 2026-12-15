@@ -69,7 +69,8 @@ fn process_version_numbers_round_trip() {
     assert_eq!(ProcessVersion::from_number(2), Some(ProcessVersion::V2));
     assert_eq!(ProcessVersion::from_number(3), Some(ProcessVersion::V3));
     assert_eq!(ProcessVersion::from_number(4), Some(ProcessVersion::V4));
-    assert_eq!(ProcessVersion::CURRENT, ProcessVersion::V4);
+    assert_eq!(ProcessVersion::from_number(5), Some(ProcessVersion::V5));
+    assert_eq!(ProcessVersion::CURRENT, ProcessVersion::V5);
     // A stored version 1 recipe stays version 1.
     let old = EditRecipe::from_json(r#"{"process_version": 1, "blacks": -40}"#).unwrap();
     assert_eq!(old.process(), ProcessVersion::V1);

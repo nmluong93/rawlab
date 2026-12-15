@@ -210,7 +210,19 @@ pub(crate) struct BlurUniform {
     pub(crate) weights: [[f32; 4]; 16],
 }
 
+/// Parameters of the bilateral tone guide blur pass (`shaders/guide_bilateral.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct BilateralUniform {
+    pub(crate) info: [i32; 4],
+    pub(crate) range: [f32; 4],
+    pub(crate) weights: [[f32; 4]; 16],
+}
+
 /// `struct ExtractParams` in `shaders/guide_extract.wgsl`: info, wb (2 rows).
 const _: () = assert!(std::mem::size_of::<ExtractUniform>() == 16 * 2);
 /// `struct BlurParams` in `shaders/guide_blur.wgsl`: info, 16 rows of weights (17 rows).
 const _: () = assert!(std::mem::size_of::<BlurUniform>() == 16 * 17);
+/// `struct BilateralParams` in `shaders/guide_bilateral.wgsl`: info, range, 16 rows of weights
+/// (18 rows).
+const _: () = assert!(std::mem::size_of::<BilateralUniform>() == 16 * 18);

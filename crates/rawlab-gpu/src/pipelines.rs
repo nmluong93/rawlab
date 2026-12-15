@@ -81,8 +81,9 @@ pub(crate) struct Pipelines {
     pub(crate) extract_texture: wgpu::RenderPipeline,
     pub(crate) blur_clarity: wgpu::RenderPipeline,
     pub(crate) blur_texture: wgpu::RenderPipeline,
+    pub(crate) blur_tone: wgpu::RenderPipeline,
     /// 1x1 stand-ins bound while a photo's guides are not built yet. The develop shader only
-    /// reads the guides when Texture, Clarity or Dehaze is set, so their contents never matter.
+    /// reads the guides when the local stage is on, so their contents never matter.
     pub(crate) placeholder_guides: Guides,
     /// Preview submissions the GPU may not have finished yet, oldest first. See
     /// [`MAX_PREVIEWS_IN_FLIGHT`].
@@ -115,6 +116,11 @@ impl Pipelines {
             include_str!("shaders/guide_extract.wgsl"),
         );
         let blur = shader(device, "guide blur", include_str!("shaders/guide_blur.wgsl"));
+        let bilateral = shader(
+            device,
+            "guide bilateral",
+            include_str!("shaders/guide_bilateral.wgsl"),
+        );
         let sampler = |label, mip| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some(label),
@@ -136,9 +142,11 @@ impl Pipelines {
             extract_texture: fullscreen_pipeline(device, "extract texture", &extract, TEXTURE_GUIDE_FORMAT),
             blur_clarity: fullscreen_pipeline(device, "blur clarity", &blur, CLARITY_GUIDE_FORMAT),
             blur_texture: fullscreen_pipeline(device, "blur texture", &blur, TEXTURE_GUIDE_FORMAT),
+            blur_tone: fullscreen_pipeline(device, "blur tone", &bilateral, TEXTURE_GUIDE_FORMAT),
             placeholder_guides: Guides {
                 clarity: guide_texture(device, "placeholder clarity guide", (1, 1), CLARITY_GUIDE_FORMAT),
                 texture: guide_texture(device, "placeholder texture guide", (1, 1), TEXTURE_GUIDE_FORMAT),
+                tone: guide_texture(device, "placeholder tone guide", (1, 1), TEXTURE_GUIDE_FORMAT),
             },
             previews_in_flight: Default::default(),
         }
