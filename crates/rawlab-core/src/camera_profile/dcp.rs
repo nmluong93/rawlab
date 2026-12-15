@@ -127,7 +127,19 @@ pub fn read_dcp(bytes: &[u8]) -> Result<Dcp, DcpError> {
         .find(tag::TONE_CURVE)
         .and_then(|e| t.numbers(&e))
         .filter(|v| v.len() >= 4)
-        .map(|v| v.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect());
+        .map(|v| {
+            // Sorted by input, so a lookup can search it; non-finite points are dropped.
+            let mut pts: Vec<(f32, f32)> = v
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| (p[0], p[1]))
+                .filter(|p| p.0.is_finite() && p.1.is_finite())
+                .collect();
+            pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            pts
+        })
+        .filter(|pts| pts.len() >= 2);
     Ok(Dcp {
         name,
         camera,
@@ -428,6 +440,21 @@ mod tests {
         huge.retain(|f| f.0 != tag::HUE_SAT_DIMS);
         huge.push((tag::HUE_SAT_DIMS, Value::Long(vec![360, 100, 1])));
         assert!(matches!(read_dcp(&dcp(&huge, false)), Err(DcpError::TooLarge)));
+    }
+
+    #[test]
+    fn tone_curve_points_are_sorted_and_cleaned() {
+        let mut f = fields(6, 3, 1);
+        f.retain(|f| f.0 != tag::TONE_CURVE);
+        f.push((
+            tag::TONE_CURVE,
+            Value::Float(vec![1.0, 1.0, 0.0, 0.0, f32::NAN, 0.3, 0.5, 0.6]),
+        ));
+        let p = read_dcp(&dcp(&f, false)).unwrap();
+        assert_eq!(
+            p.tone_curve.as_deref(),
+            Some(&[(0.0, 0.0), (0.5, 0.6), (1.0, 1.0)][..])
+        );
     }
 
     #[test]
