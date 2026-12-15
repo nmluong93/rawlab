@@ -6,7 +6,7 @@ use std::time::Instant;
 use rawlab_core::DevelopParams;
 
 use super::RawlabApp;
-use crate::state::{ViewLayout, ViewState, Zoom, before_recipe, canvas_recipe, picture_point};
+use crate::state::{ViewLayout, ViewState, Zoom, before_recipe, canvas_recipe, fit_inside, picture_point};
 
 /// Everything a preview render depends on; the preview is redrawn only when it changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,6 +20,9 @@ pub(super) struct PreviewKey {
 
 impl RawlabApp {
     pub(super) fn photo_view(&mut self, ui: &mut egui::Ui) {
+        if self.loading_view(ui) {
+            return;
+        }
         let Some(photo) = &self.photo else {
             ui.centered_and_justified(|ui| ui.label("Open a photo from the Library"));
             return;
@@ -110,6 +113,37 @@ impl RawlabApp {
             return;
         }
         self.zoom_and_pan(&response, rect, &layout, ppp);
+    }
+
+    /// While a photo decodes, show its Library thumbnail enlarged, so moving to a photo shows
+    /// it at once. Returns false when there is nothing to show (not opening, or no thumbnail).
+    fn loading_view(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(id) = self.opening_id.filter(|_| self.opening.is_some()) else {
+            return false;
+        };
+        let Some(texture) = self.thumbs.get(id) else {
+            return false;
+        };
+        let area = ui.available_rect_before_wrap();
+        let size = texture.resolution_vec2();
+        let (w, h) = fit_inside((size.x, size.y), (area.width(), area.height()));
+        let rect = egui::Rect::from_center_size(area.center(), egui::vec2(w, h));
+        let response = ui.allocate_rect(area, egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Photo loading"));
+        ui.painter().image(
+            texture.id(),
+            rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+        ui.painter().text(
+            rect.left_bottom() + egui::vec2(8.0, -8.0),
+            egui::Align2::LEFT_BOTTOM,
+            "Loading...",
+            egui::FontId::proportional(13.0),
+            egui::Color32::WHITE,
+        );
+        true
     }
 
     fn render_preview(&mut self, params: &DevelopParams, layout: &ViewLayout) {

@@ -74,7 +74,7 @@ crates/
                   (background work), state/ (testable logic: slider, editor, auto, history,
                   view, crop_edit, mask_edit, curve_edit, export_dialog, batch_export, files,
                   library, library_filter, settings_copy, shortcuts, white_balance,
-                  pending_saves, thumb_cache, settings, gate, card_import),
+                  pending_saves, prefetch, thumb_cache, settings, gate, card_import),
                   ui/ (panels and widgets)
 ```
 

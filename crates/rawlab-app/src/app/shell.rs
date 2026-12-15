@@ -28,6 +28,14 @@ pub struct RawlabApp {
     pub(super) renderer: Arc<egui::mutex::RwLock<egui_wgpu::Renderer>>,
     pub(super) module: Module,
     pub(super) photo: Option<Photo>,
+    /// Photos decoded ahead (the neighbours of the open photo), so moving to one is instant.
+    pub(super) prefetch: crate::state::Prefetch<crate::jobs::Decoded>,
+    /// A photo asked for while it was still being decoded ahead: opened when that finishes.
+    pub(super) open_when_prefetched: Option<crate::jobs::OpenRequest>,
+    /// The catalog photo being decoded for Develop; its Library thumbnail stands in meanwhile.
+    pub(super) opening_id: Option<rawlab_core::PhotoId>,
+    /// Counts requests to open a photo; a decode finishing for an older one is dropped.
+    pub(super) open_requests: u64,
     pub(super) preview: Option<wgpu::Texture>,
     pub(super) preview_id: Option<egui::TextureId>,
     /// What the preview was last rendered for.
@@ -138,6 +146,10 @@ impl RawlabApp {
             last_render: Arc::new(Mutex::new(None)),
             jobs: Jobs::new(),
             opening: None,
+            prefetch: Default::default(),
+            open_when_prefetched: None,
+            opening_id: None,
+            open_requests: 0,
             exporting: None,
             importing: None,
             auto_running: false,
@@ -186,10 +198,10 @@ impl RawlabApp {
         let finished: Vec<Job> = self.jobs.finished().collect();
         for job in finished {
             match job {
-                Job::Decoded(request, result) => {
-                    self.opening = None;
-                    self.photo_decoded(request, result, ctx);
+                Job::Decoded(request_number, request, result) => {
+                    self.decode_finished(request_number, request, result, ctx);
                 }
+                Job::Prefetched(path, result) => self.prefetched(path, result, ctx),
                 Job::Exported(name, result) => self.export_finished(name, result, ctx),
                 Job::Imported { open_first, result } => {
                     self.importing = None;

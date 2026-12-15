@@ -1,7 +1,7 @@
 //! The Develop module's photo: decoding it, the preview, and the thumbnail that shows its
 //! edits in the Library.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use rawlab_core::{AnalysisProxy, DevelopParams, PhotoId, RawFrame, as_shot_temp_
 use rawlab_gpu::{Engine, GpuImage};
 
 use super::{RawlabApp, file_name};
-use crate::jobs::{Job, OpenRequest};
+use crate::jobs::{Decoded, Job, OpenRequest};
 use crate::state::{Autosave, EditorState, Module};
 
 /// The photo open in Develop.
@@ -49,6 +49,17 @@ impl Photo {
     }
 }
 
+/// Decode a RAW file and build its Auto analysis proxy while the sensor data is in memory.
+fn decode(path: &Path) -> Result<Decoded, String> {
+    let t = Instant::now();
+    rawlab_core::decode_file(path)
+        .map(|f| {
+            let proxy = Arc::new(AnalysisProxy::from_frame(&f));
+            (Box::new(f), proxy, t.elapsed())
+        })
+        .map_err(|e| e.to_string())
+}
+
 /// Render the developed photo at thumbnail size and encode it for the catalog.
 fn render_thumbnail(engine: &Engine, image: &GpuImage, params: &DevelopParams) -> Result<Vec<u8>, String> {
     let size = thumbnail_size(params.output_size, THUMBNAIL_SIDE);
@@ -59,28 +70,89 @@ fn render_thumbnail(engine: &Engine, image: &GpuImage, params: &DevelopParams) -
 }
 
 impl RawlabApp {
-    /// Decode a photo in the background and show it in Develop when it is ready.
+    /// Show a photo in Develop: at once when it was decoded ahead, otherwise once it is
+    /// decoded in the background.
     pub(super) fn open(&mut self, request: OpenRequest, ctx: &egui::Context) {
+        // A newer request replaces one still waiting for its prefetch or its decode.
+        self.open_when_prefetched = None;
+        self.open_requests += 1;
+        if let Some(decoded) = self.prefetch.take(&request.path) {
+            self.opening = None;
+            self.photo_decoded(Box::new(request), Ok(decoded), ctx);
+            return;
+        }
         self.opening = Some(format!("Opening {}...", file_name(&request.path)));
+        self.opening_id = request.id;
+        if self.prefetch.is_running(&request.path) {
+            // Already being decoded ahead: open it when that finishes instead of decoding twice.
+            self.open_when_prefetched = Some(request);
+            return;
+        }
+        let number = self.open_requests;
         self.jobs.spawn(ctx, move || {
-            let t = Instant::now();
-            let result = rawlab_core::decode_file(&request.path)
-                .map(|f| {
-                    // Built here, while the sensor data is still in memory.
-                    let proxy = Arc::new(AnalysisProxy::from_frame(&f));
-                    (Box::new(f), proxy, t.elapsed())
-                })
-                .map_err(|e| e.to_string());
-            Job::Decoded(Box::new(request), result)
+            let result = decode(&request.path);
+            Job::Decoded(number, Box::new(request), result)
         });
+    }
+
+    /// A decode started by [`Self::open`] finished. Shown only if no photo was asked for
+    /// since: otherwise a slow decode would replace the photo the user moved on to.
+    pub(super) fn decode_finished(
+        &mut self,
+        request_number: u64,
+        request: Box<OpenRequest>,
+        result: Result<Decoded, String>,
+        ctx: &egui::Context,
+    ) {
+        if request_number != self.open_requests {
+            return;
+        }
+        self.opening = None;
+        self.photo_decoded(request, result, ctx);
+    }
+
+    /// A photo decoded ahead is ready: open it if it was asked for meanwhile, otherwise keep it.
+    pub(super) fn prefetched(&mut self, path: PathBuf, result: Result<Decoded, String>, ctx: &egui::Context) {
+        let waiting = self.open_when_prefetched.take_if(|r| r.path == path);
+        match (waiting, result) {
+            (Some(request), result) => {
+                self.prefetch.dropped(&path);
+                self.opening = None;
+                self.photo_decoded(Box::new(request), result, ctx);
+            }
+            (None, Ok(decoded)) => self.prefetch.finished(&path, decoded),
+            (None, Err(e)) => {
+                log::warn!("decoding {} ahead failed: {e}", path.display());
+                self.prefetch.dropped(&path);
+            }
+        }
+    }
+
+    /// Decode the photos next to `id` in the Library order, so moving to them is instant.
+    fn prefetch_neighbours(&mut self, id: Option<PhotoId>, ctx: &egui::Context) {
+        let Some(id) = id else { return };
+        let paths: Vec<PathBuf> = [1, -1]
+            .into_iter()
+            .filter_map(|step| self.library.neighbor(Some(id), step))
+            .filter(|&n| n != id)
+            .filter_map(|n| self.library.photo(n))
+            .map(|p| p.path.clone())
+            .collect();
+        for path in self.prefetch.want(paths) {
+            self.jobs.spawn(ctx, move || {
+                let result = decode(&path);
+                Job::Prefetched(path, result)
+            });
+        }
     }
 
     pub(super) fn photo_decoded(
         &mut self,
         request: Box<OpenRequest>,
-        result: Result<(Box<RawFrame>, Arc<AnalysisProxy>, Duration), String>,
+        result: Result<Decoded, String>,
         ctx: &egui::Context,
     ) {
+        self.opening_id = None;
         let name = file_name(&request.path);
         if !self.library.can_show(request.id) {
             self.status = format!("{name} was removed from the catalog while it was opening.");
@@ -116,6 +188,7 @@ impl RawlabApp {
             .id
             .and_then(|id| self.library.photo(id))
             .is_some_and(|p| p.has_thumbnail);
+        let request_id = request.id;
         self.photo = Some(Photo {
             path: request.path,
             id: request.id,
@@ -136,6 +209,7 @@ impl RawlabApp {
         self.panel.photo_changed();
         self.view.photo_changed();
         self.module = Module::Develop;
+        self.prefetch_neighbours(request_id, ctx);
     }
 
     /// Save the open photo's edits now and bring its catalog thumbnail up to date: in the

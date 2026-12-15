@@ -198,6 +198,16 @@ fn clamp_centre(c: (f32, f32), frac: (f32, f32)) -> (f32, f32) {
     (axis(c.0, frac.0), axis(c.1, frac.1))
 }
 
+/// Size of `content` scaled to fit inside `area`, keeping its aspect ratio (enlarging too):
+/// how the Library thumbnail stands in for a photo while it decodes.
+pub fn fit_inside(content: (f32, f32), area: (f32, f32)) -> (f32, f32) {
+    if content.0 <= 0.0 || content.1 <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let s = (area.0 / content.0).min(area.1 / content.1).max(0.0);
+    (content.0 * s, content.1 * s)
+}
+
 /// The recipe shown for Before: no edits, but the same crop so the view does not jump.
 pub fn before_recipe(r: &EditRecipe) -> EditRecipe {
     EditRecipe {
@@ -212,6 +222,13 @@ mod tests {
     use super::*;
 
     const IMG: (u32, u32) = (6000, 4000);
+
+    #[test]
+    fn fit_inside_keeps_the_aspect_ratio() {
+        assert_eq!(fit_inside((320.0, 213.0), (1000.0, 800.0)), (1000.0, 665.625));
+        assert_eq!(fit_inside((213.0, 320.0), (1000.0, 800.0)), (532.5, 800.0));
+        assert_eq!(fit_inside((0.0, 10.0), (100.0, 100.0)), (0.0, 0.0));
+    }
 
     #[test]
     fn fit_shows_the_whole_picture() {

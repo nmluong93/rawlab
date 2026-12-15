@@ -236,6 +236,8 @@ impl RawlabApp {
         }
         self.queued_imports.clear();
         self.photo = None;
+        self.prefetch.clear();
+        self.open_when_prefetched = None;
         self.module = Module::Library;
         self.catalog = None;
         self.lock.lock = None;

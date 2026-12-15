@@ -135,6 +135,147 @@ fn starts_in_an_empty_library() {
     assert!(h.state().photo.is_none());
 }
 
+fn gray_request(name: &str) -> OpenRequest {
+    OpenRequest {
+        path: PathBuf::from(name),
+        id: None,
+        recipe: EditRecipe::default(),
+        history: None,
+    }
+}
+
+fn gray_decoded() -> crate::jobs::Decoded {
+    let frame = flat_frame(240, 160, [0.18, 0.18, 0.18]);
+    let proxy = std::sync::Arc::new(rawlab_core::AnalysisProxy::from_frame(&frame));
+    (Box::new(frame), proxy, Duration::ZERO)
+}
+
+#[test]
+fn a_photo_decoded_ahead_opens_at_once() {
+    let catalog = TempCatalog::new("prefetched-open");
+    let Some(mut h) = app(&catalog) else { return };
+    let ctx = h.ctx.clone();
+    let path = PathBuf::from("next.ARW");
+    let app = h.state_mut();
+    assert_eq!(app.prefetch.want([path.clone()]), vec![path.clone()]);
+    app.prefetched(path.clone(), Ok(gray_decoded()), &ctx);
+    // Opening it needs no decode job: the photo is in Develop in the same call.
+    app.open(gray_request("next.ARW"), &ctx);
+    assert!(app.opening.is_none());
+    assert_eq!(app.photo.as_ref().map(|p| p.path.clone()), Some(path.clone()));
+    assert_eq!(app.module, Module::Develop);
+    // It was handed over, not kept twice.
+    assert!(app.prefetch.take(&path).is_none());
+    h.run();
+    h.get_by_label("Photo preview");
+}
+
+#[test]
+fn a_photo_asked_for_while_decoding_ahead_opens_when_that_finishes() {
+    let catalog = TempCatalog::new("prefetch-wait");
+    let Some(mut h) = app(&catalog) else { return };
+    let ctx = h.ctx.clone();
+    let path = PathBuf::from("next.ARW");
+    let app = h.state_mut();
+    app.prefetch.want([path.clone()]);
+    app.open(gray_request("next.ARW"), &ctx);
+    // Not decoded twice: it waits for the running decode.
+    assert!(app.photo.is_none() && app.opening.is_some());
+    app.prefetched(path.clone(), Ok(gray_decoded()), &ctx);
+    assert!(app.opening.is_none());
+    assert_eq!(app.photo.as_ref().map(|p| p.path.clone()), Some(path));
+}
+
+#[test]
+fn a_newer_open_replaces_one_waiting_for_its_prefetch() {
+    let catalog = TempCatalog::new("prefetch-replaced");
+    let Some(mut h) = app(&catalog) else { return };
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    app.prefetch
+        .want([PathBuf::from("a.ARW"), PathBuf::from("b.ARW")]);
+    app.open(gray_request("a.ARW"), &ctx);
+    app.open(gray_request("b.ARW"), &ctx);
+    // a finishing first does not open it: b was asked for last. a is kept for later.
+    app.prefetched(PathBuf::from("a.ARW"), Ok(gray_decoded()), &ctx);
+    assert!(app.photo.is_none());
+    app.prefetched(PathBuf::from("b.ARW"), Ok(gray_decoded()), &ctx);
+    assert_eq!(
+        app.photo.as_ref().map(|p| p.path.clone()),
+        Some(PathBuf::from("b.ARW"))
+    );
+}
+
+#[test]
+fn a_slow_decode_does_not_replace_the_photo_moved_on_to() {
+    let catalog = TempCatalog::new("stale-decode");
+    let Some(mut h) = app(&catalog) else { return };
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    // A is not decoded ahead: a decode starts for it.
+    app.open(gray_request("a.ARW"), &ctx);
+    let a_request = app.open_requests;
+    // Meanwhile the user steps to B, which was decoded ahead and opens at once.
+    app.prefetch.want([PathBuf::from("b.ARW")]);
+    app.prefetched(PathBuf::from("b.ARW"), Ok(gray_decoded()), &ctx);
+    app.open(gray_request("b.ARW"), &ctx);
+    // A's decode arrives late and is dropped.
+    app.decode_finished(
+        a_request,
+        Box::new(gray_request("a.ARW")),
+        Ok(gray_decoded()),
+        &ctx,
+    );
+    assert_eq!(
+        app.photo.as_ref().map(|p| p.path.clone()),
+        Some(PathBuf::from("b.ARW"))
+    );
+    // The latest request's own decode is shown.
+    app.open(gray_request("c.ARW"), &ctx);
+    let c_request = app.open_requests;
+    app.decode_finished(
+        c_request,
+        Box::new(gray_request("c.ARW")),
+        Ok(gray_decoded()),
+        &ctx,
+    );
+    assert_eq!(
+        app.photo.as_ref().map(|p| p.path.clone()),
+        Some(PathBuf::from("c.ARW"))
+    );
+    assert!(app.opening.is_none());
+}
+
+#[test]
+fn the_library_thumbnail_stands_in_while_a_photo_decodes() {
+    let catalog = TempCatalog::new("loading-thumb");
+    let Some(mut h) = app(&catalog) else { return };
+    let ctx = h.ctx.clone();
+    let id = rawlab_core::PhotoId(7);
+    let texture = ctx.load_texture(
+        "thumb",
+        egui::ColorImage::filled([32, 21], egui::Color32::GRAY),
+        Default::default(),
+    );
+    let app = h.state_mut();
+    for load in app.thumbs.start_loading(&[id]) {
+        app.thumbs.finish(load, Some(texture.clone()));
+    }
+    app.module = Module::Develop;
+    app.opening = Some("Opening next.ARW...".into());
+    app.opening_id = Some(id);
+    // The status bar spins while opening, so step a few frames instead of settling.
+    h.run_steps(3);
+    h.get_by_label("Photo loading");
+    // Once the photo arrives, the real preview replaces it.
+    let app = h.state_mut();
+    app.opening = None;
+    app.photo_decoded(Box::new(gray_request("next.ARW")), Ok(gray_decoded()), &ctx);
+    h.run();
+    assert!(h.query_by_label("Photo loading").is_none());
+    h.get_by_label("Photo preview");
+}
+
 #[test]
 fn opening_a_photo_shows_it_in_develop() {
     let catalog = TempCatalog::new("open-photo");
