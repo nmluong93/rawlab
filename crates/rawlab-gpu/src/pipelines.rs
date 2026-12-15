@@ -5,7 +5,7 @@ use rawlab_core::{DevelopParams, ViewOptions};
 
 use crate::guides::{CLARITY_GUIDE_FORMAT, Guides, TEXTURE_GUIDE_FORMAT, guide_texture};
 use crate::image::{DevelopBinding, GpuImage};
-use crate::uniforms::DevelopUniform;
+use crate::uniforms::{DevelopUniform, profile_rows};
 use crate::{BASE_FORMAT, OUTPUT_FORMAT};
 
 fn shader(device: &wgpu::Device, label: &str, body: &str) -> wgpu::ShaderModule {
@@ -100,7 +100,15 @@ impl Pipelines {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let demosaic = shader(device, "demosaic", include_str!("shaders/demosaic.wgsl"));
         let downsample = shader(device, "downsample", include_str!("shaders/downsample.wgsl"));
-        let develop = shader(device, "develop", include_str!("shaders/develop.wgsl"));
+        let develop = shader(
+            device,
+            "develop",
+            concat!(
+                include_str!("shaders/develop.wgsl"),
+                "\n",
+                include_str!("shaders/profile.wgsl")
+            ),
+        );
         let extract = shader(
             device,
             "guide extract",
@@ -169,6 +177,9 @@ impl Pipelines {
         if !params.masks.dabs.is_empty() {
             // `MaskParams` keeps at most MAX_DABS, which the buffer holds.
             queue.write_buffer(&binding.dabs, 0, bytemuck::cast_slice(&params.masks.dabs));
+        }
+        if let Some(table) = &params.profile.table {
+            queue.write_buffer(&binding.profile, 0, bytemuck::cast_slice(&profile_rows(table)));
         }
         self.encode_pass(&mut encoder, binding, target);
         let mut in_flight = self.previews_in_flight.lock().unwrap_or_else(|e| e.into_inner());

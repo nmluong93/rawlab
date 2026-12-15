@@ -2,6 +2,7 @@
 //!
 //! - `version`: process versions (which develop math a recipe asks for).
 //! - `panels`: white balance, tone curve, color mixer and lens corrections.
+//! - `profile`: the camera color profile.
 //! - `crop`: crop rectangle and straighten angle.
 //! - `detail`: sharpening and noise reduction.
 //! - `masks`: local adjustments (linear, radial, brush) and their settings.
@@ -14,6 +15,7 @@ mod edit;
 mod groups;
 mod masks;
 mod panels;
+mod profile;
 mod version;
 
 pub use crop::{Crop, MIN_CROP_SIDE};
@@ -22,6 +24,7 @@ pub use edit::{EditRecipe, RecipeError, limits};
 pub use groups::{SettingGroup, copy_settings};
 pub use masks::{Dab, LocalAmounts, MAX_DABS, MAX_MASKS, Mask, MaskShape, clamp_masks, mask_limits};
 pub use panels::{CurvePoint, HSL_BANDS, HslBand, LensCorrection, ProfileLens, ToneCurve, WhiteBalance};
+pub use profile::Profile;
 pub use version::{CURRENT_PROCESS_VERSION, ProcessVersion};
 
 /// `v` clamped to `range`, or `neutral` when `v` is NaN or infinite (`f32::clamp` would pass

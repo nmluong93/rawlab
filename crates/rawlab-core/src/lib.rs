@@ -27,6 +27,6 @@ pub use histogram::Histogram;
 pub use history::{EditHistory, HistoryStep};
 pub use lens::{LensProfile, PhotoLens, ProfileSource};
 pub use recipe::{
-    Crop, CurvePoint, EditRecipe, HslBand, LensCorrection, NoiseReduction, ProcessVersion, ProfileLens,
-    RecipeError, SettingGroup, Sharpening, ToneCurve, WhiteBalance, copy_settings,
+    Crop, CurvePoint, EditRecipe, HslBand, LensCorrection, NoiseReduction, ProcessVersion, Profile,
+    ProfileLens, RecipeError, SettingGroup, Sharpening, ToneCurve, WhiteBalance, copy_settings,
 };

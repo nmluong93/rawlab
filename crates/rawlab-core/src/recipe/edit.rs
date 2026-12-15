@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::masks::{Mask, clamp_masks};
 use super::{
     CURRENT_PROCESS_VERSION, Crop, CurvePoint, HslBand, LensCorrection, NoiseReduction, ProcessVersion,
-    Sharpening, ToneCurve, WhiteBalance, clamp_or,
+    Profile, Sharpening, ToneCurve, WhiteBalance, clamp_or,
 };
 
 /// All Develop settings for one photo. Ranges match the familiar Lightroom sliders so
@@ -14,6 +14,9 @@ use super::{
 #[serde(default)]
 pub struct EditRecipe {
     pub process_version: u32,
+    /// Camera color profile. A stored recipe from before profiles reads as the camera matrix.
+    #[serde(default = "Profile::legacy")]
+    pub profile: Profile,
     pub white_balance: WhiteBalance,
     /// Exposure in stops, -5..+5.
     pub exposure: f32,
@@ -52,6 +55,7 @@ impl Default for EditRecipe {
     fn default() -> Self {
         Self {
             process_version: CURRENT_PROCESS_VERSION,
+            profile: Profile::default(),
             white_balance: WhiteBalance::AsShot,
             exposure: 0.0,
             contrast: 0.0,
@@ -113,6 +117,7 @@ impl EditRecipe {
         let d = ToneCurve::default();
         Self {
             process_version: self.process_version,
+            profile: self.profile.clone(),
             white_balance: match self.white_balance {
                 WhiteBalance::AsShot => WhiteBalance::AsShot,
                 // A non-finite custom white balance has no sensible value: use the camera's.

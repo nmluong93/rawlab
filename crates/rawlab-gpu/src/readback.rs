@@ -3,6 +3,7 @@
 use crate::GpuError;
 use crate::image::{DevelopBinding, GpuImage};
 use crate::pipelines::{Pipelines, create_output_texture};
+use crate::uniforms::profile_rows;
 use rawlab_core::{DevelopParams, ViewOptions};
 
 impl Pipelines {
@@ -64,8 +65,21 @@ impl Pipelines {
         // export rendered next to concurrent previews once came back completely wrong.
         let uniform = Self::develop_uniform(image, params, &ViewOptions::default(), &target);
         let guides = image.guides_for(device, queue, self, params);
-        let binding =
-            DevelopBinding::with_contents(device, self, &image.base, guides, &uniform, &params.masks.dabs);
+        let profile = params
+            .profile
+            .table
+            .as_deref()
+            .map(profile_rows)
+            .unwrap_or_default();
+        let binding = DevelopBinding::with_contents(
+            device,
+            self,
+            &image.base,
+            guides,
+            &uniform,
+            &params.masks.dabs,
+            &profile,
+        );
         self.encode_pass(&mut encoder, &binding, &target);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),

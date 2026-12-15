@@ -119,6 +119,23 @@ fn slider_widget_snaps_are_not_edits() {
 }
 
 #[test]
+fn picking_a_profile_is_one_undoable_step() {
+    let mut s = state();
+    s.set_profile(rawlab_core::Profile::CameraMatrix);
+    assert_eq!(s.recipe().profile, rawlab_core::Profile::CameraMatrix);
+    assert_eq!(
+        s.history().steps().last().map(|st| st.label.as_str()),
+        Some("Profile: Camera Matrix")
+    );
+    let steps = s.history().steps().len();
+    // Picking the profile already in use records nothing.
+    s.set_profile(rawlab_core::Profile::CameraMatrix);
+    assert_eq!(s.history().steps().len(), steps);
+    s.undo();
+    assert_eq!(s.recipe().profile, rawlab_core::Profile::Standard);
+}
+
+#[test]
 fn old_process_version_updates_in_one_undoable_step() {
     let old = EditRecipe {
         process_version: 1,

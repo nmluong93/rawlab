@@ -9,6 +9,8 @@ use super::EditRecipe;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingGroup {
+    /// The camera color profile.
+    Profile,
     WhiteBalance,
     /// Exposure, Contrast, Highlights, Shadows, Whites, Blacks.
     Tone,
@@ -26,7 +28,8 @@ pub enum SettingGroup {
 }
 
 impl SettingGroup {
-    pub const ALL: [SettingGroup; 9] = [
+    pub const ALL: [SettingGroup; 10] = [
+        SettingGroup::Profile,
         SettingGroup::WhiteBalance,
         SettingGroup::Tone,
         SettingGroup::Presence,
@@ -54,6 +57,7 @@ impl SettingGroup {
 
     pub fn label(self) -> &'static str {
         match self {
+            SettingGroup::Profile => "Profile",
             SettingGroup::WhiteBalance => "White Balance",
             SettingGroup::Tone => "Tone",
             SettingGroup::Presence => "Presence",
@@ -73,6 +77,7 @@ pub fn copy_settings(from: &EditRecipe, onto: &EditRecipe, groups: &[SettingGrou
     let mut r = onto.clone();
     for g in groups {
         match g {
+            SettingGroup::Profile => r.profile = from.profile.clone(),
             SettingGroup::WhiteBalance => r.white_balance = from.white_balance,
             SettingGroup::Tone => {
                 r.exposure = from.exposure;

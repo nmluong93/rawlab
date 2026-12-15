@@ -2,7 +2,7 @@
 //! which records a labelled History step (memento: whole recipe snapshots) and bumps the
 //! revision.
 
-use rawlab_core::recipe::{CURRENT_PROCESS_VERSION, ProcessVersion};
+use rawlab_core::recipe::{CURRENT_PROCESS_VERSION, ProcessVersion, Profile};
 use rawlab_core::{
     Crop, CurvePoint, EditHistory, EditRecipe, LensCorrection, ProfileLens, ToneCurve, WhiteBalance,
 };
@@ -239,6 +239,14 @@ impl EditorState {
         let mut next = self.recipe().clone();
         next.crop = crop.clamped();
         self.apply(next, begin_edit);
+    }
+
+    /// Pick the camera color profile, as one History step.
+    pub fn set_profile(&mut self, profile: Profile) {
+        let label = format!("Profile: {}", profile.label());
+        let mut next = self.recipe().clone();
+        next.profile = profile;
+        self.apply_recipe(next, &label);
     }
 
     /// Set the white balance (a preset or the eyedropper) as one History step named `label`.

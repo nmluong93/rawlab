@@ -312,3 +312,33 @@ fn masks_default_to_none_and_round_trip() {
     assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
     assert_eq!(r.clamped(), r);
 }
+
+#[test]
+fn profile_defaults_to_standard_but_old_recipes_keep_the_camera_matrix() {
+    assert_eq!(EditRecipe::default().profile, Profile::Standard);
+    // Stored before profiles existed: render as it was edited.
+    let old = EditRecipe::from_json(r#"{"process_version": 3, "exposure": 0.5}"#).unwrap();
+    assert_eq!(old.profile, Profile::CameraMatrix);
+    let r = EditRecipe {
+        profile: Profile::CameraMatrix,
+        ..Default::default()
+    };
+    assert!(r.to_json().contains(r#""profile": "camera_matrix""#));
+    assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
+    assert_eq!(r.clamped().profile, Profile::CameraMatrix);
+}
+
+#[test]
+fn profile_is_its_own_copy_settings_group() {
+    let from = EditRecipe {
+        profile: Profile::CameraMatrix,
+        exposure: 1.0,
+        ..Default::default()
+    };
+    let onto = EditRecipe::default();
+    let copied = copy_settings(&from, &onto, &[SettingGroup::Profile]);
+    assert_eq!(copied.profile, Profile::CameraMatrix);
+    assert_eq!(copied.exposure, 0.0);
+    assert!(SettingGroup::default_selection().contains(&SettingGroup::Profile));
+    assert_eq!(SettingGroup::Profile.label(), "Profile");
+}

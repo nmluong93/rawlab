@@ -1,6 +1,6 @@
 //! A photo on the GPU: the once-per-photo upload, demosaic and mip chain.
 
-use rawlab_core::develop::{Demosaic, demosaic_gains};
+use rawlab_core::develop::{Demosaic, PROFILE_MAX_ENTRIES, demosaic_gains};
 use rawlab_core::recipe::MAX_DABS;
 use rawlab_core::{Orientation, RawFrame};
 use wgpu::util::DeviceExt;
@@ -36,6 +36,8 @@ pub(crate) struct DevelopBinding {
     pub(crate) uniform: wgpu::Buffer,
     /// Brush dabs of the masks, [`DAB_ROWS`] 16-byte rows each, room for `MAX_DABS`.
     pub(crate) dabs: wgpu::Buffer,
+    /// The camera profile's lookup table, room for `PROFILE_MAX_ENTRIES` rows.
+    pub(crate) profile: wgpu::Buffer,
     pub(crate) bind: wgpu::BindGroup,
 }
 
@@ -61,7 +63,13 @@ impl DevelopBinding {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self::from_buffers(device, pipelines, base, guides, uniform, dabs)
+        let profile = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("profile table"),
+            size: PROFILE_MAX_ENTRIES as u64 * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self::from_buffers(device, pipelines, base, guides, uniform, dabs, profile)
     }
 
     /// A binding whose buffer already holds `contents`, with no staged write to wait for.
@@ -72,6 +80,7 @@ impl DevelopBinding {
         guides: &Guides,
         contents: &DevelopUniform,
         dab_rows: &[[[f32; 4]; 2]],
+        profile_rows: &[[f32; 4]],
     ) -> Self {
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("develop params (export)"),
@@ -85,7 +94,17 @@ impl DevelopBinding {
             contents: bytemuck::cast_slice(if dab_rows.is_empty() { &empty } else { dab_rows }),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        Self::from_buffers(device, pipelines, base, guides, uniform, dabs)
+        let no_profile = [[0.0f32; 4]];
+        let profile = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("profile table (export)"),
+            contents: bytemuck::cast_slice(if profile_rows.is_empty() {
+                &no_profile
+            } else {
+                profile_rows
+            }),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        Self::from_buffers(device, pipelines, base, guides, uniform, dabs, profile)
     }
 
     fn from_buffers(
@@ -95,6 +114,7 @@ impl DevelopBinding {
         guides: &Guides,
         uniform: wgpu::Buffer,
         dabs: wgpu::Buffer,
+        profile: wgpu::Buffer,
     ) -> Self {
         let base_view = base.create_view(&Default::default());
         let clarity_view = guides.clarity.create_view(&Default::default());
@@ -127,9 +147,18 @@ impl DevelopBinding {
                     binding: 5,
                     resource: dabs.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: profile.as_entire_binding(),
+                },
             ],
         });
-        Self { uniform, dabs, bind }
+        Self {
+            uniform,
+            dabs,
+            profile,
+            bind,
+        }
     }
 }
 

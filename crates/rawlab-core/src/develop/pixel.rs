@@ -18,6 +18,7 @@ use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
 use super::masks::{MaskSum, apply_masks};
 use super::params::DevelopParams;
+use super::profile::{apply_base_curve, apply_profile_table};
 use super::tone::{TONE_GAMMA, tone};
 use super::view::{ViewOptions, clip_overlay};
 
@@ -43,7 +44,7 @@ fn develop_pixel_with_gain(
     masks: &MaskSum,
     p: &DevelopParams,
 ) -> [f32; 3] {
-    let mut rgb = working_rgb(cam, p).map(|c| c * p.exposure_gain * gain);
+    let mut rgb = apply_profile_table(working_rgb(cam, p), &p.profile).map(|c| c * p.exposure_gain * gain);
     if p.local_on {
         rgb = apply_local(rgb, cam, ls, p);
     }
@@ -53,7 +54,7 @@ fn develop_pixel_with_gain(
 
     let l = luma(rgb);
     let v = l.max(0.0).powf(1.0 / TONE_GAMMA);
-    let l2 = tone(v, p).powf(TONE_GAMMA);
+    let l2 = apply_base_curve(tone(v, p), &p.profile).max(0.0).powf(TONE_GAMMA);
     let mut toned = if l > 1e-6 {
         rgb.map(|c| c * (l2 / l))
     } else {

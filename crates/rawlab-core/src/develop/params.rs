@@ -11,12 +11,15 @@ use super::geometry::{Affine, crop_output_size, crop_to_display};
 use super::lens::{LensParams, resolve_lens};
 use super::local_adjust::{CLARITY_STRENGTH, TEXTURE_STRENGTH};
 use super::masks::MaskParams;
+use super::profile::ProfileParams;
 
 /// Recipe values resolved into the numbers the pipeline uses directly.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DevelopParams {
     /// The develop math to run. Stages whose math differs between versions branch on it.
     pub process: ProcessVersion,
+    /// Camera color profile: lookup table and base tone curve.
+    pub profile: ProfileParams,
     /// Multipliers applied to camera RGB, scaled so the smallest is 1.
     pub wb: [f32; 3],
     /// White-balanced camera RGB to linear Rec.2020.
@@ -86,6 +89,7 @@ impl DevelopParams {
         let curve_on = !curve::is_identity(&r.tone_curve);
         Self {
             process,
+            profile: ProfileParams::resolve(&r.profile),
             wb: mult.map(|m| m / min),
             cam_to_rgb: color::cam_to_rec2020(&frame.xyz_to_cam),
             rgb_to_out: color::rec2020_to_srgb(),

@@ -40,12 +40,14 @@ A change that breaks a budget needs a benchmark result in its PR and a reason.
 ```
 crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
-    src/recipe/   EditRecipe (edit), process versions, panels, crop, detail, masks (local
-                  adjustments), groups (Copy/Paste setting groups)
+    src/recipe/   EditRecipe (edit), process versions, profile (camera color profile choice),
+                  panels, crop, detail, masks (local adjustments), groups (Copy/Paste setting
+                  groups)
     src/develop/  params (recipe -> numbers, per process version), demosaic, highlights
                   (white balance and clipped-highlight reconstruction), detail
                   (sharpening, noise reduction), lens (distortion, CA and vignetting tables),
                   local_adjust (texture, clarity, dehaze), masks (linear, radial, brush),
+                  profile (camera profile: HSV lookup table in ProPhoto, base tone curve),
                   tone, color_adjust, geometry (crop, straighten, zoom window), view (preview
                   overlays), white_balance (presets, eyedropper), pixel (one pixel + CPU
                   render), tests; src/local.rs builds their guide images
@@ -94,8 +96,11 @@ crates/
      gradient-corrected one balances the mosaic with the as-shot gains and divides them back
      out, so the base stays camera RGB. A version change that switches the demosaic rebuilds
      the base image (`app/develop.rs` `reload_if_demosaic_changed`).
-  2. Per change: per-pixel adjustments (exposure, white balance, contrast, tone, curves, HSL,
-     color grading, masks) are fused into one shader. Sharpening and noise reduction also
+  2. Per change: per-pixel adjustments (exposure, white balance, camera profile, contrast,
+     tone, curves, HSL, color grading, masks) are fused into one shader. The camera profile's
+     lookup table runs before exposure and its base curve after the Tone sliders
+     (`shaders/profile.wgsl`, table in a storage buffer). A recipe saved before profiles
+     existed reads as `Profile::CameraMatrix`, so its look does not change. Sharpening and noise reduction also
      run in that pass, sampling neighbours of the base texture (a cached full-size
      intermediate would cost about 190 MB at 24 MP). Spatial steps that need a blurred guide
      (local tone mapping, Texture, Clarity, Dehaze) are separate passes with cached outputs, so a

@@ -3,7 +3,7 @@
 
 use rawlab_core::PhotoLens;
 use rawlab_core::develop::WbPreset;
-use rawlab_core::recipe::CURRENT_PROCESS_VERSION;
+use rawlab_core::recipe::{CURRENT_PROCESS_VERSION, Profile};
 
 use crate::state::{
     AutoTarget, CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, wb_label, wb_step_label,
@@ -69,6 +69,26 @@ impl PanelState {
     }
 }
 
+/// The camera color profile picker.
+fn profile_row(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.horizontal(|ui| {
+        ui.label("Profile:");
+        let current = st.recipe().profile.clone();
+        let _ = egui::ComboBox::from_id_salt("camera profile")
+            .selected_text(current.label())
+            .show_ui(ui, |ui| {
+                for p in Profile::ALL {
+                    if ui.selectable_label(current == p, p.label()).clicked() {
+                        st.set_profile(p);
+                    }
+                }
+            })
+            .response
+            .on_hover_text("The starting look of the photo's color and contrast")
+            .accessible_name("Camera profile");
+    });
+}
+
 pub fn develop_panel(
     ui: &mut egui::Ui,
     photo: Option<(&mut EditorState, &PhotoLens, (u32, u32))>,
@@ -89,6 +109,7 @@ pub fn develop_panel(
     egui::CollapsingHeader::new("Basic")
         .default_open(true)
         .show(ui, |ui| {
+            profile_row(ui, st);
             ui.horizontal(|ui| {
                 ui.label("WB:");
                 let current = st.recipe().white_balance;

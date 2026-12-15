@@ -136,13 +136,18 @@ fn version_2_tone_keeps_rising_for_every_whites_and_blacks() {
 
 #[test]
 fn exposure_plus_one_doubles_mid_grey() {
+    // Without a profile's base curve, which adds midtone contrast on purpose.
     let f = flat_frame(2, 2, [0.1, 0.1, 0.1]);
-    let p0 = DevelopParams::resolve(&f, &EditRecipe::default());
+    let flat = EditRecipe {
+        profile: crate::recipe::Profile::CameraMatrix,
+        ..Default::default()
+    };
+    let p0 = DevelopParams::resolve(&f, &flat);
     let p1 = DevelopParams::resolve(
         &f,
         &EditRecipe {
             exposure: 1.0,
-            ..Default::default()
+            ..flat.clone()
         },
     );
     let a = develop_pixel([0.1; 3], &p0);
