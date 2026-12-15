@@ -69,27 +69,28 @@ pub fn mounted_volumes() -> Vec<PathBuf> {
     let parents: Vec<PathBuf> = if cfg!(target_os = "macos") {
         vec![PathBuf::from("/Volumes")]
     } else if cfg!(target_os = "linux") {
-        vec![
-            Path::new("/media").join(&user),
-            Path::new("/run/media").join(&user),
-            PathBuf::from("/media"),
-            PathBuf::from("/mnt"),
-        ]
+        let mut parents = vec![PathBuf::from("/media"), PathBuf::from("/mnt")];
+        if !user.is_empty() {
+            parents.push(Path::new("/media").join(&user));
+            parents.push(Path::new("/run/media").join(&user));
+        }
+        parents
     } else {
         Vec::new()
     };
-    parents.iter().flat_map(|p| subfolders(p)).collect()
+    volumes_in(&parents)
 }
 
-fn subfolders(parent: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return Vec::new();
-    };
-    let mut folders: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
+/// The folders inside `parents`, each listed once even when two parents are the same folder.
+pub(super) fn volumes_in(parents: &[PathBuf]) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = parents
+        .iter()
+        .filter_map(|p| std::fs::read_dir(p).ok())
+        .flat_map(|entries| entries.flatten().map(|e| e.path()))
         .filter(|p| p.is_dir())
+        .map(|p| p.components().collect())
         .collect();
     folders.sort();
+    folders.dedup();
     folders
 }

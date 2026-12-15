@@ -291,7 +291,7 @@ impl RawlabApp {
         }
     }
 
-    fn save_settings(&self) {
+    pub(super) fn save_settings(&self) {
         let Some(path) = &self.settings_path else { return };
         let written = path
             .parent()

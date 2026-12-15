@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use rawlab_core::catalog::{ImportReport, Thumbnail};
+use rawlab_core::catalog::{CardPhoto, CopyReport, ImportReport, Thumbnail};
 use rawlab_core::{AnalysisProxy, EditRecipe, PhotoId, RawFrame};
 
 use crate::state::{AutoResult, AutoTarget, ThumbLoad};
@@ -49,7 +49,15 @@ pub enum Job {
     RecipeSaved(PhotoId, u64, Result<Option<bool>, String>),
     /// The lock of the library in this folder was refreshed (or could not be).
     LockRefreshed(PathBuf, Result<(), rawlab_core::catalog::LockError>),
+    /// A card or folder was read for the import window: its photos and the files that could
+    /// not be read.
+    CardScanned(PathBuf, Result<CardScan, String>),
+    /// A copy import finished (or was cancelled).
+    Copied(Box<CopyReport>),
 }
+
+/// What reading a card found.
+pub type CardScan = (Vec<CardPhoto>, Vec<(PathBuf, String)>);
 
 /// Spawns background jobs and collects their results.
 pub struct Jobs {

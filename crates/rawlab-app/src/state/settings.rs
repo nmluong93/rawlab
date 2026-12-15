@@ -20,6 +20,9 @@ pub struct Settings {
     pub last_library_id: Option<String>,
     /// Recently opened libraries, newest first.
     pub recent: Vec<PathBuf>,
+    /// The folder copies went to last time, if the user picked one instead of the library's
+    /// dated folders.
+    pub copy_to: Option<PathBuf>,
 }
 
 impl Settings {

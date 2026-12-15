@@ -50,7 +50,8 @@ crates/
                   function as the pipeline), vibrance/saturation, auto white balance
     src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),
                   schema (migrations on PRAGMA user_version), import, thumbnail, library
-                  (the library folder), paths (relative photo paths), lock
+                  (the library folder), paths (relative photo paths), lock, sources (camera
+                  cards), copy (verified copy import into dated folders)
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
     src/          engine (public facade), image (per-photo upload), guides (local-control
                   guide images), pipelines (shaders, develop pass, preview pacing),
@@ -58,10 +59,11 @@ crates/
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; develop: open photo, preview,
                   export; library: catalog, import, grid; library_folder: open, create,
-                  close a library, its lock; thumbnails; save: autosave),
+                  close a library, its lock; card_import: the import window and copy;
+                  thumbnails; save: autosave),
                   jobs (background work), state/ (testable logic: slider, editor,
                   auto, curve_edit, export_dialog, files, library, pending_saves, thumb_cache,
-                  settings, gate),
+                  settings, gate, card_import),
                   ui/ (panels and widgets)
 ```
 

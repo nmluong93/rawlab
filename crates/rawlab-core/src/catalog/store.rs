@@ -204,6 +204,22 @@ impl Catalog {
             .optional()?)
     }
 
+    /// Whether the catalog has a photo with this file name, size and capture time: the same
+    /// shot copied in before, wherever it is now. A card imported again skips these.
+    pub fn has_same_photo(
+        &self,
+        file_name: &str,
+        file_size: u64,
+        captured: Option<&str>,
+    ) -> Result<bool, CatalogError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM photos WHERE file_name = ?1 AND file_size = ?2 \
+             AND captured_at IS ?3)",
+            params![file_name, file_size as i64, captured],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Add a photo with its thumbnail (JPEG bytes). A photo whose path is already in the
     /// catalog is left as it is. Returns its id and whether it was added now.
     pub fn add(

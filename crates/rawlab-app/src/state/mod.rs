@@ -1,6 +1,7 @@
 //! Editor state and UI logic that does not draw anything, so it can be unit tested.
 //!
 //! - `auto`: Auto requests, running them and applying the result.
+//! - `card_import`: the import window: source, ticked photos, copy or add, destination.
 //! - `slider`: the Develop controls and the recipe field each one edits.
 //! - `editor`: the recipe being edited and its undo history.
 //! - `curve_edit`: point curve editing.
@@ -15,6 +16,7 @@
 //! - `lens`: what the Lens Corrections panel says about the profile in use.
 
 mod auto;
+mod card_import;
 mod curve_edit;
 mod editor;
 mod export_dialog;
@@ -29,6 +31,7 @@ mod slider;
 mod thumb_cache;
 
 pub use auto::{AutoResult, AutoTarget, run_auto};
+pub use card_import::{Destination, ImportDialog, ImportMode, copy_fraction, copy_status};
 pub use curve_edit::{
     add_curve_point, curve_display, drag_move_begins_edit, move_curve_point, nearest_curve_point,
     remove_curve_point,

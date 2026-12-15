@@ -37,6 +37,9 @@ const MIGRATIONS: &[&str] = &[
         id            TEXT NOT NULL
     );
     INSERT INTO library (id) VALUES (lower(hex(randomblob(16))));",
+    // 2 -> 3: find a photo by name, size and capture time, to skip photos already copied in
+    // when a card is imported again.
+    "CREATE INDEX photos_same ON photos (file_name, file_size, captured_at);",
 ];
 
 /// The schema version this build writes.
