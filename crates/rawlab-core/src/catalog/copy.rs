@@ -74,7 +74,7 @@ pub fn date_folder(captured: Option<&str>, import_day: &str) -> PathBuf {
             let parts: Vec<&str> = date.split(':').collect();
             let ok = parts.len() == 3
                 && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()))
-                && parts[0].len() == 4
+                && parts.iter().map(|p| p.len()).eq([4, 2, 2])
                 && parts[0] != "0000";
             ok.then(|| parts.join("-"))
         })
@@ -193,17 +193,22 @@ fn copy_one(
     std::fs::create_dir_all(folder).map_err(|e| format!("could not create {}: {e}", folder.display()))?;
     let dest = free_name(folder, &file_name(source), |p| p.exists());
     let bytes = copy_verified(source, &dest, progress)?;
-    let dest = dest.canonicalize().map_err(|e| e.to_string())?;
-    let photo = NewPhoto {
-        path: dest.clone(),
-        ..card.photo.clone()
-    };
-    match catalog.add_copy(&photo, card.thumbnail.as_deref(), &file_name(source)) {
+    let added = dest.canonicalize().map_err(|e| e.to_string()).and_then(|path| {
+        let photo = NewPhoto {
+            path,
+            ..card.photo.clone()
+        };
+        let thumbnail = card.thumbnail.as_deref();
+        catalog
+            .add_copy(&photo, thumbnail, &file_name(source))
+            .map_err(|e| e.to_string())
+    });
+    match added {
         Ok((id, _)) => Ok((id, bytes)),
         Err(e) => {
             // Our own copy, not an original: do not leave a photo the catalog does not list.
             let _ = std::fs::remove_file(&dest);
-            Err(e.to_string())
+            Err(e)
         }
     }
 }

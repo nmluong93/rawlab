@@ -688,6 +688,11 @@ mod copy_import {
             date_folder(Some("garbage"), "2027-01-01"),
             PathBuf::from("2027/2027-01-01")
         );
+        // Month and day must be two digits each.
+        assert_eq!(
+            date_folder(Some("2026::1234 09:30"), "2027-01-01"),
+            PathBuf::from("2027/2027-01-01")
+        );
     }
 
     #[test]
