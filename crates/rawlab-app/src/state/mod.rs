@@ -18,6 +18,7 @@
 //! - `settings`: this computer's settings and which library to open at launch.
 //! - `gate`: what to show while no library is open.
 //! - `pending_saves`: edits handed to save workers that have not reported yet.
+//! - `prefetch`: photos decoded ahead of time (the neighbours of the photo in Develop).
 //! - `thumb_cache`: which grid thumbnails are loaded.
 //! - `white_balance`: the white balance menu and its History labels.
 //! - `view`: zoom, Before/After and the clipping overlay of the photo view.
@@ -42,6 +43,7 @@ mod library;
 mod library_filter;
 mod mask_edit;
 mod pending_saves;
+mod prefetch;
 mod settings;
 mod settings_copy;
 mod shortcuts;
@@ -80,6 +82,7 @@ pub use mask_edit::{
     linear_from_drag, mask_handles, move_handle, new_mask, radial_from_drag, stroke_dabs, stroke_end,
 };
 pub use pending_saves::{PendingSaves, SaveTicket};
+pub use prefetch::Prefetch;
 pub use settings::{
     Settings, Startup, legacy_library_folder, settings_file, startup, suggested_library_parent,
 };
@@ -87,7 +90,7 @@ pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset,
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use slider::{CurveChannel, HslChannel, Slider, is_widget_snap};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
-pub use view::{ViewLayout, ViewState, Zoom, before_recipe, picture_point, view_point};
+pub use view::{ViewLayout, ViewState, Zoom, before_recipe, fit_inside, picture_point, view_point};
 pub use white_balance::{wb_label, wb_step_label};
 
 #[cfg(test)]
