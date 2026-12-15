@@ -166,6 +166,7 @@ impl RawlabApp {
         self.lock.heartbeat = false;
         self.lock.disconnected = false;
         self.gate = None;
+        self.reload_camera_profiles();
         self.refresh_library();
         self.status = if self.library.photos().is_empty() {
             format!(
@@ -242,6 +243,7 @@ impl RawlabApp {
         self.catalog = None;
         self.lock.lock = None;
         self.catalog_path = None;
+        self.camera_profiles = Default::default();
         self.library_folder = None;
         self.library = LibraryState::default();
         self.thumbs = ThumbCache::new(THUMB_CACHE_CAPACITY);

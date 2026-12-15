@@ -46,10 +46,11 @@ struct DevelopParams {
     // saturation, unused x3
     masks: array<vec4<f32>, 32>,
     // Camera profile (profile.wgsl): Rec.2020 -> ProPhoto, ProPhoto -> Rec.2020, and
-    // hue, saturation, value divisions and flags (1 table, 2 base curve)
+    // lookup table divisions and flags, look table divisions and first row
     profile_in: array<vec4<f32>, 3>,
     profile_out: array<vec4<f32>, 3>,
     profile_info: vec4<f32>,
+    look_info: vec4<f32>,
 };
 
 @group(0) @binding(0) var base: texture_2d<f32>;
@@ -586,7 +587,8 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     }
 
     let balanced = white_balance(cam);
-    var rgb = apply_profile_table(max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0))) * P.tone_a.x * gain;
+    let exposed = apply_profile_table(max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0))) * P.tone_a.x * gain;
+    var rgb = apply_profile_look(exposed);
     if (P.local.w > 0.5) {
         rgb = apply_local(rgb, cam, guide_uv);
     }

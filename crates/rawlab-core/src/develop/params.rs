@@ -86,14 +86,22 @@ impl DevelopParams {
             }
         };
         let min = mult.iter().cloned().fold(f32::INFINITY, f32::min).max(1e-6);
+        // Only a DCP profile blends by white balance; skip the as-shot solve otherwise.
+        let temperature = match (&r.profile, r.white_balance) {
+            (crate::recipe::Profile::Dcp { .. }, WhiteBalance::AsShot) => as_shot_temp_tint(frame).0,
+            (_, WhiteBalance::Custom { temperature, .. }) => temperature,
+            _ => 0.0,
+        };
+        let profile = ProfileParams::resolve(&r.profile, frame, temperature);
         let curve_on = !curve::is_identity(&r.tone_curve);
         Self {
             process,
-            profile: ProfileParams::resolve(&r.profile),
             wb: mult.map(|m| m / min),
-            cam_to_rgb: color::cam_to_rec2020(&frame.xyz_to_cam),
+            cam_to_rgb: profile
+                .cam_to_rgb
+                .unwrap_or_else(|| color::cam_to_rec2020(&frame.xyz_to_cam)),
             rgb_to_out: color::rec2020_to_srgb(),
-            exposure_gain: r.exposure.exp2(),
+            exposure_gain: (r.exposure + profile.exposure_offset).exp2(),
             contrast: r.contrast / 100.0,
             highlights: r.highlights / 100.0,
             shadows: r.shadows / 100.0,
@@ -121,6 +129,7 @@ impl DevelopParams {
             geometry: crop_to_display(&r.crop, frame.display_size()),
             output_size: crop_output_size(&r.crop, frame.display_size()),
             masks: MaskParams::resolve(&r.masks, frame.display_size()),
+            profile,
         }
     }
 }

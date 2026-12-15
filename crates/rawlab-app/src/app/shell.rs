@@ -19,8 +19,8 @@ use crate::state::{
     THUMB_CACHE_CAPACITY, ThumbCache, ViewState, count_label, dialog_stays_open,
 };
 use crate::ui::{
-    LibraryChoice, PanelResponse, PanelState, develop_panel, filmstrip, histogram_view, history_panel,
-    library_gate, library_menu, presets_section, shortcuts_window, view_bar,
+    LibraryChoice, PanelPhoto, PanelResponse, PanelState, develop_panel, filmstrip, histogram_view,
+    history_panel, library_gate, library_menu, presets_section, shortcuts_window, view_bar,
 };
 
 pub struct RawlabApp {
@@ -55,6 +55,8 @@ pub struct RawlabApp {
     pub(super) copy_groups: GroupChoice,
     pub(super) settings_dialog: Option<SettingsDialog>,
     pub(super) presets: Vec<Preset>,
+    /// DCP files in the library's Profiles folder.
+    pub(super) camera_profiles: Arc<Vec<Arc<rawlab_core::camera_profile::Dcp>>>,
     pub(super) syncing: Option<String>,
     /// The name typed for a new snapshot.
     pub(super) snapshot_name: String,
@@ -145,6 +147,7 @@ impl RawlabApp {
             copy_groups: GroupChoice::default(),
             settings_dialog: None,
             presets: Vec::new(),
+            camera_profiles: Arc::default(),
             syncing: None,
             last_render: Arc::new(Mutex::new(None)),
             jobs: Jobs::new(),
@@ -364,11 +367,19 @@ impl RawlabApp {
                 histogram_view(ui, self.histogram.as_ref(), &mut self.view.clipping);
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     preset_action = presets_section(ui, &self.presets);
+                    let dcp_names: Vec<String> = self
+                        .photo
+                        .as_ref()
+                        .map(|p| p.frame.camera_profiles.iter().map(|c| c.name.clone()).collect())
+                        .unwrap_or_default();
                     panel_response = develop_panel(
                         ui,
-                        self.photo
-                            .as_mut()
-                            .map(|p| (&mut p.state, &p.frame.lens, p.frame.display_size())),
+                        self.photo.as_mut().map(|p| PanelPhoto {
+                            editor: &mut p.state,
+                            lens: &p.frame.lens,
+                            display: p.frame.display_size(),
+                            dcp_names: &dcp_names,
+                        }),
                         &mut self.panel,
                     );
                 });
@@ -394,6 +405,9 @@ impl RawlabApp {
         }
         if let Some(a) = history_action {
             self.history_action(a);
+        }
+        if panel_response.import_profile {
+            self.import_camera_profile();
         }
         if panel_response.auto_straighten {
             self.auto_straighten(ui.ctx());

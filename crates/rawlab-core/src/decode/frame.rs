@@ -81,6 +81,9 @@ pub struct RawFrame {
     pub orientation: Orientation,
     /// The lens: correction data in the file, EXIF lens facts, lensfun match, measured CA.
     pub lens: PhotoLens,
+    /// The user's DCP profiles made for this camera (`camera_profile::profiles_for_camera`),
+    /// attached after decoding. Empty when there are none.
+    pub camera_profiles: Vec<std::sync::Arc<crate::camera_profile::Dcp>>,
     pub data: Vec<u16>,
 }
 

@@ -1,6 +1,7 @@
 //! JPEG export of one photo or a batch: the dialog, export presets, and the queue that
 //! exports one photo at a time in the background.
 
+use rawlab_core::camera_profile::Dcp;
 use rawlab_core::develop::Demosaic;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -27,8 +28,11 @@ pub(super) enum ExportTask {
         image: Arc<GpuImage>,
         params: Box<DevelopParams>,
     },
-    /// A catalog photo, decoded by the worker.
-    File { recipe: Box<EditRecipe> },
+    /// A catalog photo, decoded by the worker, with the library's DCP profiles to pick from.
+    File {
+        recipe: Box<EditRecipe>,
+        profiles: Arc<Vec<Arc<Dcp>>>,
+    },
 }
 
 /// One photo waiting in the export queue.
@@ -159,6 +163,7 @@ impl RawlabApp {
         };
         Ok(ExportTask::File {
             recipe: Box::new(recipe),
+            profiles: self.camera_profiles.clone(),
         })
     }
 
@@ -272,8 +277,9 @@ fn export_one(
 ) -> Result<(PathBuf, Option<u8>), String> {
     let (image, params) = match item.task {
         ExportTask::Loaded { image, params } => (image, *params),
-        ExportTask::File { recipe } => {
-            let frame = rawlab_core::decode_file(&item.source).map_err(|e| e.to_string())?;
+        ExportTask::File { recipe, profiles } => {
+            let mut frame = rawlab_core::decode_file(&item.source).map_err(|e| e.to_string())?;
+            super::profiles::attach_camera_profiles(&profiles, &mut frame);
             let demosaic = Demosaic::for_process(recipe.process());
             let image = engine.load(&frame, demosaic).map_err(|e| e.to_string())?;
             (Arc::new(image), DevelopParams::resolve(&frame, &recipe))

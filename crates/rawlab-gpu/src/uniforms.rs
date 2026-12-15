@@ -2,7 +2,7 @@
 //! field for field (std140-style 16-byte rows).
 
 use rawlab_core::develop::geometry::Affine;
-use rawlab_core::develop::{LENS_TABLE, PROFILE_MAX_ENTRIES, ProfileTable};
+use rawlab_core::develop::{LENS_TABLE, PROFILE_MAX_ENTRIES, ProfileParams};
 use rawlab_core::develop::{SHADOW_CLIP_LEVEL, highlight_clip_level};
 use rawlab_core::recipe::MAX_MASKS;
 use rawlab_core::{DevelopParams, Orientation};
@@ -45,12 +45,13 @@ pub(crate) struct DevelopUniform {
     profile_in: [[f32; 4]; 3],
     profile_out: [[f32; 4]; 3],
     profile_info: [f32; 4],
+    look_info: [f32; 4],
 }
 
 /// Size of `struct DevelopParams` in `shaders/develop.wgsl`, in 16-byte rows: wb 1, cam_to_rgb 3,
 /// rgb_to_out 3, orient 2, geom 2, detail 3, view 1, tone_a 1, tone_b 1, color 1, local 1, hsl 8, lens_info 1, lens_remap
 /// LENS_TABLE, lens_vignette LENS_TABLE / 4, curve LUT_SIZE, mask_info 1, masks 4 per mask, profile_in 3,
-/// profile_out 3, profile_info 1. Change this together with both
+/// profile_out 3, profile_info 1, look_info 1. Change this together with both
 /// structs; a mismatch otherwise shows up only as wrong colors.
 const DEVELOP_UNIFORM_ROWS: usize = 1
     + 3
@@ -72,6 +73,7 @@ const DEVELOP_UNIFORM_ROWS: usize = 1
     + 4 * MAX_MASKS
     + 3
     + 3
+    + 1
     + 1;
 /// The shader's mask array holds this many masks.
 const _: () = assert!(MAX_MASKS == 8);
@@ -146,14 +148,29 @@ impl DevelopUniform {
             profile_in: rows(&p.profile.to_profile),
             profile_out: rows(&p.profile.from_profile),
             profile_info: profile_info(p),
+            look_info: match &p.profile.look {
+                Some(l) => [
+                    l.hue_divs as f32,
+                    l.sat_divs as f32,
+                    l.val_divs as f32,
+                    p.profile.table.as_ref().map_or(0, |t| t.entries.len()) as f32,
+                ],
+                None => [1.0, 1.0, 1.0, 0.0],
+            },
         }
     }
 }
 
-/// Table size and flags (1 table, 2 base curve) of the profile, as `profile.wgsl` reads them.
+/// Lookup table size and flags (1 table, 2 base curve, 4 look, 8 table and 16 look indexed by
+/// sRGB-encoded value), as `profile.wgsl` reads them.
 fn profile_info(p: &DevelopParams) -> [f32; 4] {
-    let flags = p.profile.table.is_some() as u32 | (p.profile.base_curve.is_some() as u32) << 1;
-    match &p.profile.table {
+    let pr = &p.profile;
+    let flags = pr.table.is_some() as u32
+        | (pr.base_curve.is_some() as u32) << 1
+        | (pr.look.is_some() as u32) << 2
+        | (pr.table.as_ref().is_some_and(|t| t.srgb_values) as u32) << 3
+        | (pr.look.as_ref().is_some_and(|t| t.srgb_values) as u32) << 4;
+    match &pr.table {
         Some(t) => [
             t.hue_divs as f32,
             t.sat_divs as f32,
@@ -164,11 +181,14 @@ fn profile_info(p: &DevelopParams) -> [f32; 4] {
     }
 }
 
-/// A profile table as storage buffer rows (hue shift, saturation scale, value scale, unused),
-/// at most [`PROFILE_MAX_ENTRIES`] (the buffer's size).
-pub(crate) fn profile_rows(t: &ProfileTable) -> Vec<[f32; 4]> {
-    t.entries
+/// The profile's tables as storage buffer rows (hue shift, saturation scale, value scale,
+/// unused): the lookup table's, then the look table's, at most [`PROFILE_MAX_ENTRIES`] (the
+/// buffer's size; the DCP reader refuses larger profiles).
+pub(crate) fn profile_rows(p: &ProfileParams) -> Vec<[f32; 4]> {
+    p.table
         .iter()
+        .chain(p.look.iter())
+        .flat_map(|t| t.entries.iter())
         .take(PROFILE_MAX_ENTRIES)
         .map(|e| [e[0], e[1], e[2], 0.0])
         .collect()

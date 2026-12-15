@@ -22,7 +22,7 @@ mod shortcuts;
 mod slider_row;
 mod view_bar;
 
-pub use develop_panel::{PanelResponse, PanelState, develop_panel};
+pub use develop_panel::{PanelPhoto, PanelResponse, PanelState, develop_panel};
 pub use export_dialog::{ExportDialogAction, ExportDialogInfo, export_dialog};
 pub use filmstrip::filmstrip;
 pub use histogram::histogram_view;

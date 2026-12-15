@@ -21,12 +21,26 @@ fn frame(w: u32, h: u32, data: Vec<u16>) -> RawFrame {
         xyz_to_cam: color::invert3(&color::REC2020_TO_XYZ).expect("invertible"),
         orientation: Orientation::Normal,
         lens: Default::default(),
+        camera_profiles: Vec::new(),
         data,
     }
 }
 
 fn encode(v: f32) -> u16 {
     (BLACK + v.clamp(0.0, 1.0) * (WHITE - BLACK)).round() as u16
+}
+
+/// The bytes of a minimal DCP camera profile named `name` for `camera` (no tables), for tests
+/// of reading, importing and picking profiles.
+pub fn profile_dcp(name: &str, camera: &str) -> Vec<u8> {
+    use crate::camera_profile::dcp::write::{Value, dcp};
+    dcp(
+        &[
+            (50936, Value::Ascii(name.into())),
+            (50708, Value::Ascii(camera.into())),
+        ],
+        false,
+    )
 }
 
 /// A Bayer frame whose camera RGB at (x, y) is `f(x, y)` (0..1).

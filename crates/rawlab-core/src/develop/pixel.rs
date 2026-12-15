@@ -18,7 +18,7 @@ use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
 use super::masks::{MaskSum, apply_masks};
 use super::params::DevelopParams;
-use super::profile::{apply_base_curve, apply_profile_table};
+use super::profile::{apply_base_curve, apply_profile_look, apply_profile_table};
 use super::tone::{TONE_GAMMA, tone};
 use super::view::{ViewOptions, clip_overlay};
 
@@ -44,7 +44,8 @@ fn develop_pixel_with_gain(
     masks: &MaskSum,
     p: &DevelopParams,
 ) -> [f32; 3] {
-    let mut rgb = apply_profile_table(working_rgb(cam, p), &p.profile).map(|c| c * p.exposure_gain * gain);
+    let exposed = apply_profile_table(working_rgb(cam, p), &p.profile).map(|c| c * p.exposure_gain * gain);
+    let mut rgb = apply_profile_look(exposed, &p.profile);
     if p.local_on {
         rgb = apply_local(rgb, cam, ls, p);
     }

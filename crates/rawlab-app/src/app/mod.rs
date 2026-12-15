@@ -16,6 +16,7 @@
 //! - `library_folder`: which library is open: launch, open, create, close, its lock.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `settings`: Copy / Paste, Sync and presets.
+//! - `profiles`: the library's DCP camera profiles.
 //! - `white_balance`: the white balance eyedropper.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
 //! - `tests`: the whole app driven headless on a GPU with `egui_kittest`.
@@ -33,6 +34,7 @@ mod library;
 mod library_folder;
 mod marks;
 mod masks;
+mod profiles;
 mod save;
 mod settings;
 mod shell;

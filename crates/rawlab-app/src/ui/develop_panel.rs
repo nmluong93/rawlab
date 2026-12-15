@@ -3,10 +3,11 @@
 
 use rawlab_core::PhotoLens;
 use rawlab_core::develop::WbPreset;
-use rawlab_core::recipe::{CURRENT_PROCESS_VERSION, Profile};
+use rawlab_core::recipe::CURRENT_PROCESS_VERSION;
 
 use crate::state::{
-    AutoTarget, CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, wb_label, wb_step_label,
+    AutoTarget, CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, missing_profile_note,
+    profile_choices, wb_label, wb_step_label,
 };
 
 use super::crop_panel::crop_section;
@@ -57,6 +58,8 @@ pub struct PanelResponse {
     pub auto_straighten: bool,
     /// The user asked for Auto (button, or Shift+double-click on a slider).
     pub auto: Option<AutoTarget>,
+    /// Import Profile was pressed: pick a DCP file to add to the library.
+    pub import_profile: bool,
 }
 
 impl PanelState {
@@ -69,15 +72,27 @@ impl PanelState {
     }
 }
 
-/// The camera color profile picker.
-fn profile_row(ui: &mut egui::Ui, st: &mut EditorState) {
+/// The open photo as the Develop panel sees it.
+pub struct PanelPhoto<'a> {
+    pub editor: &'a mut EditorState,
+    pub lens: &'a PhotoLens,
+    /// Size of the upright, uncropped photo.
+    pub display: (u32, u32),
+    /// The user's DCP profiles for the photo's camera.
+    pub dcp_names: &'a [String],
+}
+
+/// The camera color profile picker. `dcp_names` are the user's DCP profiles for this camera.
+/// Returns true when Import Profile was pressed.
+fn profile_row(ui: &mut egui::Ui, st: &mut EditorState, dcp_names: &[String]) -> bool {
+    let mut import = false;
     ui.horizontal(|ui| {
         ui.label("Profile:");
         let current = st.recipe().profile.clone();
         let _ = egui::ComboBox::from_id_salt("camera profile")
             .selected_text(current.label())
             .show_ui(ui, |ui| {
-                for p in Profile::ALL {
+                for p in profile_choices(dcp_names) {
                     if ui.selectable_label(current == p, p.label()).clicked() {
                         st.set_profile(p);
                     }
@@ -86,18 +101,32 @@ fn profile_row(ui: &mut egui::Ui, st: &mut EditorState) {
             .response
             .on_hover_text("The starting look of the photo's color and contrast")
             .accessible_name("Camera profile");
+        import = ui
+            .small_button("Import...")
+            .on_hover_text("Add a DCP camera profile file to this library")
+            .clicked();
     });
+    if let Some(note) = missing_profile_note(&st.recipe().profile, dcp_names) {
+        ui.colored_label(ui.visuals().warn_fg_color, note);
+    }
+    import
 }
 
 pub fn develop_panel(
     ui: &mut egui::Ui,
-    photo: Option<(&mut EditorState, &PhotoLens, (u32, u32))>,
+    photo: Option<PanelPhoto<'_>>,
     panel: &mut PanelState,
 ) -> PanelResponse {
     let mut response = PanelResponse::default();
     ui.heading("Develop");
     ui.add_space(4.0);
-    let Some((st, lens, display)) = photo else {
+    let Some(PanelPhoto {
+        editor: st,
+        lens,
+        display,
+        dcp_names,
+    }) = photo
+    else {
         ui.label("No photo open.");
         return response;
     };
@@ -109,7 +138,7 @@ pub fn develop_panel(
     egui::CollapsingHeader::new("Basic")
         .default_open(true)
         .show(ui, |ui| {
-            profile_row(ui, st);
+            response.import_profile = profile_row(ui, st, dcp_names);
             ui.horizontal(|ui| {
                 ui.label("WB:");
                 let current = st.recipe().white_balance;

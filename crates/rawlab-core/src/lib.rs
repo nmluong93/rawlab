@@ -3,6 +3,7 @@
 //! This crate has no GPU or UI dependencies.
 
 pub mod auto;
+pub mod camera_profile;
 pub mod catalog;
 pub mod color;
 pub mod curve;

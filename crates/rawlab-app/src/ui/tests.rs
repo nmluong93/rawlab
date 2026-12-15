@@ -10,13 +10,17 @@ use rawlab_core::export::Resize;
 
 use crate::state::{EditorState, Slider};
 
-use super::{ExportDialogAction, ExportDialogInfo, PanelResponse, PanelState, develop_panel, export_dialog};
+use super::{
+    ExportDialogAction, ExportDialogInfo, PanelPhoto, PanelResponse, PanelState, develop_panel, export_dialog,
+};
 use rawlab_core::presets::ExportOptions;
 
 /// What the Develop panel test harness owns between frames.
 struct Develop {
     editor: Option<EditorState>,
     lens: PhotoLens,
+    /// The user's DCP profiles for the photo's camera.
+    dcp_names: Vec<String>,
     panel: PanelState,
     response: PanelResponse,
 }
@@ -25,6 +29,7 @@ fn develop(editor: Option<EditorState>) -> Harness<'static, Develop> {
     let state = Develop {
         editor,
         lens: PhotoLens::default(),
+        dcp_names: Vec::new(),
         panel: PanelState::default(),
         response: PanelResponse::default(),
     };
@@ -32,7 +37,12 @@ fn develop(editor: Option<EditorState>) -> Harness<'static, Develop> {
         |ui, d: &mut Develop| {
             d.response = develop_panel(
                 ui,
-                d.editor.as_mut().map(|e| (e, &d.lens, (6000, 4000))),
+                d.editor.as_mut().map(|e| PanelPhoto {
+                    editor: e,
+                    lens: &d.lens,
+                    display: (6000, 4000),
+                    dcp_names: &d.dcp_names,
+                }),
                 &mut d.panel,
             );
         },
@@ -326,4 +336,37 @@ fn profile_menu_switches_the_camera_profile() {
     h.get_by_label("Camera Matrix").click();
     h.run();
     assert_eq!(editor(&h).recipe().profile, rawlab_core::Profile::CameraMatrix);
+}
+
+#[test]
+fn the_profile_menu_lists_this_cameras_dcps_and_notes_a_missing_one() {
+    let mut h = photo();
+    h.state_mut().dcp_names = vec!["Camera Vivid".into()];
+    h.run();
+    h.get_by_label("Camera profile").click();
+    h.run();
+    h.get_by_label("Camera Vivid").click();
+    h.run();
+    assert_eq!(
+        editor(&h).recipe().profile,
+        rawlab_core::Profile::Dcp {
+            name: "Camera Vivid".into()
+        }
+    );
+    assert!(h.query_by_label_contains("is not in this library").is_none());
+    // The file is gone (another computer, or removed): say so.
+    h.state_mut().dcp_names.clear();
+    h.run();
+    assert!(h.query_by_label_contains("is not in this library").is_some());
+}
+
+#[test]
+fn import_profile_button_asks_the_app_to_import() {
+    let mut h = photo();
+    h.run();
+    assert!(!h.state().response.import_profile);
+    h.get_by_label("Import...").click();
+    // The request lasts the frame of the click.
+    h.step();
+    assert!(h.state().response.import_profile);
 }
