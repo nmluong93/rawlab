@@ -108,7 +108,7 @@ pub fn read_dcp(bytes: &[u8]) -> Result<Dcp, DcpError> {
             sat_divs: sd,
             val_divs: vd.max(1),
             srgb_values,
-            entries: data.chunks_exact(3).take(n).map(|c| [c[0], c[1], c[2]]).collect(),
+            entries: data.as_chunks::<3>().0.iter().take(n).copied().collect(),
         })))
     };
     let hs_dims = dims(tag::HUE_SAT_DIMS);
@@ -127,7 +127,7 @@ pub fn read_dcp(bytes: &[u8]) -> Result<Dcp, DcpError> {
         .find(tag::TONE_CURVE)
         .and_then(|e| t.numbers(&e))
         .filter(|v| v.len() >= 4)
-        .map(|v| v.chunks_exact(2).map(|p| (p[0], p[1])).collect());
+        .map(|v| v.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect());
     Ok(Dcp {
         name,
         camera,
