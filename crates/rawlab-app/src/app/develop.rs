@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use rawlab_core::catalog::{THUMBNAIL_SIDE, encode_thumbnail, thumbnail_size};
 use rawlab_core::export::{PixelLayout, export_size, lightroom_quality_to_encoder, write_jpeg_with_settings};
-use rawlab_core::{DevelopParams, PhotoId, RawFrame, as_shot_temp_tint};
+use rawlab_core::{AnalysisProxy, DevelopParams, PhotoId, RawFrame, as_shot_temp_tint};
 use rawlab_gpu::{Engine, GpuImage};
 
 use super::{RawlabApp, file_name};
@@ -24,6 +24,8 @@ pub(super) struct Photo {
     pub(super) id: Option<PhotoId>,
     /// Metadata only: the sensor samples are dropped once the photo is on the GPU.
     pub(super) frame: RawFrame,
+    /// Small linear copy of the photo that Auto analyses.
+    pub(super) proxy: Arc<AnalysisProxy>,
     /// Shared with export and thumbnail jobs, which render off the UI thread.
     pub(super) image: Arc<GpuImage>,
     pub(super) state: EditorState,
@@ -59,7 +61,11 @@ impl RawlabApp {
         self.jobs.spawn(ctx, move || {
             let t = Instant::now();
             let result = rawlab_core::decode_file(&request.path)
-                .map(|f| (Box::new(f), t.elapsed()))
+                .map(|f| {
+                    // Built here, while the sensor data is still in memory.
+                    let proxy = Arc::new(AnalysisProxy::from_frame(&f));
+                    (Box::new(f), proxy, t.elapsed())
+                })
                 .map_err(|e| e.to_string());
             Job::Decoded(Box::new(request), result)
         });
@@ -68,7 +74,7 @@ impl RawlabApp {
     pub(super) fn photo_decoded(
         &mut self,
         request: Box<OpenRequest>,
-        result: Result<(Box<RawFrame>, Duration), String>,
+        result: Result<(Box<RawFrame>, Arc<AnalysisProxy>, Duration), String>,
         ctx: &egui::Context,
     ) {
         let name = file_name(&request.path);
@@ -76,7 +82,7 @@ impl RawlabApp {
             self.status = format!("{name} was removed from the catalog while it was opening.");
             return;
         }
-        let (frame, decode_time) = match result {
+        let (frame, proxy, decode_time) = match result {
             Ok(ok) => ok,
             Err(e) => {
                 self.status = format!("Could not open {name}: {e}");
@@ -109,6 +115,7 @@ impl RawlabApp {
             path: request.path,
             id: request.id,
             frame: (*frame).into_metadata(),
+            proxy,
             image: Arc::new(image),
             state: EditorState::from_saved(temp, tint, &request.recipe),
             decode_time,

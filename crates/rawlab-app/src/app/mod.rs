@@ -6,7 +6,9 @@
 //! - `library`: the catalog: import, the grid, opening and removing photos.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
+//! - `auto`: Auto requests, run on a worker and applied to the open photo.
 
+mod auto;
 mod develop;
 mod library;
 mod save;

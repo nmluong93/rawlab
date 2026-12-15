@@ -46,6 +46,8 @@ crates/
                   their guide images
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
                   data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
+    src/auto/     Auto: analysis proxy built at decode, histogram tone solve (same tone
+                  function as the pipeline), vibrance/saturation, auto white balance
     src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),
                   schema (migrations on PRAGMA user_version), import, thumbnail
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
@@ -56,7 +58,7 @@ crates/
     src/          app/ (shell: window and jobs results; develop: open photo, preview,
                   export; library: catalog, import, grid; thumbnails; save: autosave),
                   jobs (background work), state/ (testable logic: slider, editor,
-                  curve_edit, export_dialog, files, library, pending_saves, thumb_cache),
+                  auto, curve_edit, export_dialog, files, library, pending_saves, thumb_cache),
                   ui/ (panels and widgets)
 ```
 
