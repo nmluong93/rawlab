@@ -10,6 +10,7 @@ use rawlab_core::catalog::{
 };
 
 use super::RawlabApp;
+use crate::jobs::Job;
 use crate::state::{
     Gate, LibraryState, Module, Settings, Startup, THUMB_CACHE_CAPACITY, ThumbCache, UI_CATALOG_BUSY_WAIT,
     legacy_library_folder, settings_file, startup, suggested_library_parent,
@@ -209,42 +210,67 @@ impl RawlabApp {
         self.status = "Library closed. Its drive can be unplugged now.".into();
     }
 
-    /// Keep the library's lock fresh while it is open, and notice when another computer took
-    /// it over or its drive went away.
+    /// Keep the library's lock fresh while it is open. The file is written by a worker, so a
+    /// slow or half-unplugged drive never freezes the window; `lock_refreshed` takes the result.
     pub(super) fn refresh_lock(&mut self, ctx: &egui::Context) {
-        let Some(lock) = &mut self.lock else { return };
+        let (Some(lock), Some(folder)) = (&self.lock, &self.library_folder) else {
+            return;
+        };
         let now = unix_now();
-        if now >= self.lock_due {
-            match lock.refresh(now) {
-                Ok(()) => {
-                    self.lock_due = now + LOCK_REFRESH_SECS;
-                    if std::mem::take(&mut self.disconnected) {
-                        self.status = "Library reconnected.".into();
-                    }
-                }
-                Err(LockError::Held(owner)) => {
-                    let folder = self.library_folder.clone().unwrap_or_default();
-                    // Someone else writes to it now: stop using it, without saving over them.
-                    self.photo = None;
-                    self.catalog = None;
-                    self.lock = None;
-                    self.catalog_path = None;
-                    self.library_folder = None;
-                    self.library = LibraryState::default();
-                    self.gate = Some(Gate::Locked(folder, owner));
-                    return;
-                }
-                Err(e) => {
-                    // Most likely the drive was unplugged: look again shortly.
-                    self.lock_due = now + LOCK_RETRY_SECS;
-                    self.disconnected = true;
-                    self.status = format!(
-                        "Library disconnected ({e}). Plug its drive back in; your edits are kept and saved then."
-                    );
-                }
-            }
+        if now >= self.lock_due && !self.lock_refreshing {
+            self.lock_refreshing = true;
+            let (refresher, folder) = (lock.refresher(), folder.clone());
+            self.jobs
+                .spawn(ctx, move || Job::LockRefreshed(folder, refresher.refresh(now)));
         }
         ctx.request_repaint_after(Duration::from_secs((self.lock_due - now).max(1) as u64));
+    }
+
+    /// A lock refresh finished. Notice when another computer took the library over, or its
+    /// drive went away (then look again shortly).
+    pub(super) fn lock_refreshed(&mut self, folder: PathBuf, result: Result<(), LockError>) {
+        self.lock_refreshing = false;
+        if self.library_folder.as_ref() != Some(&folder) {
+            return;
+        }
+        let now = unix_now();
+        match result {
+            Ok(()) => {
+                self.lock_due = now + LOCK_REFRESH_SECS;
+                if std::mem::take(&mut self.disconnected) {
+                    self.status = "Library reconnected.".into();
+                }
+            }
+            Err(LockError::Held(owner)) => {
+                // Someone else writes to it now: stop using it, without saving over them.
+                let unsaved = self.photo.as_ref().is_some_and(|p| p.autosave.dirty());
+                self.photo = None;
+                self.catalog = None;
+                self.lock = None;
+                self.catalog_path = None;
+                self.library_folder = None;
+                self.library = LibraryState::default();
+                self.thumbs = ThumbCache::new(THUMB_CACHE_CAPACITY);
+                self.module = Module::Library;
+                self.status = if unsaved {
+                    format!(
+                        "{} opened this library, so rawlab stopped using it. Your last edits were not saved.",
+                        owner.host
+                    )
+                } else {
+                    format!("{} opened this library, so rawlab stopped using it.", owner.host)
+                };
+                self.gate = Some(Gate::Locked(folder, owner));
+            }
+            Err(e) => {
+                // Most likely the drive was unplugged: look again shortly.
+                self.lock_due = now + LOCK_RETRY_SECS;
+                self.disconnected = true;
+                self.status = format!(
+                    "Library disconnected ({e}). Plug its drive back in; your edits are kept and saved then."
+                );
+            }
+        }
     }
 
     fn save_settings(&self) {

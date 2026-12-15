@@ -23,7 +23,7 @@ pub use library::{
     CATALOG_FILE_NAME, LIBRARY_FOLDER_NAME, PHOTOS_FOLDER_NAME, catalog_file, create_library, find_library,
     is_library, mounted_volumes, open_library,
 };
-pub use lock::{LOCK_REFRESH_SECS, LOCK_STALE_SECS, LibraryLock, LockError, LockOwner};
+pub use lock::{LOCK_REFRESH_SECS, LOCK_STALE_SECS, LibraryLock, LockError, LockOwner, LockRefresher};
 pub use store::{Catalog, CatalogError, CatalogPhoto, NewPhoto, PhotoId};
 pub use thumbnail::{
     THUMBNAIL_SIDE, Thumbnail, decode_thumbnail, encode_thumbnail, preview_thumbnail, thumbnail_size,

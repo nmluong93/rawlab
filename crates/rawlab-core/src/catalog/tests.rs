@@ -614,3 +614,45 @@ fn checkpoint_leaves_the_catalog_file_complete() {
         .unwrap();
     assert_eq!(n, 1);
 }
+
+#[test]
+fn two_computers_opening_at_the_same_moment_get_one_lock() {
+    for round in 0..100 {
+        let folder = temp_dir(&format!("lock-race-{round}"));
+        let start = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let handles: Vec<_> = ["Air", "Studio"]
+            .into_iter()
+            .map(|host| {
+                let (folder, start) = (folder.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    LibraryLock::acquire(&folder, host, 1_000, false)
+                        .map(std::mem::forget)
+                        .is_ok()
+                })
+            })
+            .collect();
+        let won: usize = handles.into_iter().map(|h| usize::from(h.join().unwrap())).sum();
+        assert_eq!(won, 1, "round {round}");
+    }
+}
+
+#[test]
+fn a_worker_refreshes_the_lock_and_learns_of_a_take_over() {
+    let folder = temp_dir("lock-refresher");
+    let lock = LibraryLock::acquire(&folder, "Air", 1_000, false).unwrap();
+    let refresher = lock.refresher();
+    std::thread::spawn(move || refresher.refresh(1_030))
+        .join()
+        .unwrap()
+        .unwrap();
+    // The fresh heartbeat keeps the other computer out until it goes stale.
+    assert!(LibraryLock::acquire(&folder, "Studio", 1_030 + LOCK_STALE_SECS - 1, false).is_err());
+    let _theirs = LibraryLock::acquire(&folder, "Studio", 1_100, true).unwrap();
+    assert!(matches!(lock.refresher().refresh(1_200), Err(LockError::Held(o)) if o.host == "Studio"));
+    // A drive that went away is an I/O error, not a take-over.
+    let gone = temp_dir("lock-refresher-gone");
+    let lock = LibraryLock::acquire(&gone, "Air", 1_000, false).unwrap();
+    std::fs::remove_dir_all(&gone).unwrap();
+    assert!(matches!(lock.refresher().refresh(1_030), Err(LockError::Io(_))));
+}

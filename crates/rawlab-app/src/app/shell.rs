@@ -49,6 +49,8 @@ pub struct RawlabApp {
     pub(super) lock: Option<rawlab_core::catalog::LibraryLock>,
     /// When the lock is next refreshed (Unix seconds).
     pub(super) lock_due: i64,
+    /// A lock refresh is running on a worker.
+    pub(super) lock_refreshing: bool,
     /// The library's drive went away; reported once until it is back.
     pub(super) disconnected: bool,
     /// Why no library is open, shown instead of the modules; `None` while one is open.
@@ -98,6 +100,7 @@ impl RawlabApp {
             library_folder: None,
             lock: None,
             lock_due: 0,
+            lock_refreshing: false,
             disconnected: false,
             gate: None,
             settings: Settings::default(),
@@ -139,6 +142,7 @@ impl RawlabApp {
                 Job::Thumbnails(thumbs) => self.thumbnails_loaded(thumbs, ctx),
                 Job::ThumbnailRendered(id, result) => self.thumbnail_rendered(id, result),
                 Job::RecipeSaved(id, ticket, result) => self.recipe_saved(id, ticket, result),
+                Job::LockRefreshed(folder, result) => self.lock_refreshed(folder, result),
             }
         }
     }

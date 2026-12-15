@@ -35,6 +35,8 @@ pub enum Job {
     /// Edits saved by a worker after the catalog was busy, with the hand-off's ticket;
     /// `Ok(Some(edited))` on success, `Ok(None)` when a newer save of the photo overtook it.
     RecipeSaved(PhotoId, u64, Result<Option<bool>, String>),
+    /// The lock of the library in this folder was refreshed (or could not be).
+    LockRefreshed(PathBuf, Result<(), rawlab_core::catalog::LockError>),
 }
 
 /// Spawns background jobs and collects their results.
