@@ -80,26 +80,36 @@ impl RawlabApp {
                     .map(Arc::new)
                     .map_err(|e| e.to_string())
             });
-            Job::Reloaded(generation, result)
+            Job::Reloaded(generation, wanted, result)
         });
     }
 
     /// A photo's base image was rebuilt for another demosaic: use it if the photo is still
-    /// open and still wants that demosaic.
-    pub(super) fn reloaded(&mut self, generation: u64, result: Result<Arc<GpuImage>, String>) {
-        self.reloading = None;
+    /// open and still wants that demosaic. A failed rebuild stays marked in `reloading`, so it
+    /// is not started again every frame; reopening the photo tries again.
+    pub(super) fn reloaded(
+        &mut self,
+        generation: u64,
+        demosaic: Demosaic,
+        result: Result<Arc<GpuImage>, String>,
+    ) {
         let Some(photo) = self.photo.as_mut().filter(|p| p.generation == generation) else {
             return;
         };
         match result {
-            Ok(image) if image.demosaic() == photo.wanted_demosaic() => {
-                photo.image = image;
-                photo.thumb_revision = None;
-                self.rendered = None;
+            Ok(image) => {
+                self.reloading = None;
+                // If the user switched back meanwhile, the next frame asks again if needed.
+                if image.demosaic() == photo.wanted_demosaic() {
+                    photo.image = image;
+                    photo.thumb_revision = None;
+                    self.rendered = None;
+                }
             }
-            // The user switched back meanwhile; the next frame asks again if needed.
-            Ok(_) => {}
-            Err(e) => self.status = format!("Could not reload {}: {e}", file_name(&photo.path)),
+            Err(e) => {
+                self.reloading = Some((generation, demosaic));
+                self.status = format!("Could not reload {}: {e}", file_name(&photo.path));
+            }
         }
     }
 }

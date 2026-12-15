@@ -267,15 +267,59 @@ fn changing_the_process_version_rebuilds_the_base_image_with_its_demosaic() {
     let frame = flat_frame(240, 160, [0.18, 0.18, 0.18]);
     let rebuilt = std::sync::Arc::new(app.engine.load(&frame, Demosaic::Bilinear).unwrap());
     // A rebuild for a photo no longer open is dropped.
-    app.reloaded(generation + 1, Ok(rebuilt.clone()));
+    app.reloaded(generation + 1, Demosaic::Bilinear, Ok(rebuilt.clone()));
     assert!(!app.photo.as_ref().unwrap().demosaic_current());
     // The open photo's rebuild replaces its base image and asks for a new frame.
-    app.reloaded(generation, Ok(rebuilt));
+    app.reloaded(generation, Demosaic::Bilinear, Ok(rebuilt));
     assert!(app.photo.as_ref().unwrap().demosaic_current());
     assert!(app.rendered.is_none());
     assert_eq!(app.reloading, None);
     app.reload_if_demosaic_changed(&ctx);
     assert_eq!(app.reloading, None);
+}
+
+#[test]
+fn a_failed_base_image_rebuild_is_not_retried_every_frame() {
+    use rawlab_core::develop::Demosaic;
+    let catalog = TempCatalog::new("reload-failed");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let photo = app.photo.as_mut().unwrap();
+    let generation = photo.generation;
+    let mut old = photo.state.recipe().clone();
+    old.process_version = 3;
+    photo.state.apply_recipe(old, "Old version");
+    // The photo has no file on disk, so its rebuild fails.
+    app.reload_if_demosaic_changed(&ctx);
+    let failed = wait_for_reload(app);
+    assert!(failed.is_err());
+    app.reloaded(generation, Demosaic::Bilinear, failed);
+    assert!(app.status.contains("Could not reload"), "{}", app.status);
+    // Later frames must not decode the photo again.
+    app.reload_if_demosaic_changed(&ctx);
+    assert_eq!(app.reloading, Some((generation, Demosaic::Bilinear)));
+    std::thread::sleep(Duration::from_millis(300));
+    let again = app
+        .jobs
+        .finished()
+        .filter(|j| matches!(j, crate::jobs::Job::Reloaded(..)))
+        .count();
+    assert_eq!(again, 0, "a failed rebuild was started again");
+}
+
+/// The result of the rebuild job started last, waiting up to a few seconds for it.
+fn wait_for_reload(app: &mut RawlabApp) -> Result<std::sync::Arc<rawlab_gpu::GpuImage>, String> {
+    for _ in 0..200 {
+        for job in app.jobs.finished() {
+            if let crate::jobs::Job::Reloaded(_, _, result) = job {
+                return result;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the rebuild job did not finish");
 }
 
 #[test]

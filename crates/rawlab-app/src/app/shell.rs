@@ -206,7 +206,7 @@ impl RawlabApp {
                     self.decode_finished(request_number, request, result, ctx);
                 }
                 Job::Prefetched(path, result) => self.prefetched(path, result, ctx),
-                Job::Reloaded(generation, result) => self.reloaded(generation, result),
+                Job::Reloaded(generation, demosaic, result) => self.reloaded(generation, demosaic, result),
                 Job::Exported(name, result) => self.export_finished(name, result, ctx),
                 Job::Imported { open_first, result } => {
                     self.importing = None;

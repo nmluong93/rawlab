@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use rawlab_core::catalog::{CardPhoto, CopyReport, ImportReport, Thumbnail};
+use rawlab_core::develop::Demosaic;
 use rawlab_core::{AnalysisProxy, EditHistory, EditRecipe, Histogram, PhotoId, RawFrame};
 
 use crate::state::{AutoResult, AutoTarget, HistogramKey, ThumbLoad};
@@ -29,7 +30,7 @@ pub enum Job {
     /// The photo asked for, decoded, with the number of the open request that asked for it.
     Decoded(u64, Box<OpenRequest>, Result<Decoded, String>),
     /// The open photo (by generation) loaded on the GPU again with another demosaic.
-    Reloaded(u64, Result<Arc<rawlab_gpu::GpuImage>, String>),
+    Reloaded(u64, Demosaic, Result<Arc<rawlab_gpu::GpuImage>, String>),
     /// A photo decoded ahead of time, in case it is opened next.
     Prefetched(PathBuf, Result<Decoded, String>),
     /// An Auto result for the photo at the path, requested at a recipe revision.
