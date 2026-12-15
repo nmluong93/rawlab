@@ -204,12 +204,48 @@ impl Catalog {
             .optional()?)
     }
 
+    /// Whether the catalog has a photo with this file name, size and capture time: the same
+    /// shot copied in before, wherever it is now and under whatever name its copy got. A card
+    /// imported again skips these.
+    pub fn has_same_photo(
+        &self,
+        file_name: &str,
+        file_size: u64,
+        captured: Option<&str>,
+    ) -> Result<bool, CatalogError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM photos WHERE file_size = ?2 AND captured_at IS ?3 \
+             AND COALESCE(source_name, file_name) = ?1)",
+            params![file_name, file_size as i64, captured],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Add a photo with its thumbnail (JPEG bytes). A photo whose path is already in the
     /// catalog is left as it is. Returns its id and whether it was added now.
     pub fn add(
         &mut self,
         photo: &NewPhoto,
         thumbnail: Option<&[u8]>,
+    ) -> Result<(PhotoId, bool), CatalogError> {
+        self.add_from(photo, thumbnail, None)
+    }
+
+    /// [`Self::add`] for a photo copied in from a card, where it was named `source_name`.
+    pub fn add_copy(
+        &mut self,
+        photo: &NewPhoto,
+        thumbnail: Option<&[u8]>,
+        source_name: &str,
+    ) -> Result<(PhotoId, bool), CatalogError> {
+        self.add_from(photo, thumbnail, Some(source_name))
+    }
+
+    fn add_from(
+        &mut self,
+        photo: &NewPhoto,
+        thumbnail: Option<&[u8]>,
+        source_name: Option<&str>,
     ) -> Result<(PhotoId, bool), CatalogError> {
         let path = self.stored_path(&photo.path)?;
         let file_name = photo
@@ -219,8 +255,9 @@ impl Catalog {
             .unwrap_or_else(|| path.clone());
         let tx = self.conn.transaction()?;
         let added = tx.execute(
-            "INSERT INTO photos (path, file_name, file_size, camera, lens, captured_at, imported_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (path) DO NOTHING",
+            "INSERT INTO photos (path, file_name, file_size, camera, lens, captured_at, imported_at,
+                 source_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (path) DO NOTHING",
             params![
                 path,
                 file_name,
@@ -228,7 +265,8 @@ impl Catalog {
                 photo.camera,
                 photo.lens,
                 photo.captured,
-                unix_now()
+                unix_now(),
+                source_name
             ],
         )? == 1;
         let id = PhotoId(tx.query_row("SELECT id FROM photos WHERE path = ?1", [&path], |r| r.get(0))?);

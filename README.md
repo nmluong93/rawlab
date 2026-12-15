@@ -32,8 +32,15 @@ per computer, in `~/Library/Application Support/rawlab/settings.json` on macOS. 
 drive is not plugged in, rawlab says so and waits; a library open on another computer is refused
 (it can be taken over if that computer crashed).
 
-Import adds photos (files, or whole folders searched recursively) by reference: originals stay
-where they are and are never written. The Library grid shows every photo with a thumbnail (first
+**Import...** opens the import window. A camera card (any drive with a `DCIM` folder) is read
+at once and its photos are shown with the camera's previews; photos already in the library are
+greyed out, so a card you have not formatted can be imported again safely. *Copy into the
+library* copies the ticked photos to `Photos/<year>/<YYYY-MM-DD>/` (or a folder you pick): each
+file is checked against the card before it is added, the card is only read, and an existing
+file is never replaced. *Add where they are* keeps them in place instead.
+
+Import photos and Import folder add photos (files, or whole folders searched recursively) by
+reference: originals stay where they are and are never written. The Library grid shows every photo with a thumbnail (first
 the preview embedded by the camera, then a render of your edits). Double-click a photo to edit
 it in Develop; edits are saved to the catalog automatically half a second after you stop
 changing them, and restored when you open the photo again. "Remove from catalog" forgets the

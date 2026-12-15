@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use rawlab_core::catalog::{ImportReport, Thumbnail};
+use rawlab_core::catalog::{CardPhoto, CopyReport, ImportReport, Thumbnail};
 use rawlab_core::{AnalysisProxy, EditRecipe, PhotoId, RawFrame};
 
 use crate::state::{AutoResult, AutoTarget, ThumbLoad};
@@ -49,7 +49,15 @@ pub enum Job {
     RecipeSaved(PhotoId, u64, Result<Option<bool>, String>),
     /// The lock of the library in this folder was refreshed (or could not be).
     LockRefreshed(PathBuf, Result<(), rawlab_core::catalog::LockError>),
+    /// A card or folder was read for the import window: its photos and the files that could
+    /// not be read.
+    CardScanned(PathBuf, Result<CardScan, String>),
+    /// A copy import finished (or was cancelled).
+    Copied(Box<CopyReport>),
 }
+
+/// What reading a card found.
+pub type CardScan = (Vec<CardPhoto>, Vec<(PathBuf, String)>);
 
 /// Spawns background jobs and collects their results.
 pub struct Jobs {
@@ -75,6 +83,20 @@ impl Jobs {
     }
 
     /// Results of jobs that have finished since the last call, without waiting.
+    /// Run `work` on a thread of its own that reports any number of results through the
+    /// function it is given, each waking the UI. For long-running work such as the lock
+    /// heartbeat; `work` returns when it is done.
+    pub fn spawn_reporting(&self, ctx: &egui::Context, work: impl FnOnce(&dyn Fn(Job)) + Send + 'static) {
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            work(&|job| {
+                let _ = tx.send(job);
+                ctx.request_repaint();
+            })
+        });
+    }
+
     pub fn finished(&self) -> impl Iterator<Item = Job> + '_ {
         self.rx.try_iter()
     }
@@ -83,6 +105,27 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reporting_job_can_report_many_times() {
+        let jobs = Jobs::new();
+        let ctx = egui::Context::default();
+        jobs.spawn_reporting(&ctx, |report| {
+            for n in 0..3 {
+                report(Job::Exported(Ok((PathBuf::from(format!("{n}.jpg")), None))));
+            }
+        });
+        let mut got = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while got.len() < 3 && std::time::Instant::now() < deadline {
+            got.extend(jobs.finished().filter_map(|j| match j {
+                Job::Exported(Ok((p, _))) => Some(p),
+                _ => None,
+            }));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(got, ["0.jpg", "1.jpg", "2.jpg"].map(PathBuf::from));
+    }
 
     #[test]
     fn spawned_job_result_arrives() {

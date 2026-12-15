@@ -37,6 +37,10 @@ const MIGRATIONS: &[&str] = &[
         id            TEXT NOT NULL
     );
     INSERT INTO library (id) VALUES (lower(hex(randomblob(16))));",
+    // 2 -> 3: a copied photo keeps the name it had on the card (its copy may be renamed on a
+    // clash), so a card imported again finds it by that name, size and capture time.
+    "ALTER TABLE photos ADD COLUMN source_name TEXT;
+     CREATE INDEX photos_same ON photos (file_size, captured_at);",
 ];
 
 /// The schema version this build writes.

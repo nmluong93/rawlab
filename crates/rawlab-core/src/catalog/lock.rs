@@ -3,11 +3,15 @@
 //! does not write to the same catalog at the same time.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// The lock file inside a library folder.
 pub const LOCK_FILE_NAME: &str = ".rawlab-lock";
 /// How often an open library refreshes its lock.
 pub const LOCK_REFRESH_SECS: i64 = 30;
+/// How soon a refresh is tried again after the library's drive went away.
+pub const LOCK_RETRY_SECS: i64 = 5;
 /// A lock not refreshed for this long was left by a crash or a pulled drive and can be taken.
 /// The heartbeat is the other computer's clock compared with this one's, so clocks that
 /// disagree by more than about a minute (no automatic time on one of them) can make a live
@@ -137,8 +141,46 @@ pub struct LockRefresher {
 }
 
 impl LockRefresher {
+    /// Keep the lock fresh until `stop` is set or another computer takes it: refresh every
+    /// [`LOCK_REFRESH_SECS`] (every [`LOCK_RETRY_SECS`] while the drive is gone) and hand each
+    /// result to `report`. Meant for a thread of its own, so the lock stays fresh while the
+    /// window is hidden and draws nothing. `wait` sleeps; `stop` is checked every second.
+    pub fn keep_fresh(
+        &self,
+        stop: &AtomicBool,
+        now: impl Fn() -> i64,
+        wait: impl Fn(Duration),
+        mut report: impl FnMut(Result<(), LockError>),
+    ) {
+        let mut next = LOCK_REFRESH_SECS;
+        loop {
+            for _ in 0..next {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                wait(Duration::from_secs(1));
+            }
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            let result = self.refresh(now());
+            let taken = matches!(result, Err(LockError::Held(_)));
+            next = if result.is_ok() || taken {
+                LOCK_REFRESH_SECS
+            } else {
+                LOCK_RETRY_SECS
+            };
+            report(result);
+            if taken {
+                return;
+            }
+        }
+    }
+
     /// Write a fresh heartbeat. Fails with [`LockError::Held`] when another computer took the
-    /// library over meanwhile, and with [`LockError::Io`] when the drive is gone.
+    /// library over meanwhile, and with [`LockError::Io`] when the drive is gone. Read, then
+    /// write: a take-over landing in between is overwritten, and the computer that took over
+    /// finds our lock at its own next refresh and stops, so only one keeps writing.
     pub fn refresh(&self, now: i64) -> Result<(), LockError> {
         if let Some(other) = read_owner(&self.file)
             && !other.same_process(&self.owner.host, self.owner.pid)
@@ -155,6 +197,9 @@ impl LockRefresher {
 }
 
 impl Drop for LibraryLock {
+    // Read, then remove: a take-over landing between the two would lose its fresh lock. That
+    // window is a few microseconds against a take-over the user confirms by hand, and the
+    // other computer's next refresh writes its lock again.
     fn drop(&mut self) {
         if read_owner(&self.file).is_some_and(|o| o.same_process(&self.owner.host, self.owner.pid)) {
             let _ = std::fs::remove_file(&self.file);
@@ -166,32 +211,64 @@ fn read_owner(file: &Path) -> Option<LockOwner> {
     LockOwner::from_text(&std::fs::read_to_string(file).ok()?)
 }
 
-/// Read a lock that may have just been created and not written yet: wait briefly for it.
-/// A lock that stays unreadable (left half-written by a crash) counts as no lock.
+/// Read a lock that another computer may be writing right now. Locks made by hard link
+/// are complete the moment they appear; on drives without hard links (FAT, exFAT) the file
+/// can exist before its content, so wait up to 2 s for a slow drive to finish writing.
 fn read_owner_settled(file: &Path) -> Option<LockOwner> {
-    for _ in 0..20 {
+    for _ in 0..40 {
         if let Some(owner) = read_owner(file) {
             return Some(owner);
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(50));
     }
     None
 }
 
-/// Create the lock file; fails with `AlreadyExists` when there is one.
+/// Claim a free lock: write the owner to a file of our own, then hard-link it into place,
+/// which fails if a lock exists and never shows a half-written one. Drives without hard
+/// links fall back to creating the file exclusively and writing into it.
 fn create_owner(file: &Path, owner: &LockOwner) -> std::io::Result<()> {
+    let tmp = own_temp_file(file, owner);
+    write_synced(&tmp, owner, false)?;
+    let linked = std::fs::hard_link(&tmp, file);
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => write_synced(file, owner, true),
+        result => result,
+    }
+}
+
+/// A temporary file name that no other computer or process uses at the same time.
+fn own_temp_file(file: &Path, owner: &LockOwner) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let host: String = owner
+        .host
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(32)
+        .collect();
+    file.with_file_name(format!("{LOCK_FILE_NAME}.{host}.{}.{nanos}.tmp", owner.pid))
+}
+
+fn write_synced(file: &Path, owner: &LockOwner, create_new: bool) -> std::io::Result<()> {
     use std::io::Write;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(file)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if create_new {
+        options.create_new(true);
+    } else {
+        options.create(true).truncate(true);
+    }
+    let mut f = options.open(file)?;
     f.write_all(owner.to_text().as_bytes())?;
     f.sync_all()
 }
 
 /// Write to a temporary file and rename it over the lock, so a reader never sees half a lock.
 fn write_owner(file: &Path, owner: &LockOwner) -> std::io::Result<()> {
-    let tmp = file.with_file_name(format!("{LOCK_FILE_NAME}.{}.tmp", owner.pid));
+    let tmp = own_temp_file(file, owner);
     std::fs::write(&tmp, owner.to_text())?;
     std::fs::rename(&tmp, file)
 }

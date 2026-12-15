@@ -994,6 +994,18 @@ mod libraries {
     }
 
     #[test]
+    fn taking_over_names_the_other_computer_and_lost_edits() {
+        assert_eq!(
+            taken_over_status("Studio", false),
+            "Studio opened this library, so rawlab stopped using it."
+        );
+        assert_eq!(
+            taken_over_status("Studio", true),
+            "Studio opened this library, so rawlab stopped using it. Your last edits were not saved."
+        );
+    }
+
+    #[test]
     fn ages_read_naturally() {
         assert_eq!(ago(-5), "just now");
         assert_eq!(ago(59), "just now");
@@ -1001,5 +1013,128 @@ mod libraries {
         assert_eq!(ago(150), "2 minutes ago");
         assert_eq!(ago(7_200), "2 hours ago");
         assert_eq!(ago(86_400 * 3), "3 days ago");
+    }
+}
+
+mod import_window {
+    use std::path::{Path, PathBuf};
+
+    use rawlab_core::PhotoId;
+    use rawlab_core::catalog::{CardPhoto, CopyReport, NewPhoto};
+
+    use super::super::card_import::format_bytes;
+    use super::super::*;
+
+    fn card_photo(name: &str, size: u64, known: bool) -> CardPhoto {
+        CardPhoto {
+            photo: NewPhoto {
+                path: PathBuf::from("/Volumes/CARD/DCIM/100MSDCF").join(name),
+                file_size: size,
+                ..Default::default()
+            },
+            thumbnail: None,
+            already_imported: known,
+        }
+    }
+
+    fn scanned() -> ImportDialog {
+        let mut d = ImportDialog::new(vec![PathBuf::from("/Volumes/CARD")], None);
+        d.start_scan(PathBuf::from("/Volumes/CARD"));
+        d.scanned(
+            Path::new("/Volumes/CARD"),
+            vec![
+                card_photo("a.ARW", 25_000_000, false),
+                card_photo("b.ARW", 25_000_000, true),
+                card_photo("c.ARW", 30_000_000, false),
+            ],
+            vec![(PathBuf::from("/Volumes/CARD/DCIM/bad.ARW"), "broken".into())],
+        );
+        d
+    }
+
+    #[test]
+    fn a_single_card_is_read_at_once_and_copies_go_by_date() {
+        let d = ImportDialog::new(vec![PathBuf::from("/Volumes/CARD")], None);
+        assert_eq!(d.first_source(), Some(PathBuf::from("/Volumes/CARD")));
+        assert_eq!((d.mode, &d.destination), (ImportMode::Copy, &Destination::ByDate));
+        let two = ImportDialog::new(
+            vec![PathBuf::from("/a"), PathBuf::from("/b")],
+            Some(PathBuf::from("/x")),
+        );
+        assert_eq!(two.first_source(), None);
+        // The folder picked last time is used again.
+        assert_eq!(two.destination, Destination::Folder(PathBuf::from("/x")));
+    }
+
+    #[test]
+    fn photos_already_in_the_library_start_unticked_and_stay_so() {
+        let mut d = scanned();
+        assert_eq!(
+            (d.is_ticked(0), d.is_ticked(1), d.is_ticked(2)),
+            (true, false, true)
+        );
+        d.set_ticked(1, true);
+        assert!(!d.is_ticked(1));
+        d.tick_all(false);
+        assert!(!d.can_import());
+        d.tick_all(true);
+        let names: Vec<_> = d.selected().iter().map(|p| p.photo.path.clone()).collect();
+        assert_eq!(names.len(), 2);
+        assert!(d.can_import());
+        assert_eq!(
+            d.summary(),
+            "2 of 3 photos selected (55 MB) · 1 already in the library · 1 could not be read"
+        );
+    }
+
+    #[test]
+    fn a_late_scan_of_another_source_is_ignored() {
+        let mut d = scanned();
+        d.start_scan(PathBuf::from("/Users/me/Desktop"));
+        assert_eq!(d.summary(), "Reading...");
+        assert!(!d.can_import());
+        d.scanned(
+            Path::new("/Volumes/CARD"),
+            vec![card_photo("z.ARW", 1, false)],
+            vec![],
+        );
+        assert!(d.scanning && d.photos.is_empty());
+    }
+
+    #[test]
+    fn sizes_and_progress_read_naturally() {
+        assert_eq!(format_bytes(512_000), "512 KB");
+        assert_eq!(format_bytes(4_900_000_000), "4.9 GB");
+        assert_eq!(format_bytes(25_000_000), "25 MB");
+        assert_eq!(copy_fraction(50, 200), 0.25);
+        assert_eq!(copy_fraction(0, 0), 1.0);
+        assert_eq!(copy_fraction(300, 200), 1.0);
+    }
+
+    #[test]
+    fn the_copy_result_says_where_photos_went_and_what_failed() {
+        let library = Path::new("/Volumes/SSD/rawlab Library");
+        let mut r = CopyReport {
+            photos: vec![PhotoId(1), PhotoId(2)],
+            bytes: 4_900_000_000,
+            skipped: 18,
+            ..Default::default()
+        };
+        r.folders.insert(library.join("Photos/2026/2026-12-14"));
+        assert_eq!(
+            copy_status(&r, library),
+            "Copied 2 photos (4.9 GB) to Photos/2026/2026-12-14 · 18 already in the library"
+        );
+        r.folders.insert(library.join("Photos/2026/2026-12-15"));
+        r.failed.push((
+            PathBuf::from("/Volumes/CARD/DCIM/_DSC3.ARW"),
+            "card read error".into(),
+        ));
+        r.cancelled = true;
+        assert_eq!(
+            copy_status(&r, library),
+            "Import stopped after 2 photos (4.9 GB) into 2 folders · 18 already in the library · \
+             1 failed: _DSC3.ARW: card read error"
+        );
     }
 }

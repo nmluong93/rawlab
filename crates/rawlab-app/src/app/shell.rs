@@ -47,14 +47,8 @@ pub struct RawlabApp {
     pub(super) catalog_path: Option<PathBuf>,
     /// The open library's folder.
     pub(super) library_folder: Option<PathBuf>,
-    /// Keeps other computers out of the open library; refreshed by `refresh_lock`.
-    pub(super) lock: Option<rawlab_core::catalog::LibraryLock>,
-    /// When the lock is next refreshed (Unix seconds).
-    pub(super) lock_due: i64,
-    /// A lock refresh is running on a worker.
-    pub(super) lock_refreshing: bool,
-    /// The library's drive went away; reported once until it is back.
-    pub(super) disconnected: bool,
+    /// Keeps other computers out of the open library; refreshed by `start_heartbeat`.
+    pub(super) lock: super::library_folder::LockState,
     /// Why no library is open, shown instead of the modules; `None` while one is open.
     pub(super) gate: Option<Gate>,
     /// This computer's settings (last and recent libraries) and where they are saved.
@@ -62,6 +56,11 @@ pub struct RawlabApp {
     pub(super) settings_path: Option<PathBuf>,
     /// This computer's name, written into the library lock.
     pub(super) host: String,
+    /// The import window, while open, and its preview textures.
+    pub(super) import_dialog: Option<crate::state::ImportDialog>,
+    pub(super) import_previews: ThumbCache<egui::TextureHandle>,
+    /// A copy import running in the background.
+    pub(super) copying: Option<super::card_import::CopyRun>,
     pub(super) library: LibraryState,
     pub(super) thumbs: ThumbCache<egui::TextureHandle>,
     /// A photo waiting for the user to confirm its removal from the catalog.
@@ -112,14 +111,14 @@ impl RawlabApp {
             catalog: None,
             catalog_path: None,
             library_folder: None,
-            lock: None,
-            lock_due: 0,
-            lock_refreshing: false,
-            disconnected: false,
+            lock: Default::default(),
             gate: None,
             settings: Settings::default(),
             settings_path: None,
             host: computer_name(),
+            import_dialog: None,
+            import_previews: ThumbCache::new(1),
+            copying: None,
             library: LibraryState::default(),
             thumbs: ThumbCache::new(THUMB_CACHE_CAPACITY),
             confirm_remove: None,
@@ -169,6 +168,8 @@ impl RawlabApp {
                     self.auto_running = false;
                     self.auto_finished(path, revision, target, result);
                 }
+                Job::CardScanned(source, result) => self.card_scanned(source, result),
+                Job::Copied(report) => self.copy_finished(*report),
             }
         }
     }
@@ -230,7 +231,7 @@ impl RawlabApp {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
-            let busy = self.importing.is_some();
+            let busy = self.importing.is_some() || self.copying.is_some();
             if let Some(choice) =
                 library_menu(ui, self.library_folder.as_deref(), &self.settings.recent, busy)
             {
@@ -255,7 +256,14 @@ impl RawlabApp {
                 self.show_develop();
             }
             ui.separator();
-            let can_import = self.importing.is_none();
+            let can_import = self.importing.is_none() && self.copying.is_none();
+            if ui
+                .add_enabled(can_import, egui::Button::new("Import..."))
+                .on_hover_text("Copy photos from a camera card into the library, or add them in place")
+                .clicked()
+            {
+                self.open_import_window(ctx);
+            }
             if ui
                 .add_enabled(can_import, egui::Button::new("Import photos..."))
                 .on_hover_text("Add RAW files to the catalog (Cmd+Shift+I)")
@@ -276,6 +284,7 @@ impl RawlabApp {
             {
                 self.export_dialog = true;
             }
+            self.copy_progress(ui);
             for b in [&self.importing, &self.opening, &self.exporting]
                 .into_iter()
                 .flatten()
@@ -370,7 +379,7 @@ impl eframe::App for RawlabApp {
         self.poll_jobs(&ctx);
         self.shortcuts(&ctx);
         self.autosave(&ctx);
-        self.refresh_lock(&ctx);
+        self.start_heartbeat(&ctx);
 
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &ctx));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
@@ -382,6 +391,7 @@ impl eframe::App for RawlabApp {
             Module::Library => self.library_module(ui, &ctx),
             Module::Develop => self.develop_module(ui),
         }
+        self.import_window(&ctx);
         if self.export_dialog && self.show_export_dialog(&ctx) {
             let started = self.export(&ctx);
             self.export_dialog = dialog_stays_open(self.export_dialog, started);

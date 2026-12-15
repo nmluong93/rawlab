@@ -59,6 +59,16 @@ pub fn gate_text(gate: &Gate, this_host: &str, now: i64) -> (String, String) {
     }
 }
 
+/// The status line after `host` took the open library over. `unsaved`: the open photo had
+/// edits that could not be saved before it was closed.
+pub fn taken_over_status(host: &str, unsaved: bool) -> String {
+    let mut text = format!("{host} opened this library, so rawlab stopped using it.");
+    if unsaved {
+        text.push_str(" Your last edits were not saved.");
+    }
+    text
+}
+
 /// "just now", "5 minutes ago", "3 hours ago", "2 days ago".
 pub fn ago(seconds: i64) -> String {
     let plural = |n: i64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
