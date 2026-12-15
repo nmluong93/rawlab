@@ -26,8 +26,8 @@ pub type Decoded = (Box<RawFrame>, Arc<AnalysisProxy>, Duration);
 
 /// The result of one piece of background work.
 pub enum Job {
-    /// The photo asked for, decoded.
-    Decoded(Box<OpenRequest>, Result<Decoded, String>),
+    /// The photo asked for, decoded, with the number of the open request that asked for it.
+    Decoded(u64, Box<OpenRequest>, Result<Decoded, String>),
     /// A photo decoded ahead of time, in case it is opened next.
     Prefetched(PathBuf, Result<Decoded, String>),
     /// An Auto result for the photo at the path, requested at a recipe revision.

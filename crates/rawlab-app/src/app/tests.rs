@@ -207,6 +207,46 @@ fn a_newer_open_replaces_one_waiting_for_its_prefetch() {
 }
 
 #[test]
+fn a_slow_decode_does_not_replace_the_photo_moved_on_to() {
+    let catalog = TempCatalog::new("stale-decode");
+    let Some(mut h) = app(&catalog) else { return };
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    // A is not decoded ahead: a decode starts for it.
+    app.open(gray_request("a.ARW"), &ctx);
+    let a_request = app.open_requests;
+    // Meanwhile the user steps to B, which was decoded ahead and opens at once.
+    app.prefetch.want([PathBuf::from("b.ARW")]);
+    app.prefetched(PathBuf::from("b.ARW"), Ok(gray_decoded()), &ctx);
+    app.open(gray_request("b.ARW"), &ctx);
+    // A's decode arrives late and is dropped.
+    app.decode_finished(
+        a_request,
+        Box::new(gray_request("a.ARW")),
+        Ok(gray_decoded()),
+        &ctx,
+    );
+    assert_eq!(
+        app.photo.as_ref().map(|p| p.path.clone()),
+        Some(PathBuf::from("b.ARW"))
+    );
+    // The latest request's own decode is shown.
+    app.open(gray_request("c.ARW"), &ctx);
+    let c_request = app.open_requests;
+    app.decode_finished(
+        c_request,
+        Box::new(gray_request("c.ARW")),
+        Ok(gray_decoded()),
+        &ctx,
+    );
+    assert_eq!(
+        app.photo.as_ref().map(|p| p.path.clone()),
+        Some(PathBuf::from("c.ARW"))
+    );
+    assert!(app.opening.is_none());
+}
+
+#[test]
 fn the_library_thumbnail_stands_in_while_a_photo_decodes() {
     let catalog = TempCatalog::new("loading-thumb");
     let Some(mut h) = app(&catalog) else { return };

@@ -73,8 +73,9 @@ impl RawlabApp {
     /// Show a photo in Develop: at once when it was decoded ahead, otherwise once it is
     /// decoded in the background.
     pub(super) fn open(&mut self, request: OpenRequest, ctx: &egui::Context) {
-        // A newer request replaces one still waiting for its prefetch.
+        // A newer request replaces one still waiting for its prefetch or its decode.
         self.open_when_prefetched = None;
+        self.open_requests += 1;
         if let Some(decoded) = self.prefetch.take(&request.path) {
             self.opening = None;
             self.photo_decoded(Box::new(request), Ok(decoded), ctx);
@@ -87,10 +88,27 @@ impl RawlabApp {
             self.open_when_prefetched = Some(request);
             return;
         }
+        let number = self.open_requests;
         self.jobs.spawn(ctx, move || {
             let result = decode(&request.path);
-            Job::Decoded(Box::new(request), result)
+            Job::Decoded(number, Box::new(request), result)
         });
+    }
+
+    /// A decode started by [`Self::open`] finished. Shown only if no photo was asked for
+    /// since: otherwise a slow decode would replace the photo the user moved on to.
+    pub(super) fn decode_finished(
+        &mut self,
+        request_number: u64,
+        request: Box<OpenRequest>,
+        result: Result<Decoded, String>,
+        ctx: &egui::Context,
+    ) {
+        if request_number != self.open_requests {
+            return;
+        }
+        self.opening = None;
+        self.photo_decoded(request, result, ctx);
     }
 
     /// A photo decoded ahead is ready: open it if it was asked for meanwhile, otherwise keep it.
