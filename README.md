@@ -39,6 +39,38 @@ it in Develop; edits are saved to the catalog automatically half a second after 
 changing them, and restored when you open the photo again. "Remove from catalog" forgets the
 photo and its edits and leaves the file alone.
 
+## Install on macOS (Apple silicon)
+
+rawlab installs like any other Mac app, into /Applications, and updates through Homebrew.
+This repository is its own Homebrew tap:
+
+```
+brew tap nmluong93/rawlab https://github.com/nmluong93/rawlab
+brew trust --cask nmluong93/rawlab/rawlab
+brew install --cask rawlab
+```
+
+Update with `brew update && brew upgrade --cask rawlab`. The app itself never goes online.
+
+The app is ad-hoc signed, not notarized. The cask clears the download quarantine flag so it
+opens normally. If you download the DMG from the Releases page by hand instead, the first
+launch is blocked: open System Settings > Privacy & Security and click Open Anyway.
+
+To build and install from source instead (no Gatekeeper prompt, since nothing is downloaded):
+
+```
+tools/macos/bundle.sh --install
+```
+
+### Releasing
+
+```
+tools/release.sh 0.2.0   # bumps Cargo.toml, Cargo.lock and Casks/rawlab.rb on a new branch
+```
+
+Push the branch and merge its pull request. The Release workflow then builds the DMG on a Mac
+runner, creates the `v0.2.0` tag and GitHub Release, and `brew upgrade` picks it up.
+
 ## Test and benchmark
 
 ```

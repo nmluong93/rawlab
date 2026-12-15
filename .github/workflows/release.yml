@@ -1,0 +1,85 @@
+name: Release
+
+# Publishes a GitHub Release with the macOS DMG whenever main carries a version that has no
+# release yet. A release starts with tools/release.sh, which bumps Cargo.toml and the Homebrew
+# cask on a branch; merging that pull request runs this workflow. Nothing is pushed to main:
+# the workflow only creates the tag and the release.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Casks/**
+      - packaging/**
+      - tools/macos/**
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build and publish macOS release
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # create the tag and the release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: version
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is already released; nothing to do."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: steps.version.outputs.exists == 'false'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - if: steps.version.outputs.exists == 'false'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos
+      # The cask test makes sure the cask points at the DMG this run is about to publish.
+      - name: Check the cask version
+        if: steps.version.outputs.exists == 'false'
+        run: cargo test --locked -p rawlab-app --test packaging
+      - name: Build rawlab.app and DMG
+        if: steps.version.outputs.exists == 'false'
+        run: tools/macos/bundle.sh
+      - name: Check the DMG
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          dmg="target/macos/rawlab-${{ steps.version.outputs.version }}-arm64.dmg"
+          mnt="$(mktemp -d)"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          codesign --verify --strict "$mnt/rawlab.app"
+          test -x "$mnt/rawlab.app/Contents/MacOS/rawlab"
+          hdiutil detach -quiet "$mnt"
+          shasum -a 256 "$dmg" | tee "$dmg.sha256"
+      - name: Publish release
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          gh release create "v$v" \
+            "target/macos/rawlab-$v-arm64.dmg" \
+            "target/macos/rawlab-$v-arm64.dmg.sha256" \
+            --target "$GITHUB_SHA" --title "rawlab $v" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

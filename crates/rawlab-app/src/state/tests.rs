@@ -20,6 +20,21 @@ fn as_shot_values_show_until_changed() {
 }
 
 #[test]
+fn no_white_balance_estimate_keeps_a_custom_white_balance() {
+    let mut s = state();
+    s.set(Slider::Temperature, 4100.0, true);
+    let before = s.recipe().white_balance;
+    assert!(!s.apply_auto(
+        s.revision(),
+        AutoTarget::WhiteBalance,
+        AutoResult::WhiteBalance(None)
+    ));
+    let target = AutoTarget::Slider(Slider::Tint);
+    assert!(!s.apply_auto(s.revision(), target, AutoResult::WhiteBalance(None)));
+    assert_eq!(s.recipe().white_balance, before);
+}
+
+#[test]
 fn moving_temperature_keeps_as_shot_tint() {
     let mut s = state();
     s.set(Slider::Temperature, 3000.0, true);
@@ -474,6 +489,130 @@ fn lens_summary_explains_the_profile_in_use() {
         "{}",
         s.text
     );
+}
+
+fn auto_values() -> rawlab_core::AutoSettings {
+    rawlab_core::AutoSettings {
+        exposure: 1.25,
+        contrast: 12.0,
+        highlights: -40.0,
+        shadows: 30.0,
+        whites: 15.0,
+        blacks: -10.0,
+        vibrance: 20.0,
+        saturation: 5.0,
+    }
+}
+
+#[test]
+fn auto_button_sets_its_sliders_in_one_undo_step() {
+    let mut s = state();
+    s.set(Slider::Texture, 25.0, true);
+    let rev = s.revision();
+    assert!(s.apply_auto(rev, AutoTarget::Tone, AutoResult::Tone(auto_values())));
+    assert_eq!(s.value(Slider::Exposure), 1.25);
+    assert_eq!(s.value(Slider::Highlights), -40.0);
+    assert_eq!(s.value(Slider::Saturation), 5.0);
+    assert_eq!(s.value(Slider::Texture), 25.0, "Auto leaves other sliders alone");
+    s.undo();
+    for sl in Slider::AUTO {
+        assert_eq!(s.value(sl), 0.0, "{sl:?}");
+    }
+    assert_eq!(s.value(Slider::Texture), 25.0);
+}
+
+#[test]
+fn auto_values_cover_exactly_the_auto_sliders() {
+    let mut r = EditRecipe::default();
+    auto_values().write(&mut r);
+    let s = state().with_recipe_for_test(r);
+    let base = state();
+    for sl in Slider::every() {
+        let changed = s.value(sl) != base.value(sl);
+        assert_eq!(changed, Slider::AUTO.contains(&sl), "{sl:?}");
+    }
+}
+
+#[test]
+fn stale_auto_results_are_dropped() {
+    let mut s = state();
+    let rev = s.revision();
+    s.set(Slider::Exposure, -1.0, true);
+    assert!(!s.apply_auto(rev, AutoTarget::Tone, AutoResult::Tone(auto_values())));
+    assert_eq!(s.value(Slider::Exposure), -1.0);
+}
+
+#[test]
+fn shift_double_click_sets_only_that_slider() {
+    let mut s = state();
+    s.set(Slider::Exposure, -0.5, true);
+    let target = AutoTarget::for_slider(Slider::Shadows).expect("Shadows has an Auto value");
+    assert!(s.apply_auto(s.revision(), target, AutoResult::Tone(auto_values())));
+    assert_eq!(s.value(Slider::Shadows), 30.0);
+    assert_eq!(s.value(Slider::Exposure), -0.5);
+    s.undo();
+    assert_eq!(s.value(Slider::Shadows), 0.0);
+    assert_eq!(AutoTarget::for_slider(Slider::Texture), None);
+    assert_eq!(
+        AutoTarget::on_double_click(Slider::Shadows, true),
+        Some(AutoTarget::Slider(Slider::Shadows))
+    );
+    assert_eq!(
+        AutoTarget::on_double_click(Slider::Shadows, false),
+        None,
+        "plain double-click resets"
+    );
+    assert_eq!(
+        AutoTarget::on_double_click(Slider::Texture, true),
+        None,
+        "no Auto value: reset"
+    );
+    assert_eq!(AutoTarget::for_slider(Slider::Curve(CurveParam::Lights)), None);
+}
+
+#[test]
+fn auto_white_balance_and_per_slider_white_balance() {
+    let auto_wb = WhiteBalance::Custom {
+        temperature: 3400.0,
+        tint: 12.0,
+    };
+    let mut s = state();
+    assert!(s.apply_auto(
+        s.revision(),
+        AutoTarget::WhiteBalance,
+        AutoResult::WhiteBalance(Some(auto_wb))
+    ));
+    assert_eq!(s.recipe().white_balance, auto_wb);
+
+    // Shift+double-click on Temp takes only the temperature, keeping the as-shot tint.
+    let mut s = state();
+    let target = AutoTarget::for_slider(Slider::Temperature).expect("Temp has an Auto value");
+    assert!(s.apply_auto(s.revision(), target, AutoResult::WhiteBalance(Some(auto_wb))));
+    assert_eq!(s.value(Slider::Temperature), 3400.0);
+    assert_eq!(s.value(Slider::Tint), 4.0);
+}
+
+#[test]
+fn run_auto_answers_with_the_kind_of_value_asked_for() {
+    let frame = rawlab_core::synthetic::gradient_frame(64, 48);
+    let proxy = rawlab_core::AnalysisProxy::from_frame(&frame);
+    let r = EditRecipe::default();
+    assert!(matches!(
+        run_auto(AutoTarget::Tone, &proxy, &frame, &r),
+        AutoResult::Tone(_)
+    ));
+    assert!(matches!(
+        run_auto(AutoTarget::WhiteBalance, &proxy, &frame, &r),
+        AutoResult::WhiteBalance(_)
+    ));
+    assert!(matches!(
+        run_auto(AutoTarget::Slider(Slider::Tint), &proxy, &frame, &r),
+        AutoResult::WhiteBalance(_)
+    ));
+    assert!(matches!(
+        run_auto(AutoTarget::Slider(Slider::Whites), &proxy, &frame, &r),
+        AutoResult::Tone(_)
+    ));
 }
 
 // Library, autosave and thumbnail cache.
