@@ -83,6 +83,8 @@ fn open_gray_photo(h: &mut Harness<'_, RawlabApp>) {
         &ctx,
     );
     h.run();
+    let steps = h.state().photo.as_ref().map(|p| p.state.history().steps().len());
+    assert_eq!(steps, Some(1), "opening a photo must not record edits");
 }
 
 /// Mean brightness (0..255) of the middle of the photo preview as it appears on screen.

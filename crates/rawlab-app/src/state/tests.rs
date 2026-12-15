@@ -105,6 +105,20 @@ fn reset_all_is_undoable() {
 }
 
 #[test]
+fn slider_widget_snaps_are_not_edits() {
+    // An as-shot white balance off the slider grid, rounded by the widget when drawn.
+    assert!(Slider::Temperature.is_snap_of(5237.0, 5250.0));
+    assert!(Slider::Tint.is_snap_of(4.37, 4.0));
+    assert!(Slider::Exposure.is_snap_of(0.437, 0.45));
+    // Clamped into range.
+    assert!(Slider::Temperature.is_snap_of(1500.0, 2000.0));
+    // One step or more is a real move.
+    assert!(!Slider::Temperature.is_snap_of(5237.0, 5300.0));
+    assert!(!Slider::Tint.is_snap_of(4.0, 5.0));
+    assert!(!Slider::Exposure.is_snap_of(0.45, 0.5));
+}
+
+#[test]
 fn old_process_version_updates_in_one_undoable_step() {
     let old = EditRecipe {
         process_version: 1,

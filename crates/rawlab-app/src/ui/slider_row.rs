@@ -15,7 +15,8 @@ pub struct RowResponse {
 /// Draw one slider. Double-click resets it; Shift+double-click asks for its Auto value.
 pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> RowResponse {
     let (lo, hi) = s.range();
-    let mut v = st.value(s);
+    let current = st.value(s);
+    let mut v = current;
     ui.horizontal(|ui| {
         let label = ui
             .add_sized(
@@ -33,7 +34,8 @@ pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> RowResp
         }
         // Tie the slider to its label, so screen readers and UI tests find it by name.
         let resp = ui.add(slider).labelled_by(label.id);
-        if resp.changed() {
+        // The widget snaps an off-grid value when it first draws it; that is not an edit.
+        if resp.changed() && !s.is_snap_of(current, v) {
             st.set(s, v, resp.drag_started() || !resp.dragged());
         }
         let mut auto = None;
