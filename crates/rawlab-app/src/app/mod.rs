@@ -12,13 +12,17 @@
 //! - `library`: the catalog: import, the grid, opening and removing photos.
 //! - `masks`: the Masks tool on the photo (gradients, brush, outlines).
 //! - `marks`: star ratings and pick / reject flags.
+//! - `card_import`: the import window: read a card, copy photos into the library.
+//! - `library_folder`: which library is open: launch, open, create, close, its lock.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `settings`: Copy / Paste, Sync and presets.
 //! - `white_balance`: the white balance eyedropper.
 //! - `save`: autosave of edits, with retries while the catalog is busy.
+//! - `tests`: the whole app driven headless on a GPU with `egui_kittest`.
 //! - `auto`: Auto requests, run on a worker and applied to the open photo.
 
 mod auto;
+mod card_import;
 mod crop;
 mod develop;
 mod export;
@@ -26,6 +30,7 @@ mod histogram;
 mod history;
 mod keys;
 mod library;
+mod library_folder;
 mod marks;
 mod masks;
 mod save;
@@ -34,6 +39,9 @@ mod shell;
 mod thumbnails;
 mod view;
 mod white_balance;
+
+#[cfg(test)]
+mod tests;
 
 pub use shell::RawlabApp;
 

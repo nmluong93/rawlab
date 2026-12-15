@@ -54,7 +54,9 @@ crates/
                   function as the pipeline), vibrance/saturation, auto white balance
     src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),
                   schema (migrations on PRAGMA user_version), marks (ratings, flags), history
-                  (edit history, snapshots), import, thumbnail
+                  (edit history, snapshots), import, thumbnail, library (the library folder),
+                  paths (relative photo paths), lock, sources (camera cards), copy (verified
+                  copy import into dated folders)
     src/presets/  preset files: store (shared), develop presets, export presets
     src/          history (EditHistory), histogram, straighten (auto angle), naming
                   (export file name templates)
@@ -65,12 +67,14 @@ crates/
                   layouts), device
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; develop: open photo, preview; view:
-                  zoom, Before/After; export: batch export queue; library, marks; settings:
-                  Copy/Paste, Sync, presets; history; masks; crop; white_balance; histogram;
-                  thumbnails; save: autosave), jobs (background work), state/ (testable
-                  logic: slider, editor, auto, history, view, crop_edit, mask_edit,
-                  curve_edit, export_dialog, batch_export, files, library, library_filter,
-                  settings_copy, shortcuts, white_balance, pending_saves, thumb_cache),
+                  zoom, Before/After; export: batch export queue; library, marks;
+                  library_folder: open, create, close a library, its lock; card_import: the
+                  import window and copy; settings: Copy/Paste, Sync, presets; history;
+                  masks; crop; white_balance; histogram; thumbnails; save: autosave), jobs
+                  (background work), state/ (testable logic: slider, editor, auto, history,
+                  view, crop_edit, mask_edit, curve_edit, export_dialog, batch_export, files,
+                  library, library_filter, settings_copy, shortcuts, white_balance,
+                  pending_saves, thumb_cache, settings, gate, card_import),
                   ui/ (panels and widgets)
 ```
 
@@ -98,11 +102,15 @@ crates/
   tolerance.
 - **Working color space:** linear, wide gamut (Rec.2020 primaries, D65). Output transforms happen
   only at display and export.
-- **Catalog:** SQLite via `rusqlite` (bundled), one file at `~/Pictures/rawlab/rawlab-catalog.db`
-  in WAL mode. Photos are referenced by the canonical path of their original; recipes are stored
-  as versioned JSON (`NULL` = not edited) and thumbnails as small JPEGs. Schema changes are new
-  entries in `catalog/schema.rs` `MIGRATIONS`, never edits to shipped ones. A catalog or recipe
-  from a newer build is refused, never overwritten. Each thread opens its own `Catalog`.
+- **Catalog:** SQLite via `rusqlite` (bundled), one file `rawlab-catalog.db` in WAL mode, inside
+  a library folder the user chooses (any drive; `catalog/library.rs`). Photos are referenced by
+  the canonical path of their original, stored relative to the library folder when inside it
+  (`catalog/paths.rs`), so a library works wherever its drive is mounted. A `.rawlab-lock` file
+  keeps a second computer out (`catalog/lock.rs`). Per-computer settings (last and recent
+  libraries) live in the OS settings folder (`state/settings.rs`), never in the app bundle or
+  the library. Recipes are stored as versioned JSON (`NULL` = not edited) and thumbnails as
+  small JPEGs. Schema changes are new entries in `catalog/schema.rs` `MIGRATIONS`, never edits
+  to shipped ones. A catalog or recipe from a newer build is refused, never overwritten. Each thread opens its own `Catalog`.
 
 ## Code conventions
 
@@ -195,6 +203,14 @@ Follow these in every change. A PR that breaks one says why in its description.
 - GPU output is checked against the CPU reference pipeline on synthetic images (within 2/255).
 - UI logic that is not drawing (state changes, slider-to-recipe mapping) lives in plain
   functions so it can be unit tested without a window.
+- **UI tests** (`rawlab-app/src/ui/tests.rs`) drive the real panels headless with
+  `egui_kittest`: find a widget by its label, click or drag it, check the recipe. A new panel
+  row or dialog control gets one. Every input widget needs an accessible name (tie it to its
+  label with `labelled_by`); the harness fails the test otherwise.
+- **Whole-app tests** (`rawlab-app/src/app/tests.rs`) run the real `RawlabApp` headless on a
+  GPU with a throwaway library (`RawlabApp::with_library`, never the user's): open a synthetic
+  photo, move a slider, check the rendered preview, press shortcuts. Skipped without a GPU.
+- CI launches the real app on macOS with `rawlab --smoke-test` (draws a few frames, quits).
 - RAW sample files are **not committed** (too large). Put them in `test-images/` (git-ignored).
   Tests that need them are `#[ignore]` and run with `cargo test -- --ignored`.
 - GPU tests run where an adapter exists and are skipped otherwise.

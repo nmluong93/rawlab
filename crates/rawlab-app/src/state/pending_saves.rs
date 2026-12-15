@@ -77,6 +77,20 @@ impl PendingSaves {
     }
 
     /// Forget a photo's edits (it was removed from the catalog); its workers stop writing.
+    /// Whether any handed-off edits are still waiting for their worker.
+    pub fn has_any(&self) -> bool {
+        !self.by_photo.is_empty()
+    }
+
+    /// Forget every photo's pending edits and stop all their workers: the library is no
+    /// longer ours to write.
+    pub fn forget_all(&mut self) {
+        let ids: Vec<PhotoId> = self.latest.keys().copied().collect();
+        for id in ids {
+            self.forget(id);
+        }
+    }
+
     pub fn forget(&mut self, id: PhotoId) {
         self.by_photo.remove(&id);
         if self.latest.contains_key(&id) {
@@ -138,5 +152,18 @@ mod tests {
         assert!(!a.is_current());
         assert!(b.is_current());
         assert_eq!(pending.recipe(PhotoId(2)), Some(&edited(2.0)));
+    }
+
+    #[test]
+    fn forget_all_stops_every_worker() {
+        let mut pending = PendingSaves::default();
+        let a = pending.hand_off(PhotoId(1), edited(1.0));
+        let b = pending.hand_off(PhotoId(2), edited(2.0));
+        assert!(pending.has_any());
+        pending.forget_all();
+        assert!(!pending.has_any());
+        assert!(!a.is_current() && !b.is_current());
+        assert_eq!(pending.recipe(PhotoId(1)), None);
+        assert_eq!(pending.recipe(PhotoId(2)), None);
     }
 }

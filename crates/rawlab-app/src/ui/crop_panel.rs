@@ -33,13 +33,15 @@ pub fn crop_section(
             ui.horizontal(|ui| {
                 ui.label("Aspect:");
                 let before = tool.aspect;
-                egui::ComboBox::from_id_salt("crop aspect")
+                let _ = egui::ComboBox::from_id_salt("crop aspect")
                     .selected_text(tool.aspect.label())
                     .show_ui(ui, |ui| {
                         for a in Aspect::ALL {
                             ui.selectable_value(&mut tool.aspect, a, a.label());
                         }
-                    });
+                    })
+            .response
+            .accessible_name("Aspect");
                 let flipped = ui
                     .toggle_value(&mut tool.portrait, "Portrait")
                     .on_hover_text("Swap width and height of the ratio (X)")

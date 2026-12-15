@@ -55,7 +55,7 @@ pub fn export_dialog(
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Preset:");
-                egui::ComboBox::from_id_salt("export preset")
+                let _ = egui::ComboBox::from_id_salt("export preset")
                     .selected_text(
                         presets
                             .iter()
@@ -76,7 +76,9 @@ pub fn export_dialog(
                         if presets.is_empty() {
                             ui.weak("No export presets yet");
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name("Preset");
                 ui.add(
                     egui::TextEdit::singleline(preset_name)
                         .hint_text("New preset name")
@@ -126,8 +128,10 @@ pub fn export_dialog(
             ui.heading("File Naming");
             ui.horizontal(|ui| {
                 ui.label("Template:");
-                ui.add(egui::TextEdit::singleline(&mut options.template).desired_width(180.0));
-                egui::ComboBox::from_id_salt("naming templates")
+                let _ = ui
+                    .add(egui::TextEdit::singleline(&mut options.template).desired_width(180.0))
+                    .accessible_name("File name template");
+                let _ = egui::ComboBox::from_id_salt("naming templates")
                     .selected_text("Presets")
                     .show_ui(ui, |ui| {
                         for (t, label) in TEMPLATES {
@@ -135,7 +139,9 @@ pub fn export_dialog(
                                 options.template = t.to_string();
                             }
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name("Naming templates");
             });
             ui.label(egui::RichText::new(format!("Tokens: {TOKENS}")).small().weak());
             ui.label(&info.example);
@@ -144,17 +150,20 @@ pub fn export_dialog(
             ui.heading("File Settings");
             let s = &mut options.settings;
             ui.horizontal(|ui| {
-                ui.label("Quality:");
-                ui.add(egui::Slider::new(&mut s.quality, 0..=100));
+                // Widgets are tied to their labels so screen readers and UI tests find them.
+                let label = ui.label("Quality:");
+                ui.add(egui::Slider::new(&mut s.quality, 0..=100))
+                    .labelled_by(label.id);
             });
             ui.horizontal(|ui| {
                 let mut limit = s.limit_kb.is_some();
-                ui.checkbox(&mut limit, "Limit File Size To:");
+                let label = ui.checkbox(&mut limit, "Limit File Size To:");
                 let mut kb = s.limit_kb.unwrap_or(100);
                 ui.add_enabled(
                     limit,
                     egui::DragValue::new(&mut kb).range(1..=100_000).suffix(" K"),
-                );
+                )
+                .labelled_by(label.id);
                 s.limit_kb = limit.then_some(kb);
             });
 
@@ -162,7 +171,7 @@ pub fn export_dialog(
             ui.heading("Image Sizing");
             ui.horizontal(|ui| {
                 let mut on = s.resize != Resize::None;
-                ui.checkbox(&mut on, "Resize to Fit:");
+                let label = ui.checkbox(&mut on, "Resize to Fit:");
                 let mut kind = ResizeKind::of(s.resize).unwrap_or(ResizeKind::LongEdge);
                 ui.add_enabled_ui(on, |ui| {
                     egui::ComboBox::from_id_salt("resize kind")
@@ -171,7 +180,9 @@ pub fn export_dialog(
                             for k in ResizeKind::ALL {
                                 ui.selectable_value(&mut kind, k, k.label());
                             }
-                        });
+                        })
+                        .response
+                        .labelled_by(label.id);
                 });
                 s.resize = set_resize(s.resize, on.then_some(kind));
             });

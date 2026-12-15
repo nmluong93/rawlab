@@ -60,6 +60,8 @@ impl RawlabApp {
         let points = egui::vec2(layout.size.0 as f32 / ppp, layout.size.1 as f32 / ppp);
         let rect = egui::Rect::from_center_size(area.center(), points);
         let response = ui.allocate_rect(area, egui::Sense::click_and_drag());
+        // Named, so screen readers and UI tests can find the photo.
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Photo preview"));
         ui.painter().image(
             id,
             rect,

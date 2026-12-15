@@ -471,6 +471,30 @@ fn lens_summary_explains_the_profile_in_use() {
     );
 }
 
+#[test]
+fn launch_args_take_a_file_and_the_smoke_test_flag() {
+    use std::ffi::OsString;
+    let args = |v: &[&str]| LaunchArgs::parse(v.iter().map(OsString::from)).unwrap();
+    assert_eq!(args(&[]), LaunchArgs::default());
+    let a = args(&["--smoke-test", "a.ARW"]);
+    assert!(a.smoke_test);
+    assert_eq!(a.file.as_deref(), Some(std::path::Path::new("a.ARW")));
+    assert!(!args(&["a.ARW"]).smoke_test);
+}
+
+#[test]
+fn launch_args_refuse_an_unknown_flag() {
+    let err = LaunchArgs::parse(["--smoke_test"].map(std::ffi::OsString::from)).unwrap_err();
+    assert!(err.contains("--smoke_test"), "{err}");
+}
+
+#[test]
+fn smoke_test_closes_after_enough_frames() {
+    assert!(!smoke_test_done(0));
+    assert!(!smoke_test_done(launch::SMOKE_TEST_FRAMES - 1));
+    assert!(smoke_test_done(launch::SMOKE_TEST_FRAMES));
+}
+
 fn auto_values() -> rawlab_core::AutoSettings {
     rawlab_core::AutoSettings {
         exposure: 1.25,
@@ -646,14 +670,6 @@ mod library {
             |p| p != Path::new("/photos/b.arw"),
         );
         l
-    }
-
-    #[test]
-    fn catalog_lives_in_pictures() {
-        assert_eq!(
-            default_catalog_path(Path::new("/Users/me")),
-            PathBuf::from("/Users/me/Pictures/rawlab/rawlab-catalog.db")
-        );
     }
 
     #[test]
@@ -1152,4 +1168,286 @@ fn mask_edits_go_through_history() {
     s.undo();
     s.undo();
     assert!(s.recipe().masks.is_empty());
+}
+
+mod libraries {
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+
+    use rawlab_core::catalog::LockOwner;
+
+    use super::super::gate::ago;
+    use super::super::settings::RECENT_LIBRARIES;
+    use super::super::*;
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    #[test]
+    fn settings_survive_a_round_trip_and_bad_files_start_fresh() {
+        let mut s = Settings::default();
+        s.remember(&p("/Volumes/SSD/rawlab Library"), Some("abc".into()));
+        assert_eq!(Settings::from_json(&s.to_json()), s);
+        assert_eq!(Settings::from_json("not json"), Settings::default());
+        // Settings written by a build with fewer fields still load.
+        assert_eq!(Settings::from_json("{}"), Settings::default());
+    }
+
+    #[test]
+    fn recent_libraries_are_newest_first_without_repeats() {
+        let mut s = Settings::default();
+        for i in 0..RECENT_LIBRARIES + 2 {
+            s.remember(&p(&format!("/lib{i}")), None);
+        }
+        s.remember(&p("/lib3"), Some("id3".into()));
+        assert_eq!(s.recent.len(), RECENT_LIBRARIES);
+        assert_eq!(s.recent[0], p("/lib3"));
+        assert_eq!(s.recent.iter().filter(|r| **r == p("/lib3")).count(), 1);
+        assert_eq!(s.last_library, Some(p("/lib3")));
+        assert_eq!(s.last_library_id.as_deref(), Some("id3"));
+        s.forget_last();
+        assert_eq!((s.last_library, s.last_library_id), (None, None));
+        assert_eq!(s.recent.len(), RECENT_LIBRARIES);
+    }
+
+    #[test]
+    fn settings_live_in_each_systems_settings_folder_never_in_the_app() {
+        let home = Path::new("/Users/me");
+        let none = |_: &str| None::<OsString>;
+        assert_eq!(
+            settings_file(home, "macos", none),
+            p("/Users/me/Library/Application Support/rawlab/settings.json")
+        );
+        assert_eq!(
+            settings_file(Path::new("/home/me"), "linux", none),
+            p("/home/me/.config/rawlab/settings.json")
+        );
+        let xdg = |k: &str| (k == "XDG_CONFIG_HOME").then(|| OsString::from("/cfg"));
+        assert_eq!(settings_file(home, "linux", xdg), p("/cfg/rawlab/settings.json"));
+        let relative = |_: &str| Some(OsString::from("cfg"));
+        assert_eq!(
+            settings_file(Path::new("/home/me"), "linux", relative),
+            p("/home/me/.config/rawlab/settings.json")
+        );
+        let appdata = |k: &str| (k == "APPDATA").then(|| OsString::from("C:/Users/me/AppData/Roaming"));
+        assert_eq!(
+            settings_file(Path::new("C:/Users/me"), "windows", appdata),
+            p("C:/Users/me/AppData/Roaming/rawlab/settings.json")
+        );
+    }
+
+    #[test]
+    fn launch_opens_the_last_library_or_says_it_is_missing() {
+        let legacy = p("/Users/me/Pictures/rawlab");
+        let mut s = Settings::default();
+        s.remember(&p("/Volumes/SSD/rawlab Library"), Some("id".into()));
+        assert_eq!(
+            startup(&s, &legacy, |_| true),
+            Startup::Open(p("/Volumes/SSD/rawlab Library"))
+        );
+        assert_eq!(
+            startup(&s, &legacy, |_| false),
+            Startup::Missing {
+                folder: p("/Volumes/SSD/rawlab Library"),
+                id: Some("id".into())
+            }
+        );
+    }
+
+    #[test]
+    fn first_launch_keeps_an_old_catalog_or_asks() {
+        let legacy = legacy_library_folder(Path::new("/Users/me"));
+        assert_eq!(legacy, p("/Users/me/Pictures/rawlab"));
+        let fresh = Settings::default();
+        assert_eq!(
+            startup(&fresh, &legacy, |f| f == legacy),
+            Startup::Open(legacy.clone())
+        );
+        assert_eq!(startup(&fresh, &legacy, |_| false), Startup::Choose);
+        // After closing a library on purpose, launch asks again instead of reopening the old one.
+        let mut closed = Settings::default();
+        closed.remember(&p("/Volumes/SSD/rawlab Library"), None);
+        closed.forget_last();
+        assert_eq!(startup(&closed, &legacy, |_| true), Startup::Choose);
+        assert_eq!(
+            suggested_library_parent(Path::new("/Users/me")),
+            p("/Users/me/Pictures")
+        );
+    }
+
+    fn owner(host: &str) -> LockOwner {
+        LockOwner {
+            host: host.into(),
+            pid: 7,
+            since: 1_000,
+            heartbeat: 1_000 + 3_600,
+        }
+    }
+
+    #[test]
+    fn library_screens_explain_what_happened() {
+        let folder = p("/Volumes/SSD/rawlab Library");
+        let now = 1_000 + 3_600 + 30;
+        let (title, text) = gate_text(&Gate::Missing(folder.clone()), "Air", now);
+        assert_eq!(title, "Library not found");
+        assert!(text.contains("/Volumes/SSD/rawlab Library") && text.contains("plug the drive in"));
+        let (title, text) = gate_text(&Gate::Locked(folder.clone(), owner("Studio")), "Air", now);
+        assert_eq!(title, "Library in use");
+        assert!(
+            text.contains("open on Studio (opened 1 hour ago, last active just now)"),
+            "{text}"
+        );
+        let (_, text) = gate_text(&Gate::Locked(folder.clone(), owner("Air")), "Air", now);
+        assert!(text.contains("another rawlab window on this computer"), "{text}");
+        let (title, _) = gate_text(&Gate::Choose, "Air", now);
+        assert_eq!(title, "Choose a library");
+        let (_, text) = gate_text(&Gate::Failed(folder, "disk full".into()), "Air", now);
+        assert!(text.ends_with(": disk full"));
+    }
+
+    #[test]
+    fn taking_over_names_the_other_computer_and_lost_edits() {
+        assert_eq!(
+            taken_over_status("Studio", false),
+            "Studio opened this library, so rawlab stopped using it."
+        );
+        assert_eq!(
+            taken_over_status("Studio", true),
+            "Studio opened this library, so rawlab stopped using it. Your last edits were not saved."
+        );
+    }
+
+    #[test]
+    fn ages_read_naturally() {
+        assert_eq!(ago(-5), "just now");
+        assert_eq!(ago(59), "just now");
+        assert_eq!(ago(60), "1 minute ago");
+        assert_eq!(ago(150), "2 minutes ago");
+        assert_eq!(ago(7_200), "2 hours ago");
+        assert_eq!(ago(86_400 * 3), "3 days ago");
+    }
+}
+
+mod import_window {
+    use std::path::{Path, PathBuf};
+
+    use rawlab_core::PhotoId;
+    use rawlab_core::catalog::{CardPhoto, CopyReport, NewPhoto};
+
+    use super::super::card_import::format_bytes;
+    use super::super::*;
+
+    fn card_photo(name: &str, size: u64, known: bool) -> CardPhoto {
+        CardPhoto {
+            photo: NewPhoto {
+                path: PathBuf::from("/Volumes/CARD/DCIM/100MSDCF").join(name),
+                file_size: size,
+                ..Default::default()
+            },
+            thumbnail: None,
+            already_imported: known,
+        }
+    }
+
+    fn scanned() -> ImportDialog {
+        let mut d = ImportDialog::new(vec![PathBuf::from("/Volumes/CARD")], None);
+        d.start_scan(PathBuf::from("/Volumes/CARD"));
+        d.scanned(
+            Path::new("/Volumes/CARD"),
+            vec![
+                card_photo("a.ARW", 25_000_000, false),
+                card_photo("b.ARW", 25_000_000, true),
+                card_photo("c.ARW", 30_000_000, false),
+            ],
+            vec![(PathBuf::from("/Volumes/CARD/DCIM/bad.ARW"), "broken".into())],
+        );
+        d
+    }
+
+    #[test]
+    fn a_single_card_is_read_at_once_and_copies_go_by_date() {
+        let d = ImportDialog::new(vec![PathBuf::from("/Volumes/CARD")], None);
+        assert_eq!(d.first_source(), Some(PathBuf::from("/Volumes/CARD")));
+        assert_eq!((d.mode, &d.destination), (ImportMode::Copy, &Destination::ByDate));
+        let two = ImportDialog::new(
+            vec![PathBuf::from("/a"), PathBuf::from("/b")],
+            Some(PathBuf::from("/x")),
+        );
+        assert_eq!(two.first_source(), None);
+        // The folder picked last time is used again.
+        assert_eq!(two.destination, Destination::Folder(PathBuf::from("/x")));
+    }
+
+    #[test]
+    fn photos_already_in_the_library_start_unticked_and_stay_so() {
+        let mut d = scanned();
+        assert_eq!(
+            (d.is_ticked(0), d.is_ticked(1), d.is_ticked(2)),
+            (true, false, true)
+        );
+        d.set_ticked(1, true);
+        assert!(!d.is_ticked(1));
+        d.tick_all(false);
+        assert!(!d.can_import());
+        d.tick_all(true);
+        let names: Vec<_> = d.selected().iter().map(|p| p.photo.path.clone()).collect();
+        assert_eq!(names.len(), 2);
+        assert!(d.can_import());
+        assert_eq!(
+            d.summary(),
+            "2 of 3 photos selected (55 MB) · 1 already in the library · 1 could not be read"
+        );
+    }
+
+    #[test]
+    fn a_late_scan_of_another_source_is_ignored() {
+        let mut d = scanned();
+        d.start_scan(PathBuf::from("/Users/me/Desktop"));
+        assert_eq!(d.summary(), "Reading...");
+        assert!(!d.can_import());
+        d.scanned(
+            Path::new("/Volumes/CARD"),
+            vec![card_photo("z.ARW", 1, false)],
+            vec![],
+        );
+        assert!(d.scanning && d.photos.is_empty());
+    }
+
+    #[test]
+    fn sizes_and_progress_read_naturally() {
+        assert_eq!(format_bytes(512_000), "512 KB");
+        assert_eq!(format_bytes(4_900_000_000), "4.9 GB");
+        assert_eq!(format_bytes(25_000_000), "25 MB");
+        assert_eq!(copy_fraction(50, 200), 0.25);
+        assert_eq!(copy_fraction(0, 0), 1.0);
+        assert_eq!(copy_fraction(300, 200), 1.0);
+    }
+
+    #[test]
+    fn the_copy_result_says_where_photos_went_and_what_failed() {
+        let library = Path::new("/Volumes/SSD/rawlab Library");
+        let mut r = CopyReport {
+            photos: vec![PhotoId(1), PhotoId(2)],
+            bytes: 4_900_000_000,
+            skipped: 18,
+            ..Default::default()
+        };
+        r.folders.insert(library.join("Photos/2026/2026-12-14"));
+        assert_eq!(
+            copy_status(&r, library),
+            "Copied 2 photos (4.9 GB) to Photos/2026/2026-12-14 · 18 already in the library"
+        );
+        r.folders.insert(library.join("Photos/2026/2026-12-15"));
+        r.failed.push((
+            PathBuf::from("/Volumes/CARD/DCIM/_DSC3.ARW"),
+            "card read error".into(),
+        ));
+        r.cancelled = true;
+        assert_eq!(
+            copy_status(&r, library),
+            "Import stopped after 2 photos (4.9 GB) into 2 folders · 18 already in the library · \
+             1 failed: _DSC3.ARW: card read error"
+        );
+    }
 }

@@ -3,48 +3,16 @@
 
 use std::path::{Path, PathBuf};
 
-use rawlab_core::catalog::{ImportReport, collect_raw_files, import_files};
+use rawlab_core::catalog::{ImportReport, collect_raw_files, import_files_while};
 use rawlab_core::{Catalog, EditRecipe, PhotoId};
 
 use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
-use crate::state::{
-    Module, UI_CATALOG_BUSY_WAIT, default_catalog_path, import_status, open_dialog_extensions,
-};
+use crate::state::{Module, import_status, open_dialog_extensions};
 use crate::ui::{LibraryAction, confirm_remove, filter_bar, library_grid, photo_info};
 
 impl RawlabApp {
-    /// Open (or create) the catalog in its default place and list its photos.
-    pub(super) fn open_catalog(&mut self) {
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-        let Some(path) = home.map(|h| default_catalog_path(Path::new(&h))) else {
-            self.status = "No home folder found, so there is no catalog: edits are not saved.".into();
-            return;
-        };
-        match Catalog::open(&path) {
-            Ok(catalog) => {
-                if let Err(e) = catalog.set_busy_timeout(UI_CATALOG_BUSY_WAIT) {
-                    log::warn!("could not shorten the catalog's busy wait: {e}");
-                }
-                self.catalog = Some(catalog);
-                self.refresh_library();
-                self.status = if self.library.photos().is_empty() {
-                    "Import photos to start (Cmd+Shift+I).".into()
-                } else {
-                    format!("Catalog: {}", path.display())
-                };
-            }
-            Err(e) => {
-                self.status = format!(
-                    "Could not open the catalog {}: {e}. Edits are not saved.",
-                    path.display()
-                );
-            }
-        }
-        self.catalog_path = Some(path);
-    }
-
-    fn refresh_library(&mut self) {
+    pub(super) fn refresh_library(&mut self) {
         let Some(catalog) = &self.catalog else { return };
         match catalog.photos() {
             Ok(photos) => self.library.set_photos(photos, Path::exists),
@@ -101,6 +69,7 @@ impl RawlabApp {
             return;
         }
         self.importing = Some("Importing...".into());
+        let released = self.lock.released.clone();
         self.jobs.spawn(ctx, move || {
             // The worker uses its own connection; the catalog's WAL mode lets the UI keep reading.
             let result = Catalog::open(&catalog_path)
@@ -108,7 +77,9 @@ impl RawlabApp {
                 .map(|mut catalog| {
                     let decoder = rawlab_core::decode::default_decoder();
                     let files = collect_raw_files(&inputs, decoder.extensions());
-                    import_files(&mut catalog, &files, decoder.as_ref())
+                    // Stop writing if another computer takes the library over meanwhile.
+                    let keep_going = || !released.load(std::sync::atomic::Ordering::SeqCst);
+                    import_files_while(&mut catalog, &files, decoder.as_ref(), keep_going)
                 });
             Job::Imported { open_first, result }
         });
@@ -133,6 +104,10 @@ impl RawlabApp {
         result: Result<ImportReport, String>,
         ctx: &egui::Context,
     ) {
+        if self.catalog.is_none() {
+            // The library was closed or taken over meanwhile; its status says so.
+            return;
+        }
         let report = match result {
             Ok(report) => report,
             Err(e) => {

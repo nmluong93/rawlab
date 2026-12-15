@@ -174,7 +174,7 @@ fn cell(
 
     let mut name = photo.file_name.clone();
     if photo.edited {
-        name.push_str("  ✎");
+        name.push_str("  ✏");
     }
     let text_color = if missing {
         visuals.error_fg_color

@@ -9,20 +9,24 @@ pub fn filter_bar(ui: &mut egui::Ui, current: &LibraryFilter) -> Option<LibraryF
     let mut f = current.clone();
     ui.horizontal(|ui| {
         ui.label("Filter:");
-        egui::ComboBox::from_id_salt("filter-rating")
+        let _ = egui::ComboBox::from_id_salt("filter-rating")
             .selected_text(rating_label(f.min_rating))
             .show_ui(ui, |ui| {
                 for r in 0..=MAX_RATING {
                     ui.selectable_value(&mut f.min_rating, r, rating_label(r));
                 }
-            });
-        egui::ComboBox::from_id_salt("filter-flag")
+            })
+            .response
+            .accessible_name("Rating filter");
+        let _ = egui::ComboBox::from_id_salt("filter-flag")
             .selected_text(f.flag.label())
             .show_ui(ui, |ui| {
                 for flag in FlagFilter::ALL {
                     ui.selectable_value(&mut f.flag, flag, flag.label());
                 }
-            });
+            })
+            .response
+            .accessible_name("Flag filter");
         ui.checkbox(&mut f.edited_only, "Edited");
         ui.add(
             egui::TextEdit::singleline(&mut f.text)

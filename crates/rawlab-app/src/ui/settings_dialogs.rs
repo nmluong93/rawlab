@@ -45,7 +45,9 @@ pub fn settings_dialog(ctx: &egui::Context, dialog: &mut SettingsDialog) -> Opti
                 SettingsDialog::SavePreset { name, groups } => {
                     ui.horizontal(|ui| {
                         ui.label("Name:");
-                        ui.text_edit_singleline(name).request_focus();
+                        ui.text_edit_singleline(name)
+                            .accessible_name("Preset name")
+                            .request_focus();
                     });
                     ui.label("Settings the preset sets:");
                     group_boxes(ui, groups);

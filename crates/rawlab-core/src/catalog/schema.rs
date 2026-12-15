@@ -30,10 +30,21 @@ pub(super) const MIGRATIONS: &[&str] = &[
         photo_id      INTEGER PRIMARY KEY REFERENCES photos (id) ON DELETE CASCADE,
         jpeg          BLOB NOT NULL
     );",
-    // 1 -> 2: star rating (0 to 5) and pick flag (0 none, 1 pick, -1 reject).
+    // 1 -> 2: the library's identity, so a library found under another folder or volume name
+    // is recognised as the same one. Photo paths inside the library folder become relative to
+    // it (rewritten in Rust when the catalog is opened, see `Catalog::open`).
+    "CREATE TABLE library (
+        id            TEXT NOT NULL
+    );
+    INSERT INTO library (id) VALUES (lower(hex(randomblob(16))));",
+    // 2 -> 3: a copied photo keeps the name it had on the card (its copy may be renamed on a
+    // clash), so a card imported again finds it by that name, size and capture time.
+    "ALTER TABLE photos ADD COLUMN source_name TEXT;
+     CREATE INDEX photos_same ON photos (file_size, captured_at);",
+    // 3 -> 4: star rating (0 to 5) and pick flag (0 none, 1 pick, -1 reject).
     "ALTER TABLE photos ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE photos ADD COLUMN flag INTEGER NOT NULL DEFAULT 0;",
-    // 2 -> 3: each photo's edit history (JSON) and its named snapshots.
+    // 4 -> 5: each photo's edit history (JSON) and its named snapshots.
     "CREATE TABLE history (
         photo_id      INTEGER PRIMARY KEY REFERENCES photos (id) ON DELETE CASCADE,
         json          TEXT NOT NULL

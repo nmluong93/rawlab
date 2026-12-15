@@ -90,7 +90,7 @@ pub fn develop_panel(
             ui.horizontal(|ui| {
                 ui.label("WB:");
                 let current = st.recipe().white_balance;
-                egui::ComboBox::from_id_salt("wb preset")
+                let _ = egui::ComboBox::from_id_salt("wb preset")
                     .selected_text(wb_label(&current))
                     .show_ui(ui, |ui| {
                         if ui.selectable_label(st.is_as_shot(), "As Shot").clicked() {
@@ -104,7 +104,9 @@ pub fn develop_panel(
                                 st.set_white_balance(p.white_balance(), &wb_step_label(p.label()));
                             }
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name("White balance");
                 if ui
                     .selectable_label(panel.picking_wb, "🖊")
                     .on_hover_text("White balance eyedropper (W): click something neutral grey")

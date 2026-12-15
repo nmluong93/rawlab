@@ -1,6 +1,7 @@
 //! Editor state and UI logic that does not draw anything, so it can be unit tested.
 //!
 //! - `auto`: Auto requests, running them and applying the result.
+//! - `card_import`: the import window: source, ticked photos, copy or add, destination.
 //! - `settings_copy`: Copy / Paste, Sync and preset dialogs.
 //! - `shortcuts`: the list of keyboard shortcuts.
 //! - `slider`: the Develop controls and the recipe field each one edits.
@@ -10,9 +11,12 @@
 //! - `export_dialog`: export dialog choices and messages.
 //! - `batch_export`: export targets, file naming and batch progress.
 //! - `files`: export naming, Open dialog formats, preview sizing.
+//! - `launch`: command-line arguments and the smoke test.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
 //! - `library_filter`: star / flag marks and the Library filter.
 //! - `mask_edit`: the Masks tool (gradients, brush, mask sliders).
+//! - `settings`: this computer's settings and which library to open at launch.
+//! - `gate`: what to show while no library is open.
 //! - `pending_saves`: edits handed to save workers that have not reported yet.
 //! - `thumb_cache`: which grid thumbnails are loaded.
 //! - `white_balance`: the white balance menu and its History labels.
@@ -23,18 +27,22 @@
 
 mod auto;
 mod batch_export;
+mod card_import;
 mod crop_edit;
 mod curve_edit;
 mod editor;
 mod export_dialog;
 mod files;
+mod gate;
 mod histogram;
 mod history;
+mod launch;
 mod lens;
 mod library;
 mod library_filter;
 mod mask_edit;
 mod pending_saves;
+mod settings;
 mod settings_copy;
 mod shortcuts;
 mod slider;
@@ -44,6 +52,7 @@ mod white_balance;
 
 pub use auto::{AutoResult, AutoTarget, run_auto};
 pub use batch_export::{BatchProgress, ExportSource, naming_example, plan_targets};
+pub use card_import::{Destination, ImportDialog, ImportMode, copy_fraction, copy_status};
 pub use crop_edit::{
     Aspect, CropDrag, CropTool, Handle, apply_aspect, canvas_recipe, hit_handle, set_angle, thirds,
 };
@@ -56,12 +65,14 @@ pub use export_dialog::{
     ResizeKind, batch_summary, can_start_export, dialog_stays_open, export_summary, set_resize,
 };
 pub use files::open_dialog_extensions;
+pub use gate::{Gate, gate_text, taken_over_status};
 pub use histogram::{HistogramKey, HistogramRequests};
 pub use history::snapshot_name;
+pub use launch::{LaunchArgs, smoke_test_done};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{
-    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, default_catalog_path,
-    grid_columns, import_status,
+    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, grid_columns,
+    import_status,
 };
 pub use library_filter::{FlagFilter, LibraryFilter, Mark, count_label, stars};
 pub use mask_edit::{
@@ -69,6 +80,9 @@ pub use mask_edit::{
     linear_from_drag, mask_handles, move_handle, new_mask, radial_from_drag, stroke_dabs, stroke_end,
 };
 pub use pending_saves::{PendingSaves, SaveTicket};
+pub use settings::{
+    Settings, Startup, legacy_library_folder, settings_file, startup, suggested_library_parent,
+};
 pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use slider::{CurveChannel, HslChannel, Slider};

@@ -78,6 +78,17 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
 /// already in the catalog keep their edits. Files are read in parallel; one that fails is
 /// reported and the rest still import.
 pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawDecoder) -> ImportReport {
+    import_files_while(catalog, files, decoder, || true)
+}
+
+/// [`import_files`], but nothing more is written once `keep_going` turns false (the library
+/// was taken over by another computer): the remaining files are left out of the report.
+pub fn import_files_while(
+    catalog: &mut Catalog,
+    files: &[PathBuf],
+    decoder: &dyn RawDecoder,
+    keep_going: impl Fn() -> bool,
+) -> ImportReport {
     let mut report = ImportReport::default();
     // Look up existing photos first, so re-importing a folder reads only the new files.
     let found: Vec<Found> = files
@@ -99,15 +110,11 @@ pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawD
             })
             .collect()
     };
-    // A few files at a time: each read holds the whole RAW and its decoded preview in memory.
-    let found = match rayon::ThreadPoolBuilder::new()
-        .num_threads(IMPORT_THREADS)
-        .build()
-    {
-        Ok(pool) => pool.install(read),
-        Err(_) => read(),
-    };
+    let found = in_import_pool(read);
     for (file, found) in files.iter().zip(found) {
+        if !keep_going() {
+            break;
+        }
         let result = match found {
             Found::Known(id) => Ok((id, false)),
             Found::Read(Ok((photo, thumb))) => {
@@ -127,6 +134,18 @@ pub fn import_files(catalog: &mut Catalog, files: &[PathBuf], decoder: &dyn RawD
     report
 }
 
+/// Run `work` on the import thread pool: a few files at a time, since each read holds the
+/// whole RAW and its decoded preview in memory.
+pub(super) fn in_import_pool<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    match rayon::ThreadPoolBuilder::new()
+        .num_threads(IMPORT_THREADS)
+        .build()
+    {
+        Ok(pool) => pool.install(work),
+        Err(_) => work(),
+    }
+}
+
 /// One file during import: already in the catalog, not yet read, or read.
 enum Found {
     Known(PhotoId),
@@ -135,9 +154,9 @@ enum Found {
 }
 
 /// Catalog facts and an encoded thumbnail (JPEG) for one file.
-type ReadPhoto = (NewPhoto, Option<Vec<u8>>);
+pub(super) type ReadPhoto = (NewPhoto, Option<Vec<u8>>);
 
-fn read_photo(file: &Path, decoder: &dyn RawDecoder) -> Result<ReadPhoto, String> {
+pub(super) fn read_photo(file: &Path, decoder: &dyn RawDecoder) -> Result<ReadPhoto, String> {
     let file_size = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
     let mut summary = decoder.read_summary(file).map_err(|e| e.to_string())?;
     let thumb = summary_thumbnail(&mut summary);

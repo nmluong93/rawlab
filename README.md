@@ -20,13 +20,31 @@ Cmd+E export, Cmd+Z undo, Cmd+Shift+Z redo. Double-click a slider to reset it.
 
 ## Catalog
 
-Like Lightroom Classic, rawlab keeps a catalog: `~/Pictures/rawlab/rawlab-catalog.db`, one
-SQLite file. Import adds photos (files, or whole folders searched recursively) by reference:
-originals stay where they are and are never written. The Library grid shows every photo with a
-thumbnail (first the preview embedded by the camera, then a render of your edits). Double-click
-a photo to edit it in Develop; edits are saved to the catalog automatically half a second after
-you stop changing them, and restored when you open the photo again. "Remove from catalog"
-forgets the photo and its edits and leaves the file alone.
+Like Lightroom Classic, rawlab keeps a catalog, inside a **library**: one folder that you choose,
+for example on an external SSD. It holds `rawlab-catalog.db` (one SQLite file: the photo list,
+your edits and thumbnails) and a `Photos/` folder. Photos inside the library folder are stored by
+their path relative to it, so you can plug the SSD into another computer and keep working, even
+when the drive mounts under another name there. Use **File › Close library** before unplugging.
+
+On first launch rawlab asks you to create or open a library. A catalog from an earlier build at
+`~/Pictures/rawlab/` is opened as a library as it is. Which library was open last is remembered
+per computer, in `~/Library/Application Support/rawlab/settings.json` on macOS. If the library's
+drive is not plugged in, rawlab says so and waits; a library open on another computer is refused
+(it can be taken over if that computer crashed).
+
+**Import...** opens the import window. A camera card (any drive with a `DCIM` folder) is read
+at once and its photos are shown with the camera's previews; photos already in the library are
+greyed out, so a card you have not formatted can be imported again safely. *Copy into the
+library* copies the ticked photos to `Photos/<year>/<YYYY-MM-DD>/` (or a folder you pick): each
+file is checked against the card before it is added, the card is only read, and an existing
+file is never replaced. *Add where they are* keeps them in place instead.
+
+Import photos and Import folder add photos (files, or whole folders searched recursively) by
+reference: originals stay where they are and are never written. The Library grid shows every photo with a thumbnail (first
+the preview embedded by the camera, then a render of your edits). Double-click a photo to edit
+it in Develop; edits are saved to the catalog automatically half a second after you stop
+changing them, and restored when you open the photo again. "Remove from catalog" forgets the
+photo and its edits and leaves the file alone.
 
 ## Install on macOS (Apple silicon)
 
