@@ -57,7 +57,7 @@ crates/
     src/auto/     Auto: analysis proxy built at decode, histogram tone solve (same tone
                   function as the pipeline), vibrance/saturation, auto white balance
     src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),
-                  schema (migrations on PRAGMA user_version), marks (ratings, flags), history
+                  schema (migrations on PRAGMA user_version), marks (ratings, flags, color labels), history
                   (edit history, snapshots), import, thumbnail, library (the library folder),
                   paths (relative photo paths), lock, sources (camera cards), copy (verified
                   copy import into dated folders)
@@ -74,7 +74,7 @@ crates/
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; toolbar: toolbar and status bar;
                   develop: open photo, preview; view: zoom, Before/After; export: batch
-                  export queue; library: grid and loupe; marks: ratings, flags, auto-advance;
+                  export queue; library: grid and loupe; marks: ratings, flags, color labels, auto-advance;
                   library_folder: open, create, close a library, its lock; profiles: the
                   library's DCP camera profiles; card_import: the
                   import window and copy; settings: Copy/Paste, Sync, presets; history;

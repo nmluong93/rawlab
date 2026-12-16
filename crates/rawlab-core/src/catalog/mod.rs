@@ -7,7 +7,7 @@
 //! - `copy`: copy import from a card into the library's dated folders, verified.
 //! - `sources`: camera cards among the mounted drives.
 //! - `history`: each photo's edit history and snapshots.
-//! - `marks`: star ratings and pick/reject flags.
+//! - `marks`: star ratings, pick/reject flags and color labels.
 //! - `import`: finding RAW files and adding them to a catalog.
 //! - `library`: the library folder (catalog file and copied photos) and finding it again.
 //! - `paths`: photo paths stored relative to the library folder.
@@ -39,7 +39,7 @@ pub use library::{
 pub use lock::{
     LOCK_REFRESH_SECS, LOCK_RETRY_SECS, LOCK_STALE_SECS, LibraryLock, LockError, LockOwner, LockRefresher,
 };
-pub use marks::{Flag, MAX_RATING};
+pub use marks::{ColorLabel, Flag, MAX_RATING};
 pub use sources::{CAMERA_FOLDER, card_volumes, is_card};
 pub use store::{Catalog, CatalogError, CatalogPhoto, NewPhoto, PhotoId};
 pub use thumbnail::{

@@ -3,6 +3,7 @@
 use rawlab_core::CatalogPhoto;
 
 use super::LibraryAction;
+use super::library_filter::label_color;
 use crate::state::{LibraryState, Loupe, stars};
 
 /// The bar above the loupe photo: its name and marks, the auto-advance switch, and the way
@@ -25,11 +26,14 @@ pub fn loupe_bar(
         if let Some(p) = photo {
             ui.label(egui::RichText::new(&p.file_name).strong());
             ui.label(egui::RichText::new(stars(p.rating)).color(egui::Color32::from_rgb(240, 200, 80)));
+            if let Some(color) = label_color(p.label) {
+                ui.colored_label(color, p.label.name());
+            }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.checkbox(&mut loupe.auto_advance, "Auto advance")
                 .on_hover_text(
-                    "Move to the next photo after each rating or flag key, in the grid, the loupe and Develop \
+                    "Move to the next photo after each rating, flag or label key, in the grid, the loupe and Develop \
                  (Shift+P / X / U does it once)",
                 );
         });

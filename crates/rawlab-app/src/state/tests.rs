@@ -766,6 +766,7 @@ mod library {
             has_thumbnail: true,
             rating: 0,
             flag: rawlab_core::Flag::Unflagged,
+            label: rawlab_core::ColorLabel::None,
         }
     }
 
@@ -1080,6 +1081,7 @@ mod selection {
                 has_thumbnail: false,
                 rating: 0,
                 flag: rawlab_core::Flag::Unflagged,
+                label: rawlab_core::ColorLabel::None,
             })
             .collect();
         let mut l = LibraryState::default();

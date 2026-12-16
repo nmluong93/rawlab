@@ -511,6 +511,7 @@ fn listed_photos(n: i64) -> Vec<rawlab_core::CatalogPhoto> {
             has_thumbnail: false,
             rating: 0,
             flag: rawlab_core::Flag::Unflagged,
+            label: rawlab_core::ColorLabel::None,
         })
         .collect()
 }
@@ -597,4 +598,27 @@ fn auto_advance_moves_on_after_a_rating() {
     h.key_press(egui::Key::Num2);
     h.run();
     assert_eq!(h.state().library.selected(), Some(rawlab_core::PhotoId(2)));
+}
+
+#[test]
+fn label_keys_label_the_selection_and_the_same_key_clears_it() {
+    use rawlab_core::{ColorLabel, PhotoId};
+    let catalog = TempCatalog::new("label-keys");
+    let Some(mut h) = app(&catalog) else { return };
+    let app = h.state_mut();
+    app.library.set_photos(listed_photos(2), |_| true);
+    app.library.select(Some(PhotoId(1)));
+    let label = |h: &Harness<'_, RawlabApp>, id| h.state().library.photo(id).map(|p| p.label);
+    h.key_press(egui::Key::Num6);
+    h.run();
+    assert_eq!(label(&h, PhotoId(1)), Some(ColorLabel::Red));
+    assert!(h.state().status.contains("Labeled red"), "{}", h.state().status);
+    // Another color replaces it; the same key again clears it.
+    h.key_press(egui::Key::Num8);
+    h.run();
+    assert_eq!(label(&h, PhotoId(1)), Some(ColorLabel::Green));
+    h.key_press(egui::Key::Num8);
+    h.run();
+    assert_eq!(label(&h, PhotoId(1)), Some(ColorLabel::None));
+    assert_eq!(label(&h, PhotoId(2)), Some(ColorLabel::None));
 }

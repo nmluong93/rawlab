@@ -191,7 +191,7 @@ fn catalog_from_a_newer_build_is_refused() {
 }
 
 #[test]
-fn schema_1_catalog_is_upgraded_with_photos_unrated() {
+fn schema_1_catalog_is_upgraded_with_photos_unrated_and_unlabeled() {
     let dir = temp_dir("schema-1-upgrade");
     let file = dir.join("catalog.db");
     let raw = rusqlite::Connection::open(&file).unwrap();
@@ -206,7 +206,10 @@ fn schema_1_catalog_is_upgraded_with_photos_unrated() {
     let c = Catalog::open(&file).unwrap();
     let photos = c.photos().unwrap();
     assert_eq!(photos.len(), 1);
-    assert_eq!((photos[0].rating, photos[0].flag), (0, Flag::Unflagged));
+    assert_eq!(
+        (photos[0].rating, photos[0].flag, photos[0].label),
+        (0, Flag::Unflagged, ColorLabel::None)
+    );
     drop(c);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -570,7 +573,8 @@ fn a_catalog_from_before_libraries_gets_an_id() {
     // Turn it back into a schema 1 catalog, as PR 14 wrote them.
     let conn = rusqlite::Connection::open(&file).unwrap();
     conn.execute_batch(
-        "DROP TABLE snapshots; DROP TABLE history; ALTER TABLE photos DROP COLUMN flag; \
+        "ALTER TABLE photos DROP COLUMN label; DROP TABLE snapshots; DROP TABLE history; \
+         ALTER TABLE photos DROP COLUMN flag; \
          ALTER TABLE photos DROP COLUMN rating; DROP INDEX photos_same; \
          ALTER TABLE photos DROP COLUMN source_name; DROP TABLE library; PRAGMA user_version = 1;",
     )
