@@ -3,10 +3,12 @@
 
 use std::time::Instant;
 
-use rawlab_core::DevelopParams;
+use rawlab_core::{DevelopParams, ViewOptions};
 
 use super::RawlabApp;
-use crate::state::{ViewLayout, ViewState, Zoom, before_recipe, canvas_recipe, fit_inside, picture_point};
+use crate::state::{
+    Module, ViewLayout, ViewState, Zoom, before_recipe, canvas_recipe, fit_inside, picture_point,
+};
 
 /// Everything a preview render depends on; the preview is redrawn only when it changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,10 +31,13 @@ impl RawlabApp {
         };
         let ppp = ui.ctx().pixels_per_point();
         let area = ui.available_rect_before_wrap();
-        let cropping = self.panel.crop.active;
+        // The Develop tools work only in Develop; the Library loupe shows the photo as edited.
+        let tools = self.module == Module::Develop;
+        let cropping = tools && self.panel.crop.active;
+        let before = tools && self.view.before;
         let params = if cropping {
             DevelopParams::resolve(&photo.frame, &canvas_recipe(photo.state.recipe()))
-        } else if self.view.before {
+        } else if before {
             DevelopParams::resolve(&photo.frame, &before_recipe(photo.state.recipe()))
         } else {
             photo.params()
@@ -45,7 +50,11 @@ impl RawlabApp {
                 ..self.view
             }
         } else {
-            self.view
+            ViewState {
+                before,
+                clipping: tools && self.view.clipping,
+                ..self.view
+            }
         };
         let layout = view.layout((area.width(), area.height()), ppp, params.output_size);
         let key = PreviewKey {
@@ -56,7 +65,7 @@ impl RawlabApp {
             cropping,
         };
         if self.rendered != Some(key) {
-            self.render_preview(&params, &layout);
+            self.render_preview(&params, &layout, view.options(&layout));
             self.rendered = Some(key);
         }
         let Some(id) = self.preview_id else { return };
@@ -75,7 +84,7 @@ impl RawlabApp {
             self.crop_overlay(ui, &response, rect);
             return;
         }
-        if self.view.before {
+        if before {
             ui.painter().text(
                 rect.left_top() + egui::vec2(8.0, 8.0),
                 egui::Align2::LEFT_TOP,
@@ -84,7 +93,7 @@ impl RawlabApp {
                 egui::Color32::WHITE,
             );
         }
-        if self.panel.masks.active {
+        if tools && self.panel.masks.active {
             self.mask_overlay(ui, &response, rect, &layout);
             // With no handle or stroke under the pointer, a drag still pans a zoomed view.
             if self.panel.masks.drag.is_none() && self.view.zoom != Zoom::Fit && response.dragged() {
@@ -93,7 +102,7 @@ impl RawlabApp {
             }
             return;
         }
-        if self.panel.picking_wb {
+        if tools && self.panel.picking_wb {
             if response.hovered() {
                 response.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
@@ -146,10 +155,9 @@ impl RawlabApp {
         true
     }
 
-    fn render_preview(&mut self, params: &DevelopParams, layout: &ViewLayout) {
+    fn render_preview(&mut self, params: &DevelopParams, layout: &ViewLayout, options: ViewOptions) {
         let Some(photo) = &self.photo else { return };
         let started = Instant::now();
-        let options = self.view.options(layout);
         let recreated =
             self.engine
                 .render_view(&photo.image, params, &options, &mut self.preview, layout.size);

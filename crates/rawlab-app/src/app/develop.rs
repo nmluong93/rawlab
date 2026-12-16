@@ -277,7 +277,10 @@ impl RawlabApp {
         self.rendered = None;
         self.panel.photo_changed();
         self.view.photo_changed();
-        self.module = Module::Develop;
+        // A photo the loupe asked for stays in the Library; any other opens Develop.
+        if !(self.module == Module::Library && self.loupe.wants(request_id)) {
+            self.module = Module::Develop;
+        }
         self.prefetch_neighbours(request_id, ctx);
     }
 

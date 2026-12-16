@@ -17,6 +17,10 @@ pub enum LibraryAction {
     /// Cmd+A.
     SelectAll,
     Open(PhotoId),
+    /// E, or the context menu: show this photo large in the loupe.
+    Loupe(PhotoId),
+    /// Esc or E in the loupe: back to the grid.
+    Grid,
     Remove(PhotoId),
     /// A mark from the context menu: the photo joins the selection if it is not in it, then
     /// the mark goes to the selection.
@@ -211,6 +215,10 @@ fn cell(
     response.context_menu(|ui| {
         if ui.button("Open in Develop").clicked() {
             action = Some(LibraryAction::Open(photo.id));
+            ui.close();
+        }
+        if ui.button("Show in Loupe (E)").clicked() {
+            action = Some(LibraryAction::Loupe(photo.id));
             ui.close();
         }
         ui.separator();

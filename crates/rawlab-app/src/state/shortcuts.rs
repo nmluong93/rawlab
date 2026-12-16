@@ -17,6 +17,11 @@ const fn s(area: &'static str, keys: &'static str, action: &'static str) -> Shor
 pub const SHORTCUTS: &[Shortcut] = &[
     s("Everywhere", "G", "Library grid"),
     s("Everywhere", "D", "Develop"),
+    s(
+        "Everywhere",
+        "E",
+        "Library loupe (one photo large) / back to the grid",
+    ),
     s("Everywhere", "Cmd+O", "Open a photo (imports it)"),
     s("Everywhere", "Cmd+Shift+I", "Import photos"),
     s("Everywhere", "Cmd+E", "Export"),
@@ -28,9 +33,18 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     s("Everywhere", "1-5 / 0", "Rate / clear rating"),
     s("Everywhere", "P / X / U", "Pick / reject / unflag"),
+    s(
+        "Everywhere",
+        "Shift+P / X / U",
+        "Pick / reject / unflag, then the next photo",
+    ),
     s("Library", "Arrow keys", "Move the selection"),
     s("Library", "Enter", "Open in Develop"),
     s("Library", "Cmd+Shift+V", "Sync copied settings to the selection"),
+    s("Loupe", "Left / Right", "Previous / next photo"),
+    s("Loupe", "Z or click", "Fit / 1:1 zoom"),
+    s("Loupe", "Enter", "Open in Develop"),
+    s("Loupe", "Esc", "Back to the grid"),
     s(
         "Library",
         "Cmd+click / Shift+click / Cmd+A",
@@ -87,7 +101,10 @@ mod tests {
 
     #[test]
     fn areas_keep_their_order() {
-        assert_eq!(shortcut_areas(), vec!["Everywhere", "Library", "Develop", "Crop"]);
+        assert_eq!(
+            shortcut_areas(),
+            vec!["Everywhere", "Library", "Loupe", "Develop", "Crop"]
+        );
     }
 
     #[test]

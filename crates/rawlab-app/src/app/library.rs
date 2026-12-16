@@ -9,7 +9,10 @@ use rawlab_core::{Catalog, EditRecipe, PhotoId};
 use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
 use crate::state::{Module, import_status, open_dialog_extensions};
-use crate::ui::{LibraryAction, confirm_remove, filter_bar, library_grid, photo_info};
+use crate::ui::{
+    GridOutput, LibraryAction, confirm_remove, filmstrip, filter_bar, library_grid, loupe_bar, loupe_keys,
+    photo_info,
+};
 
 impl RawlabApp {
     pub(super) fn refresh_library(&mut self) {
@@ -134,11 +137,19 @@ impl RawlabApp {
 
     /// Open a catalog photo in Develop with its saved edits.
     pub(super) fn open_photo(&mut self, id: PhotoId, ctx: &egui::Context) {
+        // A photo the loupe asked for meanwhile no longer keeps this one out of Develop.
+        self.loupe.forget_request();
         self.library.select(Some(id));
         if self.photo.as_ref().is_some_and(|p| p.id == Some(id)) {
             self.module = Module::Develop;
             return;
         }
+        self.load_photo(id, ctx);
+    }
+
+    /// Decode a catalog photo with its saved edits; it opens in Develop, or in the loupe when
+    /// the loupe asked for it.
+    fn load_photo(&mut self, id: PhotoId, ctx: &egui::Context) {
         let (Some(catalog), Some(photo)) = (&self.catalog, self.library.photo(id)) else {
             return;
         };
@@ -185,6 +196,47 @@ impl RawlabApp {
             self.library.select(Some(id));
         }
         self.module = Module::Library;
+        self.loupe.open = false;
+    }
+
+    /// E: the loupe of the selected photo (or the photo open in Develop), or back to the grid
+    /// when the loupe is up.
+    pub(super) fn toggle_loupe(&mut self, ctx: &egui::Context) {
+        if self.module == Module::Library && self.loupe.open {
+            self.loupe.open = false;
+            return;
+        }
+        self.show_library(ctx);
+        self.loupe.open = self.library.selected().is_some();
+    }
+
+    /// The loupe: the selected photo large, opened like a Develop photo so its edits show,
+    /// it zooms to 1:1 and its neighbours are decoded ahead.
+    fn loupe_view(&mut self, ui: &mut egui::Ui) -> Option<LibraryAction> {
+        let selected = self.library.selected();
+        let open = self.photo.as_ref().and_then(|p| p.id);
+        if let Some(id) = self.loupe.photo_to_open(selected, open, self.opening_id) {
+            let ctx = ui.ctx().clone();
+            self.load_photo(id, &ctx);
+        }
+        let photo = selected.and_then(|id| self.library.photo(id)).cloned();
+        let mut action = loupe_bar(ui, &mut self.loupe, photo.as_ref());
+        ui.separator();
+        let keys = self.confirm_remove.is_none();
+        if keys && let Some(a) = loupe_keys(ui, &self.library) {
+            action = Some(a);
+        }
+        let showing = selected.is_some() && (selected == open || selected == self.opening_id);
+        if showing {
+            self.photo_view(ui);
+        } else {
+            let text = match selected {
+                None => "Select a photo to see it here.",
+                Some(_) => "This photo cannot be shown. The status bar says why.",
+            };
+            ui.centered_and_justified(|ui| ui.label(text));
+        }
+        action
     }
 
     pub(super) fn library_module(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -207,20 +259,37 @@ impl RawlabApp {
             }
         }
         let mut output = None;
-        egui::CentralPanel::default().show(ui, |ui| {
-            if self.library.photos().is_empty() {
-                let text = if self.library.total() == 0 {
-                    "The catalog is empty. Import photos or a folder to start (Cmd+Shift+I)."
-                } else {
-                    "No photos match the filter."
-                };
-                ui.centered_and_justified(|ui| ui.label(text));
-                return;
-            }
-            // While the remove dialog is open, keys belong to it, not to the grid.
-            let keys = self.confirm_remove.is_none();
-            output = Some(library_grid(ui, &self.library, &mut self.thumbs, keys));
-        });
+        if self.loupe.open && !self.library.photos().is_empty() {
+            let current = self.library.selected();
+            let strip = egui::Panel::bottom("loupe filmstrip")
+                .show(ui, |ui| filmstrip(ui, &self.library, &mut self.thumbs, current))
+                .inner;
+            let mut action = strip.open.map(LibraryAction::Select);
+            egui::CentralPanel::default().show(ui, |ui| {
+                if let Some(a) = self.loupe_view(ui) {
+                    action = Some(a);
+                }
+            });
+            output = Some(GridOutput {
+                action,
+                want_thumbs: strip.want_thumbs,
+            });
+        } else {
+            egui::CentralPanel::default().show(ui, |ui| {
+                if self.library.photos().is_empty() {
+                    let text = if self.library.total() == 0 {
+                        "The catalog is empty. Import photos or a folder to start (Cmd+Shift+I)."
+                    } else {
+                        "No photos match the filter."
+                    };
+                    ui.centered_and_justified(|ui| ui.label(text));
+                    return;
+                }
+                // While the remove dialog is open, keys belong to it, not to the grid.
+                let keys = self.confirm_remove.is_none();
+                output = Some(library_grid(ui, &self.library, &mut self.thumbs, keys));
+            });
+        }
         if let Some(out) = output {
             self.load_thumbnails(&out.want_thumbs, ctx);
             match out.action {
@@ -229,6 +298,11 @@ impl RawlabApp {
                 Some(LibraryAction::Extend(id)) => self.library.extend_to(id),
                 Some(LibraryAction::SelectAll) => self.library.select_all(),
                 Some(LibraryAction::Open(id)) => self.open_photo(id, ctx),
+                Some(LibraryAction::Loupe(id)) => {
+                    self.library.select(Some(id));
+                    self.loupe.open = true;
+                }
+                Some(LibraryAction::Grid) => self.loupe.open = false,
                 Some(LibraryAction::Remove(id)) => self.confirm_remove = Some(id),
                 Some(LibraryAction::Mark(id, mark)) => {
                     if !self.library.is_selected(id) {

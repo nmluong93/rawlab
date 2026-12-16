@@ -14,6 +14,7 @@
 //! - `launch`: command-line arguments and the smoke test.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
 //! - `library_filter`: star / flag marks and the Library filter.
+//! - `loupe`: the Library loupe: which photo it opens, auto-advance after a mark.
 //! - `mask_edit`: the Masks tool (gradients, brush, mask sliders).
 //! - `settings`: this computer's settings and which library to open at launch.
 //! - `gate`: what to show while no library is open.
@@ -42,6 +43,7 @@ mod launch;
 mod lens;
 mod library;
 mod library_filter;
+mod loupe;
 mod mask_edit;
 mod pending_saves;
 mod prefetch;
@@ -79,6 +81,7 @@ pub use library::{
     import_status,
 };
 pub use library_filter::{FlagFilter, LibraryFilter, Mark, count_label, stars};
+pub use loupe::{Loupe, advance_target};
 pub use mask_edit::{
     BrushSettings, MaskDrag, MaskHandle, MaskMode, MaskParam, MaskTool, can_add_mask, hit_mask_handle,
     linear_from_drag, mask_handles, move_handle, new_mask, radial_from_drag, stroke_dabs, stroke_end,

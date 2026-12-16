@@ -72,15 +72,16 @@ crates/
                   readback (export), sample (eyedropper readback), uniforms (WGSL
                   layouts), device
   rawlab-app    egui / eframe UI only
-    src/          app/ (shell: window and jobs results; develop: open photo, preview; view:
-                  zoom, Before/After; export: batch export queue; library, marks;
+    src/          app/ (shell: window and jobs results; toolbar: toolbar and status bar;
+                  develop: open photo, preview; view: zoom, Before/After; export: batch
+                  export queue; library: grid and loupe; marks: ratings, flags, auto-advance;
                   library_folder: open, create, close a library, its lock; profiles: the
                   library's DCP camera profiles; card_import: the
                   import window and copy; settings: Copy/Paste, Sync, presets; history;
                   masks; crop; white_balance; histogram; thumbnails; save: autosave), jobs
                   (background work), state/ (testable logic: slider, editor, auto, history,
                   view, crop_edit, mask_edit, curve_edit, export_dialog, batch_export, files,
-                  library, library_filter, settings_copy, shortcuts, white_balance,
+                  library, library_filter, loupe, settings_copy, shortcuts, white_balance,
                   pending_saves, prefetch, thumb_cache, settings, gate, card_import),
                   ui/ (panels and widgets)
 ```
