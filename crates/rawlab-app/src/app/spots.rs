@@ -140,8 +140,9 @@ impl RawlabApp {
             tool.fit(spots.len());
             photo.state.set_spots(spots, true);
         } else if smaller || larger {
-            let size = tool.step_size(larger);
-            if let Some(s) = tool.selected.and_then(|i| spots.get_mut(i)) {
+            let selected = tool.selected.filter(|&i| i < spots.len());
+            let size = tool.step_size(selected.map(|i| spots[i].radius), larger);
+            if let Some(s) = selected.and_then(|i| spots.get_mut(i)) {
                 s.radius = size;
                 photo.state.set_spots(spots, true);
             }

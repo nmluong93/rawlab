@@ -79,11 +79,13 @@ impl SpotTool {
         .clamped()
     }
 
-    /// `[` and `]`: a smaller or larger size, for the selected spot and new ones. Returns the
-    /// new size.
-    pub fn step_size(&mut self, larger: bool) -> f32 {
+    /// `[` and `]`: a smaller or larger size, for the selected spot and new ones. Steps from
+    /// `from` (the selected spot's radius) when given, else from the tool's size, and keeps
+    /// the result as the size of new spots. Returns the new size.
+    pub fn step_size(&mut self, from: Option<f32>, larger: bool) -> f32 {
         let f = if larger { 1.25 } else { 0.8 };
-        self.size = (self.size * f).clamp(spot_limits::RADIUS.0, spot_limits::RADIUS.1);
+        let base = from.unwrap_or(self.size);
+        self.size = (base * f).clamp(spot_limits::RADIUS.0, spot_limits::RADIUS.1);
         self.size
     }
 }
@@ -247,8 +249,8 @@ mod tests {
             size: spot_limits::RADIUS.1,
             ..SpotTool::default()
         };
-        assert_eq!(t.step_size(true), spot_limits::RADIUS.1);
-        assert!(t.step_size(false) < spot_limits::RADIUS.1);
+        assert_eq!(t.step_size(None, true), spot_limits::RADIUS.1);
+        assert!(t.step_size(None, false) < spot_limits::RADIUS.1);
         t.selected = Some(4);
         t.fit(2);
         assert_eq!(t.selected, Some(1));
@@ -256,5 +258,17 @@ mod tests {
         assert_eq!(t.selected, None);
         assert!(can_add_spot(&[]));
         assert!(!can_add_spot(&vec![Spot::default(); MAX_SPOTS]));
+    }
+
+    #[test]
+    fn size_steps_start_from_the_selected_spot() {
+        let mut t = SpotTool {
+            size: 0.03,
+            ..SpotTool::default()
+        };
+        let size = t.step_size(Some(0.08), true);
+        assert!((size - 0.1).abs() < 1e-6, "{size}");
+        assert!((t.size - 0.1).abs() < 1e-6, "new spots use the stepped size");
+        assert!((t.step_size(None, false) - 0.08).abs() < 1e-6);
     }
 }
