@@ -3,17 +3,18 @@
 //! The GPU shaders in `rawlab-gpu` implement exactly the same steps. The CPU version is the
 //! specification: it is used in tests and as a fallback, and GPU output must match it.
 //!
-//! One module per stage, in pipeline order, each matching a block of `develop.wgsl`:
-//! `params` (recipe to numbers, dispatched on process version), `demosaic` (bilinear or
-//! gradient-corrected, per process version), `highlights`
-//! (white balance and clipped-highlight reconstruction), `detail` (noise reduction and sharpening), `spots` (spot
-//! removal, healed or cloned from another part of the photo), `lens` (distortion,
-//! chromatic aberration and vignetting), `local_tone` (local Highlights and Shadows, process
-//! version 5), `local_adjust` (Texture, Clarity, Dehaze), `masks` (local adjustments), `profile` (camera color profile:
-//! lookup table before exposure, base curve after `tone`), `tone`, `color_adjust`, `color_grade` (Color Grading wheels and the shadows tint), `calibration` (the
-//! primaries, folded into the color matrix), `geometry` (crop, straighten and the
-//! zoomed window), `view` (preview-only options: window, clipping overlay), `white_balance` (presets and
-//! the eyedropper), and `pixel` (the chain for one pixel and the full CPU render).
+//! One module per stage, in pipeline order, each matching a block of `develop.wgsl`: `params`
+//! (recipe to numbers, dispatched on process version), `demosaic` (bilinear or
+//! gradient-corrected, per process version), `highlights` (white balance and clipped-highlight
+//! reconstruction), `detail` (noise reduction and sharpening), `spots` (spot removal, healed or
+//! cloned from another part of the photo), `lens` (distortion, chromatic aberration and
+//! vignetting), `local_tone` (local Highlights and Shadows, process version 5), `local_adjust`
+//! (Texture, Clarity, Dehaze), `masks` (local adjustments), `profile` (camera color profile:
+//! lookup table before exposure, base curve after `tone`), `tone`, `color_adjust`,
+//! `color_grade` (Color Grading wheels and the shadows tint), `calibration` (the primaries,
+//! folded into the color matrix), `geometry` (crop, straighten and the zoomed window), `view`
+//! (preview-only options: window, clipping overlay), `white_balance` (presets and the
+//! eyedropper), and `pixel` (the chain for one pixel and the full CPU render).
 
 mod calibration;
 mod color_adjust;
