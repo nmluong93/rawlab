@@ -107,7 +107,7 @@ fn a_mask_changes_only_where_it_covers() {
         }],
         ..EditRecipe::default()
     };
-    let (w, _, masked) = render_gpu(g, &frame, &r);
+    let (w, _, masked) = render_gpu(&g, &frame, &r);
     let plain = render_cpu(&frame, &EditRecipe::default());
     let at = |y: u32, x: u32| ((y * w + x) * 4) as usize;
     let cpu_at = |y: u32, x: u32| ((y * w + x) * 3) as usize;
