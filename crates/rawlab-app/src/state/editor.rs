@@ -264,6 +264,8 @@ impl EditorState {
         self.apply(next, begin_edit);
     }
 
+    /// Replace the spot removal spots. `begin_edit` as in [`EditorState::set`]: one drag of
+    /// a spot or its source is one History step.
     pub fn set_spots(&mut self, spots: Vec<rawlab_core::recipe::Spot>, begin_edit: bool) {
         let mut next = self.recipe().clone();
         next.spots = spots;
