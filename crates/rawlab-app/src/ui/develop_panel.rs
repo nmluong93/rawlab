@@ -6,8 +6,8 @@ use rawlab_core::develop::WbPreset;
 use rawlab_core::recipe::CURRENT_PROCESS_VERSION;
 
 use crate::state::{
-    AutoTarget, CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, missing_profile_note,
-    profile_choices, wb_label, wb_step_label,
+    AutoTarget, CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, SpotTool,
+    missing_profile_note, profile_choices, wb_label, wb_step_label,
 };
 
 use super::crop_panel::crop_section;
@@ -15,6 +15,7 @@ use super::curve_editor::curve_editor;
 use super::lens_panel::lens_section;
 use super::masks_panel::masks_section;
 use super::slider_row::slider_row;
+use super::spots_panel::spots_section;
 
 /// Which tabs are open in the Develop panel, and a curve point being dragged.
 pub struct PanelState {
@@ -31,6 +32,8 @@ pub struct PanelState {
     pub picking_wb: bool,
     /// The Masks tool.
     pub masks: MaskTool,
+    /// The Spot Removal tool.
+    pub spots: SpotTool,
 }
 
 impl Default for PanelState {
@@ -44,6 +47,7 @@ impl Default for PanelState {
             technical: false,
             picking_wb: false,
             masks: MaskTool::default(),
+            spots: SpotTool::default(),
         }
     }
 }
@@ -69,6 +73,7 @@ impl PanelState {
         self.crop.close();
         self.picking_wb = false;
         self.masks.photo_changed();
+        self.spots.photo_changed();
     }
 }
 
@@ -131,7 +136,13 @@ pub fn develop_panel(
         return response;
     };
     response.auto_straighten = crop_section(ui, st, &mut panel.crop, display);
+    spots_section(ui, st, &mut panel.spots, &mut panel.masks);
+    let masks_were_on = panel.masks.active;
     masks_section(ui, st, &mut panel.masks);
+    if panel.masks.active && !masks_were_on {
+        // One tool on the photo at a time.
+        panel.spots.active = false;
+    }
     ui.separator();
     process_version_notice(ui, st);
 

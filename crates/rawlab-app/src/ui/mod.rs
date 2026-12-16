@@ -22,6 +22,7 @@ mod masks_panel;
 mod settings_dialogs;
 mod shortcuts;
 mod slider_row;
+mod spots_panel;
 mod view_bar;
 
 pub use compare::{CompareAction, PaneImage, compare_bar, compare_keys, compare_pane};

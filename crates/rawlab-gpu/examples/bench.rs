@@ -83,6 +83,17 @@ fn main() -> anyhow::Result<()> {
             },
             ..Default::default()
         };
+        // Ten heal spots, the size of large dust spots, as a retouched photo has.
+        if std::env::var_os("RAWLAB_BENCH_NO_SPOTS").is_none() {
+            recipe.spots = (0..10)
+                .map(|k| rawlab_core::recipe::Spot {
+                    at: [0.1 + 0.08 * k as f32, 0.3],
+                    source: [0.1 + 0.08 * k as f32, 0.6],
+                    radius: 0.04,
+                    ..Default::default()
+                })
+                .collect();
+        }
         recipe.hsl[1].saturation = -15.0;
         recipe.tone_curve.lights = 20.0;
         recipe.tone_curve.point = vec![

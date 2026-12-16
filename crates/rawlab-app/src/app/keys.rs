@@ -120,6 +120,7 @@ impl RawlabApp {
     /// Lightroom's photo view keys: Z zoom, \ Before/After, J clipping, Cmd+= and Cmd+- zoom
     /// steps.
     fn view_shortcuts(&mut self, ctx: &egui::Context) {
+        self.spot_shortcuts(ctx);
         use egui::{Key, KeyboardShortcut, Modifiers};
         let cmd = Modifiers::COMMAND;
         ctx.input_mut(|i| {
@@ -141,6 +142,9 @@ impl RawlabApp {
             let masks = &mut self.panel.masks;
             if i.consume_key(Modifiers::NONE, Key::M) {
                 masks.active = !masks.active;
+                if masks.active {
+                    self.panel.spots.active = false;
+                }
             }
             if masks.active && i.consume_key(Modifiers::NONE, Key::Escape) {
                 if masks.mode == MaskMode::Edit {

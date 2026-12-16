@@ -264,6 +264,12 @@ impl EditorState {
         self.apply(next, begin_edit);
     }
 
+    pub fn set_spots(&mut self, spots: Vec<rawlab_core::recipe::Spot>, begin_edit: bool) {
+        let mut next = self.recipe().clone();
+        next.spots = spots;
+        self.apply(next, begin_edit);
+    }
+
     /// Set one setting of mask `i` (its slider), clamped to the slider's range.
     pub fn set_mask_amount(&mut self, i: usize, param: MaskParam, v: f32, begin_edit: bool) {
         let mut masks = self.recipe().masks.clone();

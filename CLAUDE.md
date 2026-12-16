@@ -79,10 +79,9 @@ crates/
                   marks: ratings, flags, color labels, auto-advance; library_folder: open,
                   create, close a library, its lock; profiles: the library's DCP camera
                   profiles; card_import: the import window and copy; settings: Copy/Paste,
-                  Sync, presets; history;
-                  masks; crop; white_balance; histogram; thumbnails; save: autosave), jobs
+                  Sync, presets; history; masks; spots: the Spot Removal tool; crop; white_balance; histogram; thumbnails; save: autosave), jobs
                   (background work), state/ (testable logic: slider, editor, auto, history,
-                  view, crop_edit, mask_edit, curve_edit, export_dialog, batch_export, files,
+                  view, crop_edit, mask_edit, spot_edit, curve_edit, export_dialog, batch_export, files,
                   library, library_filter, loupe, compare, settings_copy, shortcuts,
                   white_balance, pending_saves, prefetch, thumb_cache, settings, gate,
                   card_import),
