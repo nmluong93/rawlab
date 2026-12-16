@@ -50,6 +50,10 @@ impl RawlabApp {
         });
         // E after Cmd+E is consumed above: Lightroom's loupe key, in and out.
         let loupe = !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::E));
+        // C: compare, in and out. Not while cropping, where keys belong to the crop tool.
+        let compare = !typing
+            && !self.panel.crop.active
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::C));
         let (help, technical, prev, next) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             let cmd = Modifiers::COMMAND;
@@ -88,6 +92,9 @@ impl RawlabApp {
         }
         if loupe {
             self.toggle_loupe(ctx);
+        }
+        if compare {
+            self.toggle_compare(ctx);
         }
         if export && !self.export_sources().is_empty() {
             self.export_dialog = true;

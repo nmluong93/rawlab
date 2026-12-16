@@ -14,6 +14,7 @@
 //! - `launch`: command-line arguments and the smoke test.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
 //! - `library_filter`: star / flag marks and the Library filter.
+//! - `compare`: the Library compare view: which two photos it shows, its keys.
 //! - `loupe`: the Library loupe: which photo it opens, auto-advance after a mark.
 //! - `mask_edit`: the Masks tool (gradients, brush, mask sliders).
 //! - `settings`: this computer's settings and which library to open at launch.
@@ -31,6 +32,7 @@
 mod auto;
 mod batch_export;
 mod card_import;
+mod compare;
 mod crop_edit;
 mod curve_edit;
 mod editor;
@@ -59,6 +61,7 @@ mod white_balance;
 pub use auto::{AutoResult, AutoTarget, run_auto};
 pub use batch_export::{BatchProgress, ExportSource, naming_example, plan_targets};
 pub use card_import::{Destination, ImportDialog, ImportMode, copy_fraction, copy_status};
+pub use compare::{COMPARE_CACHE_CAPACITY, COMPARE_RENDER_SIDE, Compare};
 pub use crop_edit::{
     Aspect, CropDrag, CropTool, Handle, apply_aspect, canvas_recipe, hit_handle, set_angle, thirds,
 };

@@ -488,3 +488,55 @@ fn the_loupe_bar_shows_the_photo_and_switches_auto_advance() {
     h.run();
     assert!(matches!(h.state().action, Some(super::LibraryAction::Grid)));
 }
+
+#[test]
+fn the_compare_bar_and_panes_report_what_was_clicked() {
+    use super::{CompareAction, LibraryAction, PaneImage, compare_bar, compare_pane};
+    #[derive(Default)]
+    struct Pair {
+        action: Option<CompareAction>,
+        clicked: Option<&'static str>,
+    }
+    let select = library_photo();
+    let mut candidate = library_photo();
+    candidate.file_name = "DSC00002.ARW".into();
+    let mut h = Harness::builder().with_size([900.0, 400.0]).build_ui_state(
+        move |ui, p: &mut Pair| {
+            if let Some(a) = compare_bar(ui, Some(&select), Some(&candidate)) {
+                p.action = Some(a);
+            }
+            ui.columns(2, |cols| {
+                if compare_pane(&mut cols[0], "Select", Some(&select), PaneImage::Pending, false) {
+                    p.clicked = Some("Select");
+                }
+                if compare_pane(
+                    &mut cols[1],
+                    "Candidate",
+                    Some(&candidate),
+                    PaneImage::Failed,
+                    true,
+                ) {
+                    p.clicked = Some("Candidate");
+                }
+            });
+        },
+        Pair::default(),
+    );
+    h.run();
+    h.get_by_label("Swap").click();
+    h.run();
+    assert_eq!(h.state().action, Some(CompareAction::Swap));
+    h.get_by_label("Make select").click();
+    h.run();
+    assert_eq!(h.state().action, Some(CompareAction::Promote));
+    h.get_by_label("Grid").click();
+    h.run();
+    assert_eq!(
+        h.state().action,
+        Some(CompareAction::Library(LibraryAction::Grid))
+    );
+    h.get_by_label("Select photo").click();
+    h.run();
+    assert_eq!(h.state().clicked, Some("Select"));
+    h.get_by_label("DSC00002.ARW");
+}

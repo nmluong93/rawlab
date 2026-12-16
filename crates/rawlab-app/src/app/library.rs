@@ -197,6 +197,7 @@ impl RawlabApp {
         }
         self.module = Module::Library;
         self.loupe.open = false;
+        self.close_compare();
     }
 
     /// E: the loupe of the selected photo (or the photo open in Develop), or back to the grid
@@ -259,7 +260,22 @@ impl RawlabApp {
             }
         }
         let mut output = None;
-        if self.loupe.open && !self.library.photos().is_empty() {
+        if self.compare.open && !self.library.photos().is_empty() {
+            let current = self.library.selected();
+            let strip = egui::Panel::bottom("compare filmstrip")
+                .show(ui, |ui| filmstrip(ui, &self.library, &mut self.thumbs, current))
+                .inner;
+            let mut action = strip.open.map(LibraryAction::Select);
+            egui::CentralPanel::default().show(ui, |ui| {
+                if let Some(a) = self.compare_view(ui) {
+                    action = Some(a);
+                }
+            });
+            output = Some(GridOutput {
+                action,
+                want_thumbs: strip.want_thumbs,
+            });
+        } else if self.loupe.open && !self.library.photos().is_empty() {
             let current = self.library.selected();
             let strip = egui::Panel::bottom("loupe filmstrip")
                 .show(ui, |ui| filmstrip(ui, &self.library, &mut self.thumbs, current))
@@ -300,9 +316,19 @@ impl RawlabApp {
                 Some(LibraryAction::Open(id)) => self.open_photo(id, ctx),
                 Some(LibraryAction::Loupe(id)) => {
                     self.library.select(Some(id));
+                    self.close_compare();
                     self.loupe.open = true;
                 }
-                Some(LibraryAction::Grid) => self.loupe.open = false,
+                Some(LibraryAction::Compare(id)) => {
+                    if !self.library.is_selected(id) {
+                        self.library.select(Some(id));
+                    }
+                    self.toggle_compare(ctx);
+                }
+                Some(LibraryAction::Grid) => {
+                    self.loupe.open = false;
+                    self.close_compare();
+                }
                 Some(LibraryAction::Remove(id)) => self.confirm_remove = Some(id),
                 Some(LibraryAction::Mark(id, mark)) => {
                     if !self.library.is_selected(id) {

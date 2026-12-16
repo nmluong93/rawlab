@@ -19,7 +19,9 @@ pub enum LibraryAction {
     Open(PhotoId),
     /// E, or the context menu: show this photo large in the loupe.
     Loupe(PhotoId),
-    /// Esc or E in the loupe: back to the grid.
+    /// C, or the context menu: compare this photo (with the selection, or the next photo).
+    Compare(PhotoId),
+    /// Esc or E in the loupe, Esc or C in the compare view: back to the grid.
     Grid,
     Remove(PhotoId),
     /// A mark from the context menu: the photo joins the selection if it is not in it, then
@@ -226,6 +228,10 @@ fn cell(
         }
         if ui.button("Show in Loupe (E)").clicked() {
             action = Some(LibraryAction::Loupe(photo.id));
+            ui.close();
+        }
+        if ui.button("Compare (C)").clicked() {
+            action = Some(LibraryAction::Compare(photo.id));
             ui.close();
         }
         ui.separator();

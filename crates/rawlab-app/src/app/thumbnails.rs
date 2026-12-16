@@ -58,6 +58,8 @@ impl RawlabApp {
             Ok(()) => {
                 self.library.set_has_thumbnail(id);
                 self.thumbs.invalidate(id);
+                // The edits changed: the compare view renders the photo again.
+                self.compare_renders.invalidate(id);
             }
             // The photo may have been removed meanwhile; the grid keeps its old thumbnail.
             Err(e) => {

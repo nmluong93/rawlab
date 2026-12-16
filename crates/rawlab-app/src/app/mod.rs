@@ -25,6 +25,7 @@
 
 mod auto;
 mod card_import;
+mod compare;
 mod crop;
 mod develop;
 mod export;
