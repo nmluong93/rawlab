@@ -2,7 +2,7 @@
 //! histogram with the same tone function the pipeline runs.
 
 use crate::decode::RawFrame;
-use crate::develop::{DevelopParams, TONE_GAMMA, apply_base_curve, tone};
+use crate::develop::{DevelopParams, TONE_GAMMA, apply_base_curve, tone_for_histogram};
 use crate::recipe::{EditRecipe, LensCorrection, ToneCurve};
 
 use super::histogram::LogHistogram;
@@ -64,7 +64,7 @@ impl<'a> ToneSolver<'a> {
         let p = self.params(s);
         let mut out: Vec<(f32, f32)> = bins
             .iter()
-            .map(|&(v, w)| (apply_base_curve(tone(v, &p), &p.profile), w))
+            .map(|&(v, w)| (apply_base_curve(tone_for_histogram(v, &p), &p.profile), w))
             .collect();
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         let total: f32 = out.iter().map(|b| b.1).sum();

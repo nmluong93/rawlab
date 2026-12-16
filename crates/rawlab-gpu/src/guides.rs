@@ -1,22 +1,32 @@
-//! Guide images for Texture, Clarity and Dehaze (see `rawlab_core::local`): built once per
-//! photo on first use, from the base image, with an extract pass and a separable blur.
+//! Guide images for Texture, Clarity, Dehaze and local Highlights and Shadows (see
+//! `rawlab_core::local`): built once per photo on first use, from the base image, with an
+//! extract pass and a separable blur (Gaussian, or bilateral for the tone guide).
 
 use rawlab_core::{DevelopParams, local};
 use wgpu::util::DeviceExt;
 
 use crate::image::{DevelopBinding, GpuImage};
 use crate::pipelines::{Pipelines, run_pass};
-use crate::uniforms::{BlurUniform, ExtractUniform};
+use crate::uniforms::{BilateralUniform, BlurUniform, ExtractUniform};
 
-/// Clarity guide: log2 luminance and dark channel. Texture guide: log2 luminance.
+/// Clarity guide: log2 luminance and dark channel. Texture and tone guides: log2 luminance.
 /// 32-bit, read with `textureLoad` and filtered by hand, so no filtering support is needed.
 pub(crate) const CLARITY_GUIDE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 pub(crate) const TEXTURE_GUIDE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
-/// The two guides for Texture, Clarity and Dehaze (see `rawlab_core::local`).
+/// The guides for Texture, Clarity, Dehaze and local Highlights and Shadows (see
+/// `rawlab_core::local`).
 pub(crate) struct Guides {
     pub(crate) clarity: wgpu::Texture,
     pub(crate) texture: wgpu::Texture,
+    pub(crate) tone: wgpu::Texture,
+}
+
+/// How a guide is blurred after the extract pass.
+enum GuideBlur<'a> {
+    Gaussian(&'a wgpu::RenderPipeline),
+    /// Edge-aware, with the range sigma in stops.
+    Bilateral(&'a wgpu::RenderPipeline, f32),
 }
 
 pub(crate) struct LocalTextures {
@@ -88,7 +98,7 @@ fn encode_guide(
     wb: [f32; 3],
     sigma: f32,
     extract: &wgpu::RenderPipeline,
-    blur: &wgpu::RenderPipeline,
+    blur: GuideBlur,
     format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
     let size = local::guide_size(src_size.0, src_size.1, block);
@@ -118,12 +128,31 @@ fn encode_guide(
     }
     let radius = weights.len() as i32 - 1;
     for (dir, src, dst) in [([1, 0], &av, &bv), ([0, 1], &bv, &av)] {
-        let u = BlurUniform {
-            info: [dir[0], dir[1], radius, 0],
-            weights: packed,
+        let info = [dir[0], dir[1], radius, 0];
+        let (pipeline, bind) = match blur {
+            GuideBlur::Gaussian(pipeline) => {
+                let u = BlurUniform {
+                    info,
+                    weights: packed,
+                };
+                (
+                    pipeline,
+                    bind_texture_and_uniform(device, pipeline, src, bytemuck::bytes_of(&u)),
+                )
+            }
+            GuideBlur::Bilateral(pipeline, range) => {
+                let u = BilateralUniform {
+                    info,
+                    range: [1.0 / (2.0 * range * range), 0.0, 0.0, 0.0],
+                    weights: packed,
+                };
+                (
+                    pipeline,
+                    bind_texture_and_uniform(device, pipeline, src, bytemuck::bytes_of(&u)),
+                )
+            }
         };
-        let bind = bind_texture_and_uniform(device, blur, src, bytemuck::bytes_of(&u));
-        run_pass(encoder, "guide blur", dst, blur, &bind);
+        run_pass(encoder, "guide blur", dst, pipeline, &bind);
     }
     a
 }
@@ -147,7 +176,8 @@ impl GpuImage {
     }
 
     /// The guides a render with `params` should bind: the real ones (built now if needed) when
-    /// Texture, Clarity or Dehaze is set, the placeholders otherwise.
+    /// Texture, Clarity, Dehaze or (from process version 5) Highlights or Shadows is set, the
+    /// placeholders otherwise.
     pub(crate) fn guides_for<'a>(
         &'a self,
         device: &wgpu::Device,
@@ -176,12 +206,12 @@ impl GpuImage {
         }
     }
 
-    /// Whether the Texture, Clarity and Dehaze guides have been built.
+    /// Whether the guides have been built.
     pub fn has_guides(&self) -> bool {
         self.local.get().is_some()
     }
 
-    /// Build the Texture, Clarity and Dehaze guides from the base image.
+    /// Build the guides from the base image.
     fn build_guides(&self, device: &wgpu::Device, queue: &wgpu::Queue, pipelines: &Pipelines) -> Guides {
         let (w, h) = (self.width, self.height);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -198,8 +228,22 @@ impl GpuImage {
             self.as_shot_wb,
             local::clarity_sigma(cw, ch),
             &pipelines.extract_clarity,
-            &pipelines.blur_clarity,
+            GuideBlur::Gaussian(&pipelines.blur_clarity),
             CLARITY_GUIDE_FORMAT,
+        );
+        // The tone guide starts from the clarity guide's log luminance (same blocks), which
+        // the one-channel extract writes.
+        let tone = encode_guide(
+            device,
+            &mut encoder,
+            &self.base,
+            (w, h),
+            clarity_block,
+            self.as_shot_wb,
+            local::tone_sigma(cw, ch),
+            &pipelines.extract_texture,
+            GuideBlur::Bilateral(&pipelines.blur_tone, local::TONE_RANGE),
+            TEXTURE_GUIDE_FORMAT,
         );
         let texture = encode_guide(
             device,
@@ -210,10 +254,14 @@ impl GpuImage {
             self.as_shot_wb,
             local::texture_sigma(),
             &pipelines.extract_texture,
-            &pipelines.blur_texture,
+            GuideBlur::Gaussian(&pipelines.blur_texture),
             TEXTURE_GUIDE_FORMAT,
         );
         queue.submit([encoder.finish()]);
-        Guides { clarity, texture }
+        Guides {
+            clarity,
+            texture,
+            tone,
+        }
     }
 }

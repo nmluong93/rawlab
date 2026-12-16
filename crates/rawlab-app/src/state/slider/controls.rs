@@ -1,7 +1,7 @@
 //! Which sliders exist, their labels, ranges and defaults, and which recipe field each one
 //! edits.
 
-use rawlab_core::recipe::{HSL_BANDS, limits};
+use rawlab_core::recipe::{HSL_BANDS, ProcessVersion, limits};
 use rawlab_core::{EditRecipe, ToneCurve};
 
 use super::channels::HslChannel;
@@ -69,10 +69,15 @@ pub enum LensParam {
 }
 
 impl Slider {
-    /// Whether the slider needs the Texture, Clarity and Dehaze guides, which are built on the
-    /// GPU the first time they are used.
-    pub fn needs_guides(self) -> bool {
-        matches!(self, Slider::Texture | Slider::Clarity | Slider::Dehaze)
+    /// Whether the slider needs the local guides (Texture, Clarity, Dehaze, and Highlights
+    /// and Shadows from process version 5), which are built on the GPU the first time they
+    /// are used.
+    pub fn needs_guides(self, process: ProcessVersion) -> bool {
+        match self {
+            Slider::Texture | Slider::Clarity | Slider::Dehaze => true,
+            Slider::Highlights | Slider::Shadows => process.local_highlights_shadows(),
+            _ => false,
+        }
     }
 
     /// The Basic panel: white balance and tone.

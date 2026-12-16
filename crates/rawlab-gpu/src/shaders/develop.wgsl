@@ -1,8 +1,10 @@
 // Pass 2, on every change: all per-pixel adjustments fused in one shader.
-// Process versions 1 to 4, picked by tone_b.w: 2 changes the tone function, 3 the white
-// balance of clipped highlights (4 changes only the demosaic). The camera profile stage is
+// Process versions 1 to 5, picked by tone_b.w: 2 changes the tone function, 3 the white
+// balance of clipped highlights (4 changes only the demosaic), 5 moves Highlights and Shadows
+// into the local stage (apply_local_tone). The camera profile stage is
 // in profile.wgsl, appended to this file. Must match rawlab_core::develop::{develop_pixel, tone_v1,
-// tone_v2, highlights, adjust_color, lens_map} and rawlab_core::curve::apply.
+// tone_v2, tone_v5, apply_local_tone, highlights, adjust_color, lens_map} and
+// rawlab_core::curve::apply.
 
 struct DevelopParams {
     wb: vec4<f32>,
@@ -22,7 +24,7 @@ struct DevelopParams {
     view: vec4<f32>,
     // exposure gain, contrast, highlights, shadows
     tone_a: vec4<f32>,
-    // whites, blacks, mip level, process version (1 to 4)
+    // whites, blacks, mip level, process version (1 to 5)
     tone_b: vec4<f32>,
     // vibrance, saturation, curve on (0/1), color stage on (0/1)
     color: vec4<f32>,
@@ -61,6 +63,8 @@ struct DevelopParams {
 // Guides for Texture, Clarity and Dehaze (rawlab_core::local), in source orientation.
 @group(0) @binding(3) var clarity_guide: texture_2d<f32>;
 @group(0) @binding(4) var texture_guide: texture_2d<f32>;
+// Edge-aware local brightness for Highlights and Shadows from process version 5.
+@group(0) @binding(7) var tone_guide: texture_2d<f32>;
 
 const LUMA = vec3<f32>(0.2627002, 0.6779981, 0.0593017);
 const TONE_GAMMA: f32 = 2.2;
@@ -76,6 +80,8 @@ const CURVE_GAMMA: f32 = 2.2;
 const GUIDE_LUMA = vec3<f32>(0.25, 0.5, 0.25);
 const LOG_FLOOR: f32 = 1e-6;
 const LOCAL_LIMIT_STOPS: f32 = 2.0;
+const LOCAL_TONE_LIMIT_STOPS: f32 = 3.0;
+const LOCAL_TONE_BASE_FLOOR: f32 = 1e-9;
 const DEHAZE_STRENGTH: f32 = 0.9;
 const DEHAZE_MIN_T: f32 = 0.2;
 const ADD_HAZE_GREY: f32 = 0.8;
@@ -152,14 +158,23 @@ fn tone_v1(v_in: f32) -> f32 {
     return v;
 }
 
+// The Shadows and Highlights bells. Must match rawlab_core::develop::tone::shadows_highlights.
+fn shadows_highlights(v_in: f32) -> f32 {
+    var v = v_in;
+    v += P.tone_a.w * 0.25 * bell(v, 0.25, 0.22);
+    v += P.tone_a.z * 0.25 * bell(v, 0.75, 0.22);
+    return v;
+}
+
 fn tone_v2(v_in: f32) -> f32 {
-    let highlights = P.tone_a.z;
-    let shadows = P.tone_a.w;
+    return tone_v2_rest(shadows_highlights(v_in));
+}
+
+// Version 2 after Shadows and Highlights; version 5 is this alone.
+fn tone_v2_rest(v_in: f32) -> f32 {
     let whites = P.tone_b.x;
     let blacks = P.tone_b.y;
     var v = v_in;
-    v += shadows * 0.25 * bell(v, 0.25, 0.22);
-    v += highlights * 0.25 * bell(v, 0.75, 0.22);
     v += blacks * BLACKS_V2_AMOUNT * (1.0 - smoothstep(0.0, BLACKS_V2_REACH, v));
     v += whites * WHITES_V2_AMOUNT * smoothstep(WHITES_V2_START, 1.0, v);
     v = tone_contrast(max(v, 0.0));
@@ -188,6 +203,9 @@ fn white_balance(cam: vec3<f32>) -> vec3<f32> {
 }
 
 fn tone(v: f32) -> f32 {
+    if (P.tone_b.w > 4.5) {
+        return tone_v2_rest(v);
+    }
     if (P.tone_b.w > 1.5) {
         return tone_v2(v);
     }
@@ -300,6 +318,24 @@ fn sample_guide(t: texture_2d<f32>, uv: vec2<f32>) -> vec2<f32> {
     let top = v00 + (v10 - v00) * f.x;
     let bottom = v01 + (v11 - v01) * f.x;
     return top + (bottom - top) * f.y;
+}
+
+// Local Highlights and Shadows (process version 5): the bells applied to the pixel's local
+// brightness, as a gain. Must match rawlab_core::develop::apply_local_tone.
+fn apply_local_tone(rgb: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let y = dot(rgb, LUMA);
+    if (y <= 0.0) {
+        return rgb;
+    }
+    let lp = log2(max(cam.x * GUIDE_LUMA.x + cam.y * GUIDE_LUMA.y + cam.z * GUIDE_LUMA.z, LOG_FLOOR));
+    let base = max(y * exp2(sample_guide(tone_guide, uv).x - lp), LOCAL_TONE_BASE_FLOOR);
+    let vb = pow(base, 1.0 / TONE_GAMMA);
+    let moved = shadows_highlights(vb);
+    var stops = -LOCAL_TONE_LIMIT_STOPS;
+    if (moved > 0.0) {
+        stops = clamp(TONE_GAMMA * log2(moved / vb), -LOCAL_TONE_LIMIT_STOPS, LOCAL_TONE_LIMIT_STOPS);
+    }
+    return rgb * exp2(stops);
 }
 
 // Texture, Clarity and Dehaze. Must match rawlab_core::develop::apply_local.
@@ -590,6 +626,9 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     let exposed = apply_profile_table(max(mat_mul(P.cam_to_rgb, balanced), vec3<f32>(0.0))) * P.tone_a.x * gain;
     var rgb = apply_profile_look(exposed);
     if (P.local.w > 0.5) {
+        if (P.tone_b.w > 4.5) {
+            rgb = apply_local_tone(rgb, cam, guide_uv);
+        }
         rgb = apply_local(rgb, cam, guide_uv);
     }
     if (P.mask_info.x > 0.5) {

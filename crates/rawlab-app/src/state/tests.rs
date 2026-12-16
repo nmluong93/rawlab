@@ -5,7 +5,7 @@ use super::slider::{CurveParam, LensParam};
 use super::*;
 use rawlab_core::export::{JpegSettings, Resize};
 use rawlab_core::history::MAX_HISTORY;
-use rawlab_core::recipe::limits;
+use rawlab_core::recipe::{ProcessVersion, limits};
 use rawlab_core::{CurvePoint, EditRecipe, ToneCurve, WhiteBalance};
 
 fn state() -> EditorState {
@@ -173,15 +173,22 @@ fn the_update_note_says_what_an_old_version_lacks() {
     };
     assert_eq!(
         with(1).process_update_note(),
-        "This photo uses process version 1: weaker Blacks and Whites, no highlight recovery, softer demosaic."
+        "This photo uses process version 1: weaker Blacks and Whites, no highlight recovery, softer demosaic, \
+         global Highlights and Shadows."
     );
     assert_eq!(
         with(2).process_update_note(),
-        "This photo uses process version 2: no highlight recovery, softer demosaic."
+        "This photo uses process version 2: no highlight recovery, softer demosaic, global Highlights and Shadows."
     );
     assert_eq!(
         with(3).process_update_note(),
-        "This photo uses process version 3: softer demosaic with more color fringes at 1:1."
+        "This photo uses process version 3: softer demosaic with more color fringes at 1:1, global Highlights \
+         and Shadows."
+    );
+    assert_eq!(
+        with(4).process_update_note(),
+        "This photo uses process version 4: global Highlights and Shadows, which flatten bright midtones and \
+         textures."
     );
 }
 
@@ -360,8 +367,26 @@ fn curve_display_shows_the_selected_channel() {
 
 #[test]
 fn only_local_sliders_need_guides() {
-    let local: Vec<_> = Slider::every().into_iter().filter(|s| s.needs_guides()).collect();
-    assert_eq!(local, vec![Slider::Texture, Slider::Clarity, Slider::Dehaze]);
+    let local = |v| -> Vec<_> {
+        Slider::every()
+            .into_iter()
+            .filter(|s| s.needs_guides(v))
+            .collect()
+    };
+    assert_eq!(
+        local(ProcessVersion::V4),
+        vec![Slider::Texture, Slider::Clarity, Slider::Dehaze]
+    );
+    assert_eq!(
+        local(ProcessVersion::V5),
+        vec![
+            Slider::Highlights,
+            Slider::Shadows,
+            Slider::Texture,
+            Slider::Clarity,
+            Slider::Dehaze
+        ]
+    );
 }
 
 #[test]

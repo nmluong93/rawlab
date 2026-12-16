@@ -19,11 +19,14 @@ pub enum ProcessVersion {
     V3,
     /// V3 plus a gradient-corrected demosaic: sharper, with much less false color.
     V4,
+    /// V4 plus local Highlights and Shadows: they move the edge-aware local brightness and
+    /// keep fine detail, instead of bending one global curve.
+    V5,
 }
 
 impl ProcessVersion {
     /// The version new edits are made with.
-    pub const CURRENT: Self = Self::V4;
+    pub const CURRENT: Self = Self::V5;
 
     /// The version stored as `n` in a recipe, if this build knows it.
     pub const fn from_number(n: u32) -> Option<Self> {
@@ -32,7 +35,17 @@ impl ProcessVersion {
             2 => Some(Self::V2),
             3 => Some(Self::V3),
             4 => Some(Self::V4),
+            5 => Some(Self::V5),
             _ => None,
+        }
+    }
+
+    /// Whether Highlights and Shadows act on the local brightness (`develop::local_tone`)
+    /// rather than in the global tone function.
+    pub const fn local_highlights_shadows(self) -> bool {
+        match self {
+            Self::V1 | Self::V2 | Self::V3 | Self::V4 => false,
+            Self::V5 => true,
         }
     }
 
@@ -43,6 +56,7 @@ impl ProcessVersion {
             Self::V2 => 2,
             Self::V3 => 3,
             Self::V4 => 4,
+            Self::V5 => 5,
         }
     }
 }

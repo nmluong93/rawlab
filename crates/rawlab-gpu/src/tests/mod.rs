@@ -13,6 +13,7 @@ use super::*;
 use rawlab_core::develop::Demosaic;
 
 mod detail;
+mod local_tone;
 mod masks;
 mod profile;
 mod sample;
