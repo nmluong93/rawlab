@@ -684,3 +684,46 @@ fn compare_shows_two_photos_with_their_edits_and_steps_the_candidate() {
     assert!(!app.compare.open);
     assert!(app.compare_renders.get(PhotoId(1)).is_none());
 }
+
+#[test]
+fn spot_removal_places_resizes_and_deletes_spots_on_the_photo() {
+    let catalog = TempCatalog::new("spots");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    h.key_press(egui::Key::Q);
+    h.run();
+    assert!(h.state().panel.spots.active);
+    let spots = |h: &Harness<'_, RawlabApp>| {
+        h.state()
+            .photo
+            .as_ref()
+            .map(|p| p.state.recipe().spots.clone())
+            .unwrap()
+    };
+    // A click on the photo places a spot there, with a source beside it.
+    h.get_by_label("Photo preview").click();
+    h.run();
+    let s = spots(&h);
+    assert_eq!(s.len(), 1);
+    assert!(
+        (s[0].at[0] - 0.5).abs() < 0.05 && (s[0].at[1] - 0.5).abs() < 0.05,
+        "{:?}",
+        s[0].at
+    );
+    assert_ne!(s[0].source, s[0].at);
+    assert_eq!(h.state().panel.spots.selected, Some(0));
+    // The flat photo looks the same with the spot healed.
+    let b = preview_brightness(&mut h);
+    assert!((b - 117.0).abs() < 20.0, "{b}");
+    // ] makes it larger; Delete removes it; Esc closes the tool.
+    let r = s[0].radius;
+    h.key_press(egui::Key::CloseBracket);
+    h.run();
+    assert!(spots(&h)[0].radius > r);
+    h.key_press(egui::Key::Delete);
+    h.run();
+    assert!(spots(&h).is_empty());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().panel.spots.active);
+}

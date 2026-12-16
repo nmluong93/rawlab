@@ -40,6 +40,7 @@ mod profiles;
 mod save;
 mod settings;
 mod shell;
+mod spots;
 mod thumbnails;
 mod toolbar;
 mod view;

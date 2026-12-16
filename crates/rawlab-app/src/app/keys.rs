@@ -121,6 +121,7 @@ impl RawlabApp {
     /// steps.
     fn view_shortcuts(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut, Modifiers};
+        self.spot_shortcuts(ctx);
         let cmd = Modifiers::COMMAND;
         ctx.input_mut(|i| {
             if i.consume_key(Modifiers::NONE, Key::Z) {
@@ -141,6 +142,9 @@ impl RawlabApp {
             let masks = &mut self.panel.masks;
             if i.consume_key(Modifiers::NONE, Key::M) {
                 masks.active = !masks.active;
+                if masks.active {
+                    self.panel.spots.active = false;
+                }
             }
             if masks.active && i.consume_key(Modifiers::NONE, Key::Escape) {
                 if masks.mode == MaskMode::Edit {

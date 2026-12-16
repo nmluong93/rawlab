@@ -93,6 +93,15 @@ impl RawlabApp {
                 egui::Color32::WHITE,
             );
         }
+        if tools && self.panel.spots.active {
+            self.spot_overlay(ui, &response, rect, &layout);
+            // With no spot under the pointer, a drag still pans a zoomed view.
+            if self.panel.spots.drag.is_none() && self.view.zoom != Zoom::Fit && response.dragged() {
+                let d = response.drag_delta();
+                self.view.pan((d.x, d.y), &layout, ppp);
+            }
+            return;
+        }
         if tools && self.panel.masks.active {
             self.mask_overlay(ui, &response, rect, &layout);
             // With no handle or stroke under the pointer, a drag still pans a zoomed view.

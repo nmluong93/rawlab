@@ -17,6 +17,7 @@
 //! - `compare`: the Library compare view: which two photos it shows, its keys.
 //! - `loupe`: the Library loupe: which photo it opens, auto-advance after a mark.
 //! - `mask_edit`: the Masks tool (gradients, brush, mask sliders).
+//! - `spot_edit`: the Spot Removal tool (placing, moving and sizing spots).
 //! - `settings`: this computer's settings and which library to open at launch.
 //! - `gate`: what to show while no library is open.
 //! - `pending_saves`: edits handed to save workers that have not reported yet.
@@ -54,6 +55,7 @@ mod settings;
 mod settings_copy;
 mod shortcuts;
 mod slider;
+mod spot_edit;
 mod thumb_cache;
 mod view;
 mod white_balance;
@@ -98,6 +100,7 @@ pub use settings::{
 pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use slider::{CurveChannel, HslChannel, Slider, is_widget_snap};
+pub use spot_edit::{SpotDrag, SpotTool, can_add_spot, hit_spot, move_part};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
 pub use view::{ViewLayout, ViewState, Zoom, before_recipe, fit_inside, picture_point, view_point};
 pub use white_balance::{wb_label, wb_step_label};

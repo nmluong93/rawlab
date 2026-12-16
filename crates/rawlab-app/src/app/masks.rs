@@ -15,8 +15,9 @@ use crate::state::{
 /// How near (in screen points) the pointer must be to grab a handle.
 const GRAB_POINTS: f32 = 10.0;
 
-/// Screen points and upright-photo points of the photo view.
-struct Mapping {
+/// Screen points and upright-photo points of the photo view (shared with the Spot Removal
+/// tool).
+pub(super) struct Mapping {
     rect: egui::Rect,
     layout: ViewLayout,
     to_display: Affine,
@@ -24,20 +25,38 @@ struct Mapping {
 }
 
 impl Mapping {
-    fn to_photo(&self, pos: egui::Pos2) -> [f32; 2] {
+    /// The mapping for a photo of `display` pixels with `crop`, shown in `rect`; `None` when
+    /// the crop cannot be inverted.
+    pub(super) fn new(
+        crop: &rawlab_core::Crop,
+        display: (u32, u32),
+        rect: egui::Rect,
+        layout: &ViewLayout,
+    ) -> Option<Self> {
+        let to_display = crop_to_display(crop, display);
+        let from_display = invert(&to_display)?;
+        Some(Self {
+            rect,
+            layout: *layout,
+            to_display,
+            from_display,
+        })
+    }
+
+    pub(super) fn to_photo(&self, pos: egui::Pos2) -> [f32; 2] {
         let rel = (pos - self.rect.min) / self.rect.size();
         let pp = picture_point(&self.layout, (rel.x, rel.y));
         apply(&self.to_display, pp.0, pp.1)
     }
 
-    fn to_screen(&self, d: [f32; 2]) -> egui::Pos2 {
+    pub(super) fn to_screen(&self, d: [f32; 2]) -> egui::Pos2 {
         let pp = apply(&self.from_display, d[0], d[1]);
         let rel = view_point(&self.layout, (pp[0], pp[1]));
         self.rect.min + egui::vec2(rel.0, rel.1) * self.rect.size()
     }
 
     /// Screen points per photo height.
-    fn scale(&self) -> f32 {
+    pub(super) fn scale(&self) -> f32 {
         let a = self.to_screen([0.5, 0.5]);
         let b = self.to_screen([0.5, 0.6]);
         (b - a).length() / 0.1
@@ -56,15 +75,8 @@ impl RawlabApp {
         let Some(photo) = &mut self.photo else { return };
         let display = photo.frame.display_size();
         let aspect = display.0.max(1) as f32 / display.1.max(1) as f32;
-        let to_display = crop_to_display(&photo.state.recipe().crop, display);
-        let Some(from_display) = invert(&to_display) else {
+        let Some(map) = Mapping::new(&photo.state.recipe().crop, display, rect, layout) else {
             return;
-        };
-        let map = Mapping {
-            rect,
-            layout: *layout,
-            to_display,
-            from_display,
         };
         let scale = map.scale().max(1e-3);
         let tool = &mut self.panel.masks;

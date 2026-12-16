@@ -540,3 +540,38 @@ fn the_compare_bar_and_panes_report_what_was_clicked() {
     assert_eq!(h.state().clicked, Some("Select"));
     h.get_by_label("DSC00002.ARW");
 }
+
+#[test]
+fn the_spot_removal_section_edits_the_selected_spot() {
+    use rawlab_core::recipe::{Spot, SpotMode};
+    let mut h = photo();
+    h.run();
+    h.get_by_label("Spot Removal").click();
+    h.run();
+    h.get_by_label("Remove spots on the photo (Q)").click();
+    h.run();
+    assert!(h.state().panel.spots.active);
+    // Masks and spots never edit the photo at the same time.
+    h.state_mut().panel.masks.active = true;
+    h.get_by_label("Remove spots on the photo (Q)").click();
+    h.run();
+    h.get_by_label("Remove spots on the photo (Q)").click();
+    h.run();
+    assert!(h.state().panel.spots.active && !h.state().panel.masks.active);
+    let st = h.state_mut().editor.as_mut().expect("a photo is open");
+    st.set_spots(vec![Spot::default()], true);
+    h.state_mut().panel.spots.selected = Some(0);
+    h.run();
+    h.get_by_label("Clone").click();
+    h.run();
+    assert_eq!(editor(&h).recipe().spots[0].mode, SpotMode::Clone);
+    set_slider(&mut h, "Size", 5.0);
+    assert!((editor(&h).recipe().spots[0].radius - 0.05).abs() < 1e-4);
+    set_slider(&mut h, "Opacity", 40.0);
+    assert!((editor(&h).recipe().spots[0].opacity - 0.4).abs() < 1e-4);
+    h.get_by_label("1 spot");
+    h.get_by_label("Delete spot").click();
+    h.run();
+    assert!(editor(&h).recipe().spots.is_empty());
+    h.get_by_label("No spots");
+}

@@ -33,6 +33,12 @@ pub fn describe_change(before: &EditRecipe, after: &EditRecipe) -> String {
     }
     if before.masks != after.masks {
         describe_masks(&before.masks, &after.masks)
+    } else if before.spots != after.spots {
+        match after.spots.len().cmp(&before.spots.len()) {
+            std::cmp::Ordering::Greater => "New Spot".into(),
+            std::cmp::Ordering::Less => "Delete Spot".into(),
+            std::cmp::Ordering::Equal => "Spot Removal".into(),
+        }
     } else if before.crop != after.crop {
         "Crop & Straighten".into()
     } else if before.tone_curve != after.tone_curve {
@@ -244,5 +250,19 @@ mod tests {
     fn snapshot_names_default_to_a_number() {
         assert_eq!(snapshot_name("  ", 2), "Snapshot 3");
         assert_eq!(snapshot_name(" Warm ", 2), "Warm");
+    }
+
+    #[test]
+    fn spot_changes_have_history_labels() {
+        let a = EditRecipe::default();
+        let one = EditRecipe {
+            spots: vec![rawlab_core::recipe::Spot::default()],
+            ..a.clone()
+        };
+        assert_eq!(describe_change(&a, &one), "New Spot");
+        assert_eq!(describe_change(&one, &a), "Delete Spot");
+        let mut moved = one.clone();
+        moved.spots[0].source = [0.1, 0.1];
+        assert_eq!(describe_change(&one, &moved), "Spot Removal");
     }
 }
