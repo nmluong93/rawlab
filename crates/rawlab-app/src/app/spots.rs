@@ -6,7 +6,7 @@ use rawlab_core::recipe::Spot;
 
 use super::RawlabApp;
 use super::masks::Mapping;
-use crate::state::{SpotDrag, ViewLayout, can_add_spot, hit_spot, move_part};
+use crate::state::{SpotDrag, ViewLayout, can_add_spot, drag_part, hit_spot, part_at};
 
 /// How near (in screen points) the pointer must be to grab a small spot.
 const GRAB_POINTS: f32 = 6.0;
@@ -51,10 +51,11 @@ impl RawlabApp {
             let p = map.to_photo(origin);
             tool.drag = hit_spot(&spots, tool.selected, p, aspect, slack).map(|(index, part)| {
                 tool.selected = Some(index);
+                let at = part_at(&spots[index], part);
                 SpotDrag {
                     index,
                     part,
-                    last: p,
+                    grab: [p[0] - at[0], p[1] - at[1]],
                     moved: false,
                 }
             });
@@ -65,15 +66,11 @@ impl RawlabApp {
             let p = map.to_photo(pos);
             if let Some(s) = spots.get(drag.index) {
                 let mut next = spots.clone();
-                next[drag.index] = move_part(s, drag.part, [p[0] - drag.last[0], p[1] - drag.last[1]]);
+                next[drag.index] = drag_part(s, drag.part, p, drag.grab);
                 // The first move of a drag starts one History step; the rest join it.
                 st.set_spots(next, !drag.moved);
             }
-            tool.drag = Some(SpotDrag {
-                last: p,
-                moved: true,
-                ..drag
-            });
+            tool.drag = Some(SpotDrag { moved: true, ..drag });
         }
         if response.drag_stopped() {
             tool.drag = None;

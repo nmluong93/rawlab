@@ -18,8 +18,10 @@ pub enum SpotPart {
 pub struct SpotDrag {
     pub index: usize,
     pub part: SpotPart,
-    /// The pointer's previous point.
-    pub last: [f32; 2],
+    /// The pointer's offset from the dragged part when the drag began. The part follows the
+    /// pointer minus this offset, so after being held at the photo's edge it is back under the
+    /// pointer as soon as the pointer returns.
+    pub grab: [f32; 2],
     /// The spot has moved in this drag (so further moves join its History step).
     pub moved: bool,
 }
@@ -151,13 +153,22 @@ pub fn hit_spot(
         .map(|(i, _)| (i, SpotPart::Spot))
 }
 
-/// `spot` with one part moved by `delta`.
-pub fn move_part(spot: &Spot, part: SpotPart, delta: [f32; 2]) -> Spot {
-    let shift = |p: [f32; 2]| [p[0] + delta[0], p[1] + delta[1]];
+/// Where `part` of `spot` is.
+pub fn part_at(spot: &Spot, part: SpotPart) -> [f32; 2] {
+    match part {
+        SpotPart::Spot => spot.at,
+        SpotPart::Source => spot.source,
+    }
+}
+
+/// `spot` with `part` dragged to the pointer at `p`, `grab` being the pointer's offset from
+/// the part when the drag began ([`SpotDrag::grab`]). Clamped like any spot.
+pub fn drag_part(spot: &Spot, part: SpotPart, p: [f32; 2], grab: [f32; 2]) -> Spot {
+    let to = [p[0] - grab[0], p[1] - grab[1]];
     let mut s = *spot;
     match part {
-        SpotPart::Spot => s.at = shift(s.at),
-        SpotPart::Source => s.source = shift(s.source),
+        SpotPart::Spot => s.at = to,
+        SpotPart::Source => s.source = to,
     }
     s.clamped()
 }
@@ -237,10 +248,23 @@ mod tests {
     #[test]
     fn moving_a_part_leaves_the_other_where_it_was() {
         let s = spot([0.3, 0.3], [0.5, 0.3]);
-        let m = move_part(&s, SpotPart::Spot, [0.1, 0.0]);
+        // Grabbed 0.01 right of the spot's centre, pointer moved to 0.41.
+        let m = drag_part(&s, SpotPart::Spot, [0.41, 0.3], [0.01, 0.0]);
         assert!((m.at[0] - 0.4).abs() < 1e-6 && m.source == s.source);
-        let m = move_part(&s, SpotPart::Source, [0.0, 0.2]);
+        let m = drag_part(&s, SpotPart::Source, [0.5, 0.5], [0.0, 0.0]);
         assert!(m.at == s.at && (m.source[1] - 0.5).abs() < 1e-6);
+        assert_eq!(part_at(&m, SpotPart::Source), m.source);
+    }
+
+    #[test]
+    fn a_part_dragged_past_the_edge_and_back_is_under_the_pointer_again() {
+        let s = spot([0.5, 0.5], [0.7, 0.5]);
+        let grab = [0.02, 0.0];
+        // Spots may hang off the photo by up to half of it; further out they are clamped.
+        let held = drag_part(&s, SpotPart::Spot, [3.0, 0.5], grab);
+        assert!(held.at[0] <= 1.5, "clamped");
+        let back = drag_part(&held, SpotPart::Spot, [0.52, 0.5], grab);
+        assert!((back.at[0] - 0.5).abs() < 1e-6, "{:?}", back.at);
     }
 
     #[test]
