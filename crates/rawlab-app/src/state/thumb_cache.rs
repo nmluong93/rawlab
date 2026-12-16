@@ -97,6 +97,11 @@ impl<T> ThumbCache<T> {
         self.slots.remove(&id);
     }
 
+    /// Whether the photo's load failed (it is not retried until invalidated).
+    pub fn failed(&self, id: PhotoId) -> bool {
+        matches!(self.slots.get(&id), Some(Slot::Failed))
+    }
+
     /// Number of loaded thumbnails.
     pub fn loaded(&self) -> usize {
         self.slots

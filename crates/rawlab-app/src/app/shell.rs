@@ -104,6 +104,10 @@ pub struct RawlabApp {
     pub(super) library: LibraryState,
     /// The Library loupe (one photo large) and its auto-advance switch.
     pub(super) loupe: crate::state::Loupe,
+    /// The Library compare view (two photos side by side).
+    pub(super) compare: crate::state::Compare,
+    /// The compare view's renders of photos with their edits.
+    pub(super) compare_renders: ThumbCache<egui::TextureHandle>,
     pub(super) thumbs: ThumbCache<egui::TextureHandle>,
     /// A photo waiting for the user to confirm its removal from the catalog.
     pub(super) confirm_remove: Option<rawlab_core::PhotoId>,
@@ -183,6 +187,8 @@ impl RawlabApp {
             copying: None,
             library: LibraryState::default(),
             loupe: Default::default(),
+            compare: Default::default(),
+            compare_renders: ThumbCache::new(crate::state::COMPARE_CACHE_CAPACITY),
             thumbs: ThumbCache::new(THUMB_CACHE_CAPACITY),
             confirm_remove: None,
             queued_imports: Default::default(),
@@ -220,6 +226,7 @@ impl RawlabApp {
                 }
                 Job::Thumbnails(thumbs) => self.thumbnails_loaded(thumbs, ctx),
                 Job::ThumbnailRendered(id, result) => self.thumbnail_rendered(id, result),
+                Job::CompareRendered(load, result) => self.compare_rendered(load, result, ctx),
                 Job::RecipeSaved(id, ticket, result) => self.recipe_saved(id, ticket, result),
                 Job::Histogram(key, result) => self.histogram_counted(key, result),
                 Job::Straightened(generation, angle) => self.straightened(generation, angle),

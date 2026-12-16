@@ -962,9 +962,12 @@ mod library {
         c.invalidate(PhotoId(1));
         c.finish(loads[0], Some(1)); // arrived after the photo changed: dropped
         assert_eq!(c.get(PhotoId(1)), None);
+        assert!(!c.failed(PhotoId(2)), "still loading");
         c.finish(loads[1], None);
         assert!(c.start_loading(&[PhotoId(2)]).is_empty());
         assert_eq!(c.get(PhotoId(2)), None);
+        assert!(c.failed(PhotoId(2)));
+        assert!(!c.failed(PhotoId(1)));
     }
 
     #[test]

@@ -55,6 +55,8 @@ pub enum Job {
     /// Edits saved by a worker after the catalog was busy, with the hand-off's ticket;
     /// `Ok(Some(edited))` on success, `Ok(None)` when a newer save of the photo overtook it.
     RecipeSaved(PhotoId, u64, Result<Option<bool>, String>),
+    /// A photo rendered with its edits for the compare view (RGBA8 width, height, pixels).
+    CompareRendered(ThumbLoad, Result<(u32, u32, Vec<u8>), String>),
     /// A histogram counted on a small render of the developed photo.
     Histogram(HistogramKey, Result<Box<Histogram>, String>),
     /// Auto straighten's angle for the photo of this generation, if it found one.

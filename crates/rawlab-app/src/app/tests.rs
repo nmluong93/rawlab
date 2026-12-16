@@ -622,3 +622,65 @@ fn label_keys_label_the_selection_and_the_same_key_clears_it() {
     assert_eq!(label(&h, PhotoId(1)), Some(ColorLabel::None));
     assert_eq!(label(&h, PhotoId(2)), Some(ColorLabel::None));
 }
+
+#[test]
+fn compare_shows_two_photos_with_their_edits_and_steps_the_candidate() {
+    use rawlab_core::PhotoId;
+    let catalog = TempCatalog::new("compare");
+    let Some(mut h) = app(&catalog) else { return };
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    app.library.set_photos(listed_photos(3), |_| true);
+    // Photo 1 is open in Develop, so it renders from the GPU; 2 and 3 have no original.
+    let request = OpenRequest {
+        id: Some(PhotoId(1)),
+        ..gray_request("1.ARW")
+    };
+    app.photo_decoded(Box::new(request), Ok(gray_decoded()), &ctx);
+    h.run();
+    h.key_press(egui::Key::G);
+    h.run();
+    h.state_mut().library.select(Some(PhotoId(1)));
+    h.key_press(egui::Key::C);
+    h.run();
+    let app = h.state();
+    assert!(app.compare.open && app.module == Module::Library);
+    assert_eq!(app.compare.pair(), vec![PhotoId(1), PhotoId(2)]);
+    assert_eq!(
+        app.library.selected(),
+        Some(PhotoId(2)),
+        "the candidate is active"
+    );
+    h.get_by_label("Select photo");
+    h.get_by_label("Candidate photo");
+    // The open photo's render arrives; the missing one says it cannot be shown.
+    let mut rendered = false;
+    for _ in 0..250 {
+        h.run();
+        let app = h.state_mut();
+        if app.compare_renders.get(PhotoId(1)).is_some() && app.compare_renders.failed(PhotoId(2)) {
+            rendered = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(rendered, "the compare renders did not finish");
+    h.run();
+    h.get_by_label_contains("cannot be shown");
+    // Right: the next candidate. Up swaps. A rating goes to the active photo.
+    h.key_press(egui::Key::ArrowRight);
+    h.run();
+    assert_eq!(h.state().compare.pair(), vec![PhotoId(1), PhotoId(3)]);
+    h.key_press(egui::Key::ArrowUp);
+    h.run();
+    assert_eq!(h.state().compare.pair(), vec![PhotoId(3), PhotoId(1)]);
+    h.key_press(egui::Key::Num2);
+    h.run();
+    assert_eq!(h.state().library.photo(PhotoId(3)).map(|p| p.rating), Some(2));
+    // C again: back to the grid, renders dropped.
+    h.key_press(egui::Key::C);
+    h.run();
+    let app = h.state_mut();
+    assert!(!app.compare.open);
+    assert!(app.compare_renders.get(PhotoId(1)).is_none());
+}

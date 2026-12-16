@@ -4,6 +4,7 @@
 //! `tests` drives the real panels headless with `egui_kittest`: it finds widgets by their
 //! label, clicks and drags them, and checks the recipe that comes out.
 
+mod compare;
 mod crop_panel;
 mod curve_editor;
 mod develop_panel;
@@ -23,6 +24,7 @@ mod shortcuts;
 mod slider_row;
 mod view_bar;
 
+pub use compare::{CompareAction, PaneImage, compare_bar, compare_keys, compare_pane};
 pub use develop_panel::{PanelPhoto, PanelResponse, PanelState, develop_panel};
 pub use export_dialog::{ExportDialogAction, ExportDialogInfo, export_dialog};
 pub use filmstrip::filmstrip;

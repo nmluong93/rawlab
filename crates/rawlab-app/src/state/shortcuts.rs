@@ -46,10 +46,24 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s("Library", "Arrow keys", "Move the selection"),
     s("Library", "Enter", "Open in Develop"),
     s("Library", "Cmd+Shift+V", "Sync copied settings to the selection"),
+    s(
+        "Everywhere",
+        "C",
+        "Compare two photos side by side (again: back to the grid)",
+    ),
     s("Loupe", "Left / Right", "Previous / next photo"),
     s("Loupe", "Z or click", "Fit / 1:1 zoom"),
     s("Loupe", "Enter", "Open in Develop"),
     s("Loupe", "Esc", "Back to the grid"),
+    s("Compare", "Left / Right", "Previous / next candidate"),
+    s("Compare", "Up", "Swap the select and the candidate"),
+    s(
+        "Compare",
+        "Down",
+        "Keep the candidate, compare it with the next photo",
+    ),
+    s("Compare", "Click a photo", "Make it the one marks apply to"),
+    s("Compare", "Enter / Esc", "Open in Develop / back to the grid"),
     s(
         "Library",
         "Cmd+click / Shift+click / Cmd+A",
@@ -108,7 +122,7 @@ mod tests {
     fn areas_keep_their_order() {
         assert_eq!(
             shortcut_areas(),
-            vec!["Everywhere", "Library", "Loupe", "Develop", "Crop"]
+            vec!["Everywhere", "Library", "Loupe", "Compare", "Develop", "Crop"]
         );
     }
 

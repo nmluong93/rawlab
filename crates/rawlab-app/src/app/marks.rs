@@ -5,9 +5,9 @@ use super::RawlabApp;
 use crate::state::{Mark, Module, advance_target};
 
 impl RawlabApp {
-    /// 0-5 rate, 6-9 switch a color label, P picks, X rejects, U unflags: the Library selection, or the photo open in
-    /// Develop. With Auto advance on, or Shift held with a flag key, the next photo follows.
-    /// Skipped while typing and while the crop tool owns the keys.
+    /// 0-5 rate, 6-9 switch a color label, P picks, X rejects, U unflags: the Library
+    /// selection, or the photo open in Develop. With Auto advance on, or Shift held with a flag
+    /// key, the next photo follows. Skipped while typing and while the crop tool owns the keys.
     pub(super) fn mark_shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() || self.panel.crop.active {
             return;

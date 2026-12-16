@@ -74,14 +74,14 @@ crates/
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; toolbar: toolbar and status bar;
                   develop: open photo, preview; view: zoom, Before/After; export: batch
-                  export queue; library: grid and loupe; marks: ratings, flags, color labels, auto-advance;
+                  export queue; library: grid and loupe; compare: two photos side by side; marks: ratings, flags, color labels, auto-advance;
                   library_folder: open, create, close a library, its lock; profiles: the
                   library's DCP camera profiles; card_import: the
                   import window and copy; settings: Copy/Paste, Sync, presets; history;
                   masks; crop; white_balance; histogram; thumbnails; save: autosave), jobs
                   (background work), state/ (testable logic: slider, editor, auto, history,
                   view, crop_edit, mask_edit, curve_edit, export_dialog, batch_export, files,
-                  library, library_filter, loupe, settings_copy, shortcuts, white_balance,
+                  library, library_filter, loupe, compare, settings_copy, shortcuts, white_balance,
                   pending_saves, prefetch, thumb_cache, settings, gate, card_import),
                   ui/ (panels and widgets)
 ```
@@ -223,7 +223,7 @@ Follow these in every change. A PR that breaks one says why in its description.
 - **Tests must run in parallel.** `cargo test` runs tests on many threads, and CI runs them with
   `cargo nextest` (one process per test). So tests never share mutable state: no fixed temp-file
   names (use a unique name per test), no global settings, no reliance on test order. Shared
-  read-only setup (such as the headless GPU device) goes behind a `OnceLock`.
+  read-only setup goes behind a `OnceLock`, except a GPU device (see below).
 - `cargo test --workspace` runs without a GPU and without RAW files: recipe, color math and the
   CPU reference pipeline are tested on synthetic images.
 - GPU output is checked against the CPU reference pipeline on synthetic images (within 2/255).
