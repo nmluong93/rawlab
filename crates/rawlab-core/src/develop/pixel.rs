@@ -128,8 +128,64 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
     let to_display = geometry::compose(&p.geometry, &geometry::window(win));
     // Without lens corrections or a crop every output pixel centre lands on a sensor pixel
     // centre; otherwise filter like the GPU does.
-    let filtered = p.lens.on || p.geometry != geometry::IDENTITY;
+    let filtered = p.lens.on || p.geometry != geometry::IDENTITY || p.spots.on();
     let m = frame.orientation.display_to_source();
+    let to_source = |d: [f32; 2]| {
+        [
+            m[0][0] * d[0] + m[0][1] * d[1] + m[0][2],
+            m[1][0] * d[0] + m[1][1] * d[1] + m[1][2],
+        ]
+    };
+    let sample = |uv: [f32; 2]| -> [f32; 3] { std::array::from_fn(|c| sample_bilinear(&cam, sw, sh, uv, c)) };
+    // The camera-RGB value at a point of the upright photo, with sharpening and noise
+    // reduction, its guide position and its lens vignetting gain.
+    let read = |d: [f32; 2], filtered: bool| -> ([f32; 3], [f32; 2], f32) {
+        let [su, sv] = to_source(d);
+        let (px, guide_uv, gain) = if p.lens.on {
+            // Lens corrections move where each channel is read.
+            let (uv, gain) = lens_map(&p.lens, su, sv);
+            let px = std::array::from_fn(|c| sample_bilinear(&cam, sw, sh, uv[c], c));
+            (px, uv[1], gain)
+        } else if filtered {
+            (sample([su, sv]), [su, sv], 1.0)
+        } else {
+            let sx = ((su * sw as f32) as u32).min(sw - 1);
+            let sy = ((sv * sh as f32) as u32).min(sh - 1);
+            (cam[(sy * sw + sx) as usize], [su, sv], 1.0)
+        };
+        let px = if p.detail.on() {
+            let texel = [1.0 / sw as f32, 1.0 / sh as f32];
+            apply_detail(sample, guide_uv, texel, px, &p.detail)
+        } else {
+            px
+        };
+        (px, guide_uv, gain)
+    };
+    // A spot's ring sample: the base averaged over 4x4 pixels around a point (the GPU reads
+    // two mip levels up), through the lens geometry, with vignetting.
+    let ring = |d: [f32; 2]| -> [f32; 3] {
+        let [su, sv] = to_source(d);
+        let (uv, gain) = if p.lens.on {
+            let (uv, gain) = lens_map(&p.lens, su, sv);
+            (uv[1], gain)
+        } else {
+            ([su, sv], 1.0)
+        };
+        let mut sum = [0.0f32; 3];
+        for j in 0..4 {
+            for i in 0..4 {
+                let q = [
+                    uv[0] + (i as f32 - 1.5) / sw as f32,
+                    uv[1] + (j as f32 - 1.5) / sh as f32,
+                ];
+                let s = sample(q);
+                for c in 0..3 {
+                    sum[c] += s[c];
+                }
+            }
+        }
+        sum.map(|c| c / 16.0 * gain)
+    };
     let mut pixels = vec![0u8; (ow * oh * 3) as usize];
     pixels
         .par_chunks_mut((ow * 3) as usize)
@@ -145,25 +201,13 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
                     row[i..i + 3].fill(0);
                     continue;
                 }
-                let su = m[0][0] * d[0] + m[0][1] * d[1] + m[0][2];
-                let sv = m[1][0] * d[0] + m[1][1] * d[1] + m[1][2];
-                let (px, guide_uv, gain) = if p.lens.on {
-                    // Lens corrections move where each channel is read.
-                    let (uv, gain) = lens_map(&p.lens, su, sv);
-                    let px = std::array::from_fn(|c| sample_bilinear(&cam, sw, sh, uv[c], c));
-                    (px, uv[1], gain)
-                } else if filtered {
-                    let px = std::array::from_fn(|c| sample_bilinear(&cam, sw, sh, [su, sv], c));
-                    (px, [su, sv], 1.0)
-                } else {
-                    let sx = ((su * sw as f32) as u32).min(sw - 1);
-                    let sy = ((sv * sh as f32) as u32).min(sh - 1);
-                    (cam[(sy * sw + sx) as usize], [su, sv], 1.0)
-                };
-                let px = if p.detail.on() {
-                    let sample = |uv: [f32; 2]| std::array::from_fn(|c| sample_bilinear(&cam, sw, sh, uv, c));
-                    let texel = [1.0 / sw as f32, 1.0 / sh as f32];
-                    apply_detail(sample, guide_uv, texel, px, &p.detail)
+                let (px, guide_uv, gain) = read(d, filtered);
+                let px = if p.spots.on() {
+                    let full = |q: [f32; 2]| {
+                        let (px, _, g) = read(q, true);
+                        px.map(|c| c * g)
+                    };
+                    p.spots.apply(d, px, gain, full, ring)
                 } else {
                     px
                 };

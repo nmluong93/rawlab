@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::masks::{Mask, clamp_masks};
+use super::spots::{Spot, clamp_spots};
 use super::{
     CURRENT_PROCESS_VERSION, Crop, CurvePoint, HslBand, LensCorrection, NoiseReduction, ProcessVersion,
     Profile, Sharpening, ToneCurve, WhiteBalance, clamp_or,
@@ -49,6 +50,8 @@ pub struct EditRecipe {
     pub crop: Crop,
     /// Local adjustments, applied in order on top of the global settings.
     pub masks: Vec<Mask>,
+    /// Spot removal, applied in order before every other adjustment.
+    pub spots: Vec<Spot>,
 }
 
 impl Default for EditRecipe {
@@ -75,6 +78,7 @@ impl Default for EditRecipe {
             noise_reduction: NoiseReduction::default(),
             crop: Crop::default(),
             masks: Vec::new(),
+            spots: Vec::new(),
         }
     }
 }
@@ -193,6 +197,7 @@ impl EditRecipe {
             noise_reduction: self.noise_reduction.clamped(),
             crop: self.crop.clamped(),
             masks: clamp_masks(&self.masks),
+            spots: clamp_spots(&self.spots),
         }
     }
 

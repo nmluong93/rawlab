@@ -18,6 +18,7 @@ mod local_tone;
 mod masks;
 mod profile;
 mod sample;
+mod spots;
 mod view;
 use crate::device::Headless;
 use crate::pipelines::{MAX_PREVIEWS_IN_FLIGHT, Pipelines, create_output_texture};

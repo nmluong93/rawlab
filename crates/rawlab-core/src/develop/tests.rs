@@ -561,3 +561,53 @@ fn version_5_tone_leaves_highlights_and_shadows_to_the_local_stage() {
     }
     assert_ne!(tone_v2(0.8, &p(-1.0, 0.0)), tone_v2(0.8, &p(0.0, 0.0)));
 }
+
+/// A gray photo, brighter on the right half, with a dark dot left of centre.
+fn dotted_frame() -> crate::decode::RawFrame {
+    crate::synthetic::pattern_frame(120, 80, |x, y| {
+        let dot = (x as f32 - 36.0).hypot(y as f32 - 40.0) < 4.0;
+        let v = if x < 60 { 0.2 } else { 0.35 };
+        [if dot { 0.02 } else { v }; 3]
+    })
+}
+
+fn pixel_at(img: &Rgb8Image, x: u32, y: u32) -> [u8; 3] {
+    let i = ((y * img.width + x) * 3) as usize;
+    [img.pixels[i], img.pixels[i + 1], img.pixels[i + 2]]
+}
+
+#[test]
+fn spot_heal_removes_a_dot_and_matches_the_surroundings() {
+    use crate::recipe::{Spot, SpotMode};
+    let f = dotted_frame();
+    let before = render_cpu(&f, &EditRecipe::default());
+    let around = pixel_at(&before, 36, 52);
+    assert!(pixel_at(&before, 36, 40)[0] + 20 < around[0], "the dot is dark");
+    // Source in the brighter half: heal matches it to the darker surroundings.
+    let spot = |mode| Spot {
+        mode,
+        at: [0.3, 0.5],
+        source: [0.75, 0.5],
+        radius: 0.1,
+        feather: 0.3,
+        opacity: 1.0,
+    };
+    let heal = EditRecipe {
+        spots: vec![spot(SpotMode::Heal)],
+        ..EditRecipe::default()
+    };
+    let healed = render_cpu(&f, &heal);
+    let c = pixel_at(&healed, 36, 40);
+    for ch in 0..3 {
+        assert!(c[ch].abs_diff(around[ch]) <= 2, "{c:?} vs {around:?}");
+    }
+    // Clone copies the brighter source as it is.
+    let clone = EditRecipe {
+        spots: vec![spot(SpotMode::Clone)],
+        ..EditRecipe::default()
+    };
+    let cloned = render_cpu(&f, &clone);
+    assert_eq!(pixel_at(&cloned, 36, 40), pixel_at(&before, 90, 40));
+    // Far from the spot nothing changes.
+    assert_eq!(pixel_at(&healed, 5, 5), pixel_at(&before, 5, 5));
+}

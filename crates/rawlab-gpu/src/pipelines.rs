@@ -5,7 +5,7 @@ use rawlab_core::{DevelopParams, ViewOptions};
 
 use crate::guides::{CLARITY_GUIDE_FORMAT, Guides, TEXTURE_GUIDE_FORMAT, guide_texture};
 use crate::image::{DevelopBinding, GpuImage};
-use crate::uniforms::{DevelopUniform, profile_rows};
+use crate::uniforms::{DevelopUniform, profile_rows, storage_rows};
 use crate::{BASE_FORMAT, OUTPUT_FORMAT};
 
 fn shader(device: &wgpu::Device, label: &str, body: &str) -> wgpu::ShaderModule {
@@ -182,9 +182,10 @@ impl Pipelines {
         let binding = image.preview_binding(device, queue, self, params);
         let uniform = Self::develop_uniform(image, params, view, target);
         queue.write_buffer(&binding.uniform, 0, bytemuck::bytes_of(&uniform));
-        if !params.masks.dabs.is_empty() {
-            // `MaskParams` keeps at most MAX_DABS, which the buffer holds.
-            queue.write_buffer(&binding.dabs, 0, bytemuck::cast_slice(&params.masks.dabs));
+        let rows = storage_rows(params);
+        if !rows.is_empty() {
+            // The recipe keeps at most MAX_DABS dabs and MAX_SPOTS spots, which the buffer holds.
+            queue.write_buffer(&binding.dabs, 0, bytemuck::cast_slice(&rows));
         }
         let rows = profile_rows(&params.profile);
         if !rows.is_empty() {

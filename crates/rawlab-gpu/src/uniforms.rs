@@ -143,7 +143,12 @@ impl DevelopUniform {
                     p.profile.base_curve.as_ref().map_or(0.0, |c| c[i]),
                 ]
             }),
-            mask_info: [p.masks.rows.len().min(MAX_MASKS) as f32, p.masks.aspect, 0.0, 0.0],
+            mask_info: [
+                p.masks.rows.len().min(MAX_MASKS) as f32,
+                p.masks.aspect,
+                p.masks.dabs.len() as f32,
+                p.spots.rows.len() as f32,
+            ],
             masks: std::array::from_fn(|i| p.masks.rows.get(i).copied().unwrap_or_default()),
             profile_in: rows(&p.profile.to_profile),
             profile_out: rows(&p.profile.from_profile),
@@ -226,3 +231,13 @@ const _: () = assert!(std::mem::size_of::<BlurUniform>() == 16 * 17);
 /// `struct BilateralParams` in `shaders/guide_bilateral.wgsl`: info, range, 16 rows of weights
 /// (18 rows).
 const _: () = assert!(std::mem::size_of::<BilateralUniform>() == 16 * 18);
+
+/// The rows of the develop pass's storage buffer: the masks' brush dabs, then the spots
+/// (`mask_info.z` says where they start). Borrowed when there are no spots.
+pub(crate) fn storage_rows(p: &DevelopParams) -> std::borrow::Cow<'_, [[[f32; 4]; 2]]> {
+    if p.spots.rows.is_empty() {
+        std::borrow::Cow::Borrowed(&p.masks.dabs)
+    } else {
+        std::borrow::Cow::Owned([p.masks.dabs.as_slice(), p.spots.rows.as_slice()].concat())
+    }
+}

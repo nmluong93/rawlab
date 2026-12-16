@@ -356,3 +356,29 @@ fn a_dcp_profile_is_stored_by_name() {
     assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
     assert_eq!(r.profile.label(), "Camera Vivid");
 }
+
+#[test]
+fn spots_default_to_none_round_trip_and_are_clamped() {
+    let old = EditRecipe::from_json(r#"{"process_version": 4, "exposure": 0.5}"#).unwrap();
+    assert!(old.spots.is_empty());
+    let r = EditRecipe {
+        spots: vec![Spot {
+            mode: SpotMode::Clone,
+            at: [0.2, 0.3],
+            source: [0.4, 0.5],
+            radius: 0.03,
+            feather: 0.4,
+            opacity: 0.9,
+        }],
+        ..Default::default()
+    };
+    assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
+    let wild = EditRecipe {
+        spots: vec![Spot {
+            radius: 9.0,
+            ..Spot::default()
+        }],
+        ..Default::default()
+    };
+    assert_eq!(wild.clamped().spots[0].radius, spot_limits::RADIUS.1);
+}

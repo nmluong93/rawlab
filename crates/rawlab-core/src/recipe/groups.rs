@@ -25,10 +25,12 @@ pub enum SettingGroup {
     Crop,
     /// Local adjustments.
     Masks,
+    /// Spot removal.
+    SpotRemoval,
 }
 
 impl SettingGroup {
-    pub const ALL: [SettingGroup; 10] = [
+    pub const ALL: [SettingGroup; 11] = [
         SettingGroup::Profile,
         SettingGroup::WhiteBalance,
         SettingGroup::Tone,
@@ -39,6 +41,7 @@ impl SettingGroup {
         SettingGroup::LensCorrections,
         SettingGroup::Crop,
         SettingGroup::Masks,
+        SettingGroup::SpotRemoval,
     ];
 
     /// Groups ticked by default: everything except those that belong to one photo's framing
@@ -49,7 +52,10 @@ impl SettingGroup {
             .filter(|g| {
                 !matches!(
                     g,
-                    SettingGroup::Crop | SettingGroup::WhiteBalance | SettingGroup::Masks
+                    SettingGroup::Crop
+                        | SettingGroup::WhiteBalance
+                        | SettingGroup::Masks
+                        | SettingGroup::SpotRemoval
                 )
             })
             .collect()
@@ -67,6 +73,7 @@ impl SettingGroup {
             SettingGroup::LensCorrections => "Lens Corrections",
             SettingGroup::Crop => "Crop & Straighten",
             SettingGroup::Masks => "Masks",
+            SettingGroup::SpotRemoval => "Spot Removal",
         }
     }
 }
@@ -103,6 +110,7 @@ pub fn copy_settings(from: &EditRecipe, onto: &EditRecipe, groups: &[SettingGrou
             SettingGroup::LensCorrections => r.lens = from.lens.clone(),
             SettingGroup::Crop => r.crop = from.crop,
             SettingGroup::Masks => r.masks = from.masks.clone(),
+            SettingGroup::SpotRemoval => r.spots = from.spots.clone(),
         }
     }
     r
@@ -131,6 +139,7 @@ mod tests {
         r.tone_curve.lights = 10.0;
         r.sharpening.amount = 50.0;
         r.lens.remove_ca = true;
+        r.spots.push(crate::recipe::Spot::default());
         r
     }
 
@@ -165,7 +174,8 @@ mod tests {
             !d.contains(&SettingGroup::Masks),
             "masks belong to one photo's content"
         );
-        assert_eq!(d.len(), SettingGroup::ALL.len() - 3);
+        assert!(!d.contains(&SettingGroup::SpotRemoval), "so do spots");
+        assert_eq!(d.len(), SettingGroup::ALL.len() - 4);
     }
 
     #[test]
