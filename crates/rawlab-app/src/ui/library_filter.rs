@@ -1,6 +1,6 @@
-//! The Library filter bar and the rating / flag controls of the info panel.
+//! The Library filter bar and the rating / flag / color label controls of the info panel.
 
-use rawlab_core::{Flag, MAX_RATING};
+use rawlab_core::{ColorLabel, Flag, MAX_RATING};
 
 use crate::state::{FlagFilter, LibraryFilter, Mark};
 
@@ -27,6 +27,16 @@ pub fn filter_bar(ui: &mut egui::Ui, current: &LibraryFilter) -> Option<LibraryF
             })
             .response
             .accessible_name("Flag filter");
+        let _ = egui::ComboBox::from_id_salt("filter-label")
+            .selected_text(label_filter_text(f.label))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut f.label, None, label_filter_text(None));
+                for l in ColorLabel::LABELS.into_iter().chain([ColorLabel::None]) {
+                    ui.selectable_value(&mut f.label, Some(l), label_filter_text(Some(l)));
+                }
+            })
+            .response
+            .accessible_name("Label filter");
         ui.checkbox(&mut f.edited_only, "Edited");
         ui.add(
             egui::TextEdit::singleline(&mut f.text)
@@ -44,6 +54,36 @@ pub fn filter_bar(ui: &mut egui::Ui, current: &LibraryFilter) -> Option<LibraryF
     (f != *current).then_some(f)
 }
 
+fn label_filter_text(label: Option<ColorLabel>) -> &'static str {
+    match label {
+        None => "Any label",
+        Some(ColorLabel::None) => "No label",
+        Some(l) => l.name(),
+    }
+}
+
+/// The color a label is drawn in; `None` for no label.
+pub fn label_color(label: ColorLabel) -> Option<egui::Color32> {
+    use egui::Color32;
+    match label {
+        ColorLabel::None => None,
+        ColorLabel::Red => Some(Color32::from_rgb(224, 72, 72)),
+        ColorLabel::Yellow => Some(Color32::from_rgb(232, 200, 64)),
+        ColorLabel::Green => Some(Color32::from_rgb(88, 184, 88)),
+        ColorLabel::Blue => Some(Color32::from_rgb(72, 128, 232)),
+        ColorLabel::Purple => Some(Color32::from_rgb(168, 96, 216)),
+    }
+}
+
+/// The key that switches a label, if it has one (purple has none).
+pub fn label_key(label: ColorLabel) -> Option<char> {
+    ColorLabel::LABELS
+        .iter()
+        .position(|&l| l == label)
+        .filter(|&i| i < 4)
+        .map(|i| (b'6' + i as u8) as char)
+}
+
 fn rating_label(r: u8) -> String {
     match r {
         0 => "Any rating".into(),
@@ -52,8 +92,9 @@ fn rating_label(r: u8) -> String {
     }
 }
 
-/// Clickable stars and flag buttons for the active photo; clicking what is set clears it.
-pub fn mark_row(ui: &mut egui::Ui, rating: u8, flag: Flag) -> Option<Mark> {
+/// Clickable stars, flag buttons and color labels for the active photo; clicking what is set
+/// clears it.
+pub fn mark_row(ui: &mut egui::Ui, rating: u8, flag: Flag, label: ColorLabel) -> Option<Mark> {
     let mut mark = None;
     ui.horizontal(|ui| {
         for r in 1..=MAX_RATING {
@@ -80,5 +121,38 @@ pub fn mark_row(ui: &mut egui::Ui, rating: u8, flag: Flag) -> Option<Mark> {
             }
         }
     });
+    ui.horizontal(|ui| {
+        ui.label("Label:");
+        for l in ColorLabel::LABELS {
+            if label_swatch(ui, l, label == l).clicked() {
+                mark = Some(Mark::label_click(label, l));
+            }
+        }
+    });
     mark
+}
+
+/// A clickable color square for a label, outlined when set.
+fn label_swatch(ui: &mut egui::Ui, label: ColorLabel, set: bool) -> egui::Response {
+    let size = egui::vec2(16.0, 16.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let name = label.name();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, set, name));
+    if let Some(color) = label_color(label) {
+        let painter = ui.painter();
+        painter.rect_filled(rect.shrink(2.0), 3.0, color);
+        if set {
+            painter.rect_stroke(
+                rect,
+                3.0,
+                egui::Stroke::new(2.0, ui.visuals().strong_text_color()),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    let tip = match label_key(label) {
+        Some(k) => format!("{name} label ({k})"),
+        None => format!("{name} label"),
+    };
+    response.on_hover_text(tip)
 }

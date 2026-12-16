@@ -35,6 +35,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s("Everywhere", "P / X / U", "Pick / reject / unflag"),
     s(
         "Everywhere",
+        "6 / 7 / 8 / 9",
+        "Red / yellow / green / blue label (again: clear)",
+    ),
+    s(
+        "Everywhere",
         "Shift+P / X / U",
         "Pick / reject / unflag, then the next photo",
     ),

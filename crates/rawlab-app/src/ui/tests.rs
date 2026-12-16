@@ -382,3 +382,109 @@ fn import_profile_button_asks_the_app_to_import() {
     h.step();
     assert!(h.state().response.import_profile);
 }
+
+/// A Library photo for the info panel and loupe bar tests.
+fn library_photo() -> rawlab_core::CatalogPhoto {
+    rawlab_core::CatalogPhoto {
+        id: rawlab_core::PhotoId(1),
+        path: "/rawlab-test-missing/DSC00001.ARW".into(),
+        file_name: "DSC00001.ARW".into(),
+        camera: None,
+        lens: None,
+        captured: None,
+        edited: false,
+        has_thumbnail: false,
+        rating: 0,
+        flag: rawlab_core::Flag::Unflagged,
+        label: rawlab_core::ColorLabel::None,
+    }
+}
+
+#[test]
+fn clicking_a_color_label_in_the_info_panel_sets_it_and_again_clears_it() {
+    use rawlab_core::ColorLabel;
+    struct Info {
+        photo: rawlab_core::CatalogPhoto,
+        mark: Option<crate::state::Mark>,
+    }
+    let mut h = Harness::builder().with_size([320.0, 500.0]).build_ui_state(
+        |ui, s: &mut Info| {
+            if let Some(m) = super::photo_info(ui, Some(&s.photo), false) {
+                m.apply(&mut s.photo);
+                s.mark = Some(m);
+            }
+        },
+        Info {
+            photo: library_photo(),
+            mark: None,
+        },
+    );
+    h.run();
+    h.get_by_label("Green").click();
+    h.run();
+    assert_eq!(h.state().photo.label, ColorLabel::Green);
+    h.get_by_label("Green").click();
+    h.run();
+    assert_eq!(h.state().mark, Some(crate::state::Mark::Label(ColorLabel::None)));
+    assert_eq!(h.state().photo.label, ColorLabel::None);
+}
+
+#[test]
+fn the_label_filter_shows_one_color_or_unlabeled_photos() {
+    use crate::state::LibraryFilter;
+    use rawlab_core::ColorLabel;
+    let mut h = Harness::builder().with_size([800.0, 400.0]).build_ui_state(
+        |ui, f: &mut LibraryFilter| {
+            if let Some(new) = super::filter_bar(ui, f) {
+                *f = new;
+            }
+        },
+        LibraryFilter::default(),
+    );
+    h.run();
+    h.get_by_label("Label filter").click();
+    h.run();
+    h.get_by_label("Blue").click();
+    h.run();
+    assert_eq!(h.state().label, Some(ColorLabel::Blue));
+    h.get_by_label("Label filter").click();
+    h.run();
+    h.get_by_label("No label").click();
+    h.run();
+    assert_eq!(h.state().label, Some(ColorLabel::None));
+}
+
+#[test]
+fn the_loupe_bar_shows_the_photo_and_switches_auto_advance() {
+    struct Bar {
+        loupe: crate::state::Loupe,
+        photo: rawlab_core::CatalogPhoto,
+        action: Option<super::LibraryAction>,
+    }
+    let mut photo = library_photo();
+    photo.rating = 3;
+    photo.label = rawlab_core::ColorLabel::Red;
+    let mut h = Harness::builder().with_size([800.0, 60.0]).build_ui_state(
+        |ui, b: &mut Bar| {
+            if let Some(a) = super::loupe_bar(ui, &mut b.loupe, Some(&b.photo)) {
+                b.action = Some(a);
+            }
+        },
+        Bar {
+            loupe: crate::state::Loupe::default(),
+            photo,
+            action: None,
+        },
+    );
+    h.run();
+    h.get_by_label("DSC00001.ARW");
+    h.get_by_label("★★★☆☆");
+    h.get_by_label("Red");
+    assert!(!h.state().loupe.auto_advance);
+    h.get_by_label("Auto advance").click();
+    h.run();
+    assert!(h.state().loupe.auto_advance);
+    h.get_by_label("Grid").click();
+    h.run();
+    assert!(matches!(h.state().action, Some(super::LibraryAction::Grid)));
+}

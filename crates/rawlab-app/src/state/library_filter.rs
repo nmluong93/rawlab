@@ -1,22 +1,28 @@
-//! Culling: the marks a key sets (stars, pick, reject) and the Library filter that hides
-//! photos by those marks, by edits or by file name.
+//! Culling: the marks a key sets (stars, pick, reject, color labels) and the Library filter
+//! that hides photos by those marks, by edits or by file name.
 
-use rawlab_core::{CatalogPhoto, Flag, MAX_RATING};
+use rawlab_core::{CatalogPhoto, ColorLabel, Flag, MAX_RATING};
 
 /// A mark set from the keyboard or a menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
     Rating(u8),
     Flag(Flag),
+    Label(ColorLabel),
 }
 
 impl Mark {
-    /// The mark a typed character sets: `0`-`5` stars, `P` pick, `X` reject, `U` unflag.
+    /// The mark a typed character sets: `0`-`5` stars, `6`-`9` red, yellow, green and blue
+    /// labels, `P` pick, `X` reject, `U` unflag.
     pub fn for_char(c: char) -> Option<Mark> {
         match c.to_ascii_lowercase() {
             'p' => Some(Mark::Flag(Flag::Pick)),
             'x' => Some(Mark::Flag(Flag::Reject)),
             'u' => Some(Mark::Flag(Flag::Unflagged)),
+            '6' => Some(Mark::Label(ColorLabel::Red)),
+            '7' => Some(Mark::Label(ColorLabel::Yellow)),
+            '8' => Some(Mark::Label(ColorLabel::Green)),
+            '9' => Some(Mark::Label(ColorLabel::Blue)),
             d => d
                 .to_digit(10)
                 .map(|n| n as u8)
@@ -40,11 +46,34 @@ impl Mark {
         })
     }
 
+    /// Clicking a color label: sets it, or clears it when it is the label already set.
+    pub fn label_click(current: ColorLabel, clicked: ColorLabel) -> Mark {
+        Mark::Label(if clicked == current {
+            ColorLabel::None
+        } else {
+            clicked
+        })
+    }
+
+    /// A label key works as a switch: when every photo it applies to (`current`) already has
+    /// that label, it clears the label instead. Other marks are returned unchanged.
+    pub fn toggled(self, current: &[ColorLabel]) -> Mark {
+        match self {
+            Mark::Label(l)
+                if l != ColorLabel::None && !current.is_empty() && current.iter().all(|&c| c == l) =>
+            {
+                Mark::Label(ColorLabel::None)
+            }
+            m => m,
+        }
+    }
+
     /// Set this mark on a photo.
     pub fn apply(self, photo: &mut CatalogPhoto) {
         match self {
             Mark::Rating(r) => photo.rating = r.min(MAX_RATING),
             Mark::Flag(f) => photo.flag = f,
+            Mark::Label(l) => photo.label = l,
         }
     }
 
@@ -56,6 +85,8 @@ impl Mark {
             Mark::Flag(Flag::Pick) => "Picked".into(),
             Mark::Flag(Flag::Reject) => "Rejected".into(),
             Mark::Flag(Flag::Unflagged) => "Unflagged".into(),
+            Mark::Label(ColorLabel::None) => "Cleared the color label of".into(),
+            Mark::Label(l) => format!("Labeled {}:", l.name().to_lowercase()),
         };
         format!("{what} {n} photo{}", if n == 1 { "" } else { "s" })
     }
@@ -109,6 +140,8 @@ pub struct LibraryFilter {
     /// Show photos with at least this many stars (0: any).
     pub min_rating: u8,
     pub flag: FlagFilter,
+    /// Show only photos with this color label (`Some(ColorLabel::None)`: unlabeled ones).
+    pub label: Option<ColorLabel>,
     pub edited_only: bool,
     /// Part of the file name, any case.
     pub text: String,
@@ -119,6 +152,7 @@ impl LibraryFilter {
         let text = self.text.trim();
         photo.rating >= self.min_rating
             && self.flag.matches(photo.flag)
+            && self.label.is_none_or(|l| photo.label == l)
             && (!self.edited_only || photo.edited)
             && (text.is_empty() || photo.file_name.to_lowercase().contains(&text.to_lowercase()))
     }
@@ -127,6 +161,7 @@ impl LibraryFilter {
     pub fn is_active(&self) -> bool {
         self.min_rating > 0
             || self.flag != FlagFilter::All
+            || self.label.is_some()
             || self.edited_only
             || !self.text.trim().is_empty()
     }
@@ -173,6 +208,7 @@ mod tests {
             has_thumbnail: false,
             rating,
             flag,
+            label: ColorLabel::None,
         }
     }
 
@@ -180,7 +216,8 @@ mod tests {
     fn keys_map_to_marks() {
         assert_eq!(Mark::for_char('0'), Some(Mark::Rating(0)));
         assert_eq!(Mark::for_char('5'), Some(Mark::Rating(5)));
-        assert_eq!(Mark::for_char('6'), None);
+        assert_eq!(Mark::for_char('6'), Some(Mark::Label(ColorLabel::Red)));
+        assert_eq!(Mark::for_char('9'), Some(Mark::Label(ColorLabel::Blue)));
         assert_eq!(Mark::for_char('P'), Some(Mark::Flag(Flag::Pick)));
         assert_eq!(Mark::for_char('x'), Some(Mark::Flag(Flag::Reject)));
         assert_eq!(Mark::for_char('u'), Some(Mark::Flag(Flag::Unflagged)));
@@ -207,12 +244,32 @@ mod tests {
     }
 
     #[test]
+    fn a_label_key_clears_the_label_only_when_every_photo_has_it() {
+        let red = Mark::Label(ColorLabel::Red);
+        let clear = Mark::Label(ColorLabel::None);
+        assert_eq!(red.toggled(&[ColorLabel::Red]), clear);
+        assert_eq!(red.toggled(&[ColorLabel::Red, ColorLabel::Red]), clear);
+        assert_eq!(red.toggled(&[ColorLabel::Red, ColorLabel::Blue]), red);
+        assert_eq!(red.toggled(&[ColorLabel::None]), red);
+        assert_eq!(red.toggled(&[]), red);
+        assert_eq!(clear.toggled(&[ColorLabel::None]), clear);
+        assert_eq!(Mark::Rating(3).toggled(&[ColorLabel::Red]), Mark::Rating(3));
+        assert_eq!(Mark::label_click(ColorLabel::Green, ColorLabel::Green), clear);
+        assert_eq!(
+            Mark::label_click(ColorLabel::Green, ColorLabel::Purple),
+            Mark::Label(ColorLabel::Purple)
+        );
+    }
+
+    #[test]
     fn marks_change_only_their_own_field() {
         let mut p = photo("a.arw", 2, Flag::Pick, false);
         Mark::Rating(4).apply(&mut p);
         assert_eq!((p.rating, p.flag), (4, Flag::Pick));
         Mark::Flag(Flag::Reject).apply(&mut p);
         assert_eq!((p.rating, p.flag), (4, Flag::Reject));
+        Mark::Label(ColorLabel::Yellow).apply(&mut p);
+        assert_eq!((p.rating, p.flag, p.label), (4, Flag::Reject, ColorLabel::Yellow));
     }
 
     #[test]
@@ -221,6 +278,11 @@ mod tests {
         assert_eq!(Mark::Rating(3).status(2), "Rated 3 stars: 2 photos");
         assert_eq!(Mark::Rating(0).status(1), "Cleared the rating of 1 photo");
         assert_eq!(Mark::Flag(Flag::Reject).status(3), "Rejected 3 photos");
+        assert_eq!(Mark::Label(ColorLabel::Red).status(2), "Labeled red: 2 photos");
+        assert_eq!(
+            Mark::Label(ColorLabel::None).status(1),
+            "Cleared the color label of 1 photo"
+        );
     }
 
     #[test]
@@ -246,6 +308,22 @@ mod tests {
         };
         assert!(f.matches(&photo("a.arw", 0, Flag::Pick, false)));
         assert!(!f.matches(&photo("a.arw", 0, Flag::Reject, false)));
+
+        let mut green = photo("a.arw", 0, Flag::Unflagged, false);
+        green.label = ColorLabel::Green;
+        let f = LibraryFilter {
+            label: Some(ColorLabel::Green),
+            ..LibraryFilter::default()
+        };
+        assert!(f.is_active());
+        assert!(f.matches(&green));
+        assert!(!f.matches(&photo("a.arw", 0, Flag::Unflagged, false)));
+        let f = LibraryFilter {
+            label: Some(ColorLabel::None),
+            ..LibraryFilter::default()
+        };
+        assert!(!f.matches(&green));
+        assert!(f.matches(&photo("a.arw", 0, Flag::Unflagged, false)));
 
         let f = LibraryFilter {
             edited_only: true,

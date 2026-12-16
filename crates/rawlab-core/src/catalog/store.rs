@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::recipe::{EditRecipe, RecipeError};
 
-use super::marks::Flag;
+use super::marks::{ColorLabel, Flag};
 use super::schema::{check_version, migrate};
 
 /// Why a catalog operation failed.
@@ -55,6 +55,7 @@ pub struct CatalogPhoto {
     /// Star rating, 0 (none) to [`super::MAX_RATING`].
     pub rating: u8,
     pub flag: Flag,
+    pub label: ColorLabel,
 }
 
 /// What import knows about a photo it adds.
@@ -79,7 +80,7 @@ pub struct Catalog {
 
 const PHOTO_COLUMNS: &str = "p.id, p.path, p.file_name, p.camera, p.lens, p.captured_at, \
      p.recipe IS NOT NULL, EXISTS (SELECT 1 FROM thumbnails t WHERE t.photo_id = p.id), \
-     p.rating, p.flag";
+     p.rating, p.flag, p.label";
 
 /// Switch the catalog to WAL, which lets readers and one writer work at once (the UI reads
 /// while an import writes). The switch needs the file to itself, and SQLite reports a clash
@@ -379,6 +380,7 @@ fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPhoto> {
         has_thumbnail: r.get(7)?,
         rating: r.get::<_, i64>(8)?.clamp(0, super::MAX_RATING as i64) as u8,
         flag: Flag::from_db(r.get(9)?),
+        label: ColorLabel::from_db(r.get(10)?),
     })
 }
 

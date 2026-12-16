@@ -1,9 +1,9 @@
 //! The Library module's widgets: the thumbnail grid, the photo info panel and the remove
 //! confirmation.
 
-use rawlab_core::{CatalogPhoto, Flag, PhotoId};
+use rawlab_core::{CatalogPhoto, ColorLabel, Flag, PhotoId};
 
-use super::library_filter::mark_row;
+use super::library_filter::{label_color, label_key, mark_row};
 use crate::state::{GRID_CELL, LibraryState, Mark, ThumbCache, grid_columns, stars};
 
 /// What the user did in the grid.
@@ -153,6 +153,13 @@ fn cell(
     if photo.flag == Flag::Reject {
         painter.rect_filled(thumb_area, 0.0, egui::Color32::from_black_alpha(150));
     }
+    if let Some(color) = label_color(photo.label) {
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(thumb_area.left(), thumb_area.bottom() - 4.0),
+            thumb_area.right_bottom(),
+        );
+        painter.rect_filled(bar, 0.0, color);
+    }
     let marks = egui::FontId::proportional(13.0);
     painter.text(
         frame.left_top() + egui::vec2(6.0, 4.0),
@@ -232,6 +239,18 @@ fn cell(
                 ui.close();
             }
         }
+        ui.menu_button("Color label", |ui| {
+            for l in ColorLabel::LABELS.into_iter().chain([ColorLabel::None]) {
+                let text = match label_key(l) {
+                    Some(k) => format!("{} ({k})", l.name()),
+                    None => l.name().to_string(),
+                };
+                if ui.button(text).clicked() {
+                    action = Some(LibraryAction::Mark(photo.id, Mark::Label(l)));
+                    ui.close();
+                }
+            }
+        });
         ui.separator();
         if ui.button("Remove from catalog...").clicked() {
             action = Some(LibraryAction::Remove(photo.id));
@@ -249,7 +268,7 @@ pub fn photo_info(ui: &mut egui::Ui, photo: Option<&CatalogPhoto>, missing: bool
         ui.label("Select a photo. Double-click opens it in Develop.");
         return None;
     };
-    let mark = mark_row(ui, p.rating, p.flag);
+    let mark = mark_row(ui, p.rating, p.flag, p.label);
     ui.add_space(4.0);
     egui::Grid::new("photo-info")
         .num_columns(2)

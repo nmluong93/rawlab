@@ -58,6 +58,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
         created_at    INTEGER NOT NULL
     );
     CREATE INDEX snapshots_photo ON snapshots (photo_id, id);",
+    // 5 -> 6: color label (0 none, 1 red, 2 yellow, 3 green, 4 blue, 5 purple).
+    "ALTER TABLE photos ADD COLUMN label INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The schema version this build writes.

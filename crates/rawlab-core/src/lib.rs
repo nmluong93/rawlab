@@ -21,7 +21,7 @@ pub mod straighten;
 pub mod synthetic;
 
 pub use auto::{AnalysisProxy, AutoSettings, auto_settings, auto_white_balance};
-pub use catalog::{Catalog, CatalogError, CatalogPhoto, Flag, MAX_RATING, PhotoId};
+pub use catalog::{Catalog, CatalogError, CatalogPhoto, ColorLabel, Flag, MAX_RATING, PhotoId};
 pub use decode::{DecodeError, Orientation, PhotoSummary, RawDecoder, RawFrame, decode_file};
 pub use develop::{DevelopParams, ViewOptions, as_shot_temp_tint, render_cpu, render_cpu_view};
 pub use histogram::Histogram;
