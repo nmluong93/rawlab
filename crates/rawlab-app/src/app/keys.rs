@@ -17,6 +17,14 @@ impl RawlabApp {
                 self.view_shortcuts(ctx);
             }
         }
+        if self.module == Module::Library
+            && self.loupe.open
+            && self.photo.is_some()
+            && !typing
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Z))
+        {
+            self.view.toggle_zoom(None);
+        }
         if self.confirm_remove.is_none() {
             self.mark_shortcuts(ctx);
         }
@@ -40,6 +48,8 @@ impl RawlabApp {
                 i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::U)),
             )
         });
+        // E after Cmd+E is consumed above: Lightroom's loupe key, in and out.
+        let loupe = !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::E));
         let (help, technical, prev, next) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             let cmd = Modifiers::COMMAND;
@@ -75,6 +85,9 @@ impl RawlabApp {
         }
         if develop {
             self.show_develop();
+        }
+        if loupe {
+            self.toggle_loupe(ctx);
         }
         if export && !self.export_sources().is_empty() {
             self.export_dialog = true;

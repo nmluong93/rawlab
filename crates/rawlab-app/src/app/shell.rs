@@ -16,11 +16,11 @@ use super::view::PreviewKey;
 use crate::jobs::{Job, Jobs};
 use crate::state::{
     CopiedSettings, Gate, GroupChoice, HistogramRequests, LibraryState, Module, Settings, SettingsDialog,
-    THUMB_CACHE_CAPACITY, ThumbCache, ViewState, count_label, dialog_stays_open,
+    THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open,
 };
 use crate::ui::{
     LibraryChoice, PanelPhoto, PanelResponse, PanelState, develop_panel, filmstrip, histogram_view,
-    history_panel, library_gate, library_menu, presets_section, shortcuts_window, view_bar,
+    history_panel, library_gate, presets_section, shortcuts_window, view_bar,
 };
 
 pub struct RawlabApp {
@@ -102,6 +102,8 @@ pub struct RawlabApp {
     /// A copy import running in the background.
     pub(super) copying: Option<super::card_import::CopyRun>,
     pub(super) library: LibraryState,
+    /// The Library loupe (one photo large) and its auto-advance switch.
+    pub(super) loupe: crate::state::Loupe,
     pub(super) thumbs: ThumbCache<egui::TextureHandle>,
     /// A photo waiting for the user to confirm its removal from the catalog.
     pub(super) confirm_remove: Option<rawlab_core::PhotoId>,
@@ -180,6 +182,7 @@ impl RawlabApp {
             import_previews: ThumbCache::new(1),
             copying: None,
             library: LibraryState::default(),
+            loupe: Default::default(),
             thumbs: ThumbCache::new(THUMB_CACHE_CAPACITY),
             confirm_remove: None,
             queued_imports: Default::default(),
@@ -235,125 +238,6 @@ impl RawlabApp {
                 Job::Copied(report) => self.copy_finished(*report),
             }
         }
-    }
-
-    fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.horizontal(|ui| {
-            let busy = self.importing.is_some() || self.copying.is_some();
-            if let Some(choice) =
-                library_menu(ui, self.library_folder.as_deref(), &self.settings.recent, busy)
-            {
-                self.library_choice(choice);
-            }
-            if self.gate.is_some() {
-                return;
-            }
-            ui.separator();
-            if ui
-                .selectable_label(self.module == Module::Library, "Library")
-                .on_hover_text("Browse the catalog (G)")
-                .clicked()
-            {
-                self.show_library(ctx);
-            }
-            let develop = ui.add_enabled(
-                self.photo.is_some(),
-                egui::Button::selectable(self.module == Module::Develop, "Develop"),
-            );
-            if develop.on_hover_text("Edit the open photo (D)").clicked() {
-                self.show_develop();
-            }
-            ui.separator();
-            let can_import = self.importing.is_none() && self.copying.is_none();
-            if ui
-                .add_enabled(can_import, egui::Button::new("Import..."))
-                .on_hover_text("Copy photos from a camera card into the library, or add them in place")
-                .clicked()
-            {
-                self.open_import_window(ctx);
-            }
-            if ui
-                .add_enabled(can_import, egui::Button::new("Import photos..."))
-                .on_hover_text("Add RAW files to the catalog (Cmd+Shift+I)")
-                .clicked()
-            {
-                self.pick_and_import(false, ctx);
-            }
-            if ui
-                .add_enabled(can_import, egui::Button::new("Import folder..."))
-                .on_hover_text("Add every RAW file in a folder and its subfolders")
-                .clicked()
-            {
-                self.pick_and_import(true, ctx);
-            }
-            let to_export = self.export_sources().len();
-            let label = match (self.module, to_export) {
-                (Module::Library, n) if n > 1 => format!("Export {n} photos..."),
-                _ => "Export JPEG...".to_string(),
-            };
-            if ui
-                .add_enabled(to_export > 0, egui::Button::new(label))
-                .on_hover_text("Export the open photo, or the selected photos in the Library (Cmd+E)")
-                .clicked()
-            {
-                self.export_dialog = true;
-            }
-            if ui
-                .button("?")
-                .on_hover_text("Keyboard shortcuts (Cmd+/)")
-                .clicked()
-            {
-                self.show_shortcuts = true;
-            }
-            if self.module == Module::Library {
-                let n = self.library.selection().len();
-                let can_sync = self.copied.is_some() && n > 0 && self.syncing.is_none();
-                if ui
-                    .add_enabled(can_sync, egui::Button::new(format!("Sync settings ({n})")))
-                    .on_hover_text("Paste the copied settings onto the selected photos (Cmd+Shift+V)")
-                    .clicked()
-                {
-                    self.sync_selection(ctx);
-                }
-            }
-            self.copy_progress(ui);
-            for b in [&self.importing, &self.opening, &self.exporting, &self.syncing]
-                .into_iter()
-                .flatten()
-            {
-                ui.spinner();
-                ui.label(b);
-            }
-        });
-    }
-
-    fn status_bar(&self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(&self.status);
-            if self.gate.is_some() {
-                return;
-            }
-            if self.module == Module::Library {
-                ui.separator();
-                ui.label(count_label(self.library.photos().len(), self.library.total()));
-                return;
-            }
-            if !self.panel.technical {
-                return;
-            }
-            if let Some(d) = *self.last_render.lock().expect("timing lock") {
-                ui.separator();
-                ui.label(format!("render {:.1} ms", d.as_secs_f64() * 1000.0));
-            }
-            if let Some(p) = &self.photo {
-                ui.separator();
-                ui.label(format!(
-                    "GPU image {} MB · decode {} ms",
-                    p.image.gpu_bytes() / 1_000_000,
-                    p.decode_time.as_millis()
-                ));
-            }
-        });
     }
 
     fn develop_module(&mut self, ui: &mut egui::Ui) {
@@ -440,7 +324,7 @@ impl RawlabApp {
 }
 
 impl RawlabApp {
-    fn library_choice(&mut self, choice: LibraryChoice) {
+    pub(super) fn library_choice(&mut self, choice: LibraryChoice) {
         match choice {
             LibraryChoice::Create => self.pick_and_create_library(),
             LibraryChoice::Open => self.pick_and_open_library(),

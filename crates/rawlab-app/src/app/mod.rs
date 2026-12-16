@@ -1,7 +1,8 @@
 //! The window shell and the two modules it switches between. All image work goes through
 //! `rawlab_gpu::Engine`, all decisions worth testing through `crate::state`.
 //!
-//! - `shell`: [`RawlabApp`], the toolbar, status bar, shortcuts and background job results.
+//! - `shell`: [`RawlabApp`], its modules and background job results.
+//! - `toolbar`: the toolbar and the status bar.
 //! - `develop`: the open photo: decoding, the preview, thumbnails of edits.
 //! - `export`: JPEG export of one photo or a batch, and export presets.
 //! - `view`: the photo view: rendering the preview, zoom and pan, Before/After.
@@ -39,6 +40,7 @@ mod save;
 mod settings;
 mod shell;
 mod thumbnails;
+mod toolbar;
 mod view;
 mod white_balance;
 

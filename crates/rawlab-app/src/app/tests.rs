@@ -496,3 +496,105 @@ fn an_imported_dcp_profile_is_listed_for_its_camera_and_renders() {
     assert!(photo.params().profile.table.is_none());
     assert!(dir.join("mine.dcp").is_file() && dir.join("other.dcp").is_file());
 }
+
+/// Catalog photos 1..=n for the Library list, with originals that do not exist.
+fn listed_photos(n: i64) -> Vec<rawlab_core::CatalogPhoto> {
+    (1..=n)
+        .map(|i| rawlab_core::CatalogPhoto {
+            id: rawlab_core::PhotoId(i),
+            path: PathBuf::from(format!("/rawlab-test-missing/{i}.ARW")),
+            file_name: format!("{i}.ARW"),
+            camera: None,
+            lens: None,
+            captured: None,
+            edited: false,
+            has_thumbnail: false,
+            rating: 0,
+            flag: rawlab_core::Flag::Unflagged,
+        })
+        .collect()
+}
+
+#[test]
+fn the_loupe_shows_the_selected_photo_large_and_culls_with_the_keyboard() {
+    let catalog = TempCatalog::new("loupe");
+    let Some(mut h) = app(&catalog) else { return };
+    let ctx = h.ctx.clone();
+    let (first, second) = (rawlab_core::PhotoId(1), rawlab_core::PhotoId(2));
+    let app = h.state_mut();
+    app.library.set_photos(listed_photos(3), |_| true);
+    app.library.select(Some(first));
+    // E opens the loupe on the selection, which asks for that photo.
+    h.key_press(egui::Key::E);
+    h.run_steps(2);
+    let app = h.state_mut();
+    assert!(app.loupe.open && app.module == Module::Library);
+    assert!(app.loupe.wants(Some(first)));
+    // The photo it asked for arrives: it stays in the Library, shown large.
+    let request = OpenRequest {
+        id: Some(first),
+        ..gray_request("1.ARW")
+    };
+    app.opening = None;
+    app.photo_decoded(Box::new(request), Ok(gray_decoded()), &ctx);
+    h.run();
+    assert_eq!(h.state().module, Module::Library);
+    h.get_by_label("Photo preview");
+    assert!(h.query_by_label("Auto advance").is_some());
+    // Shift+P picks it and moves on to the next photo.
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::P);
+    h.run_steps(2);
+    let app = h.state();
+    assert_eq!(
+        app.library.photo(first).map(|p| p.flag),
+        Some(rawlab_core::Flag::Pick)
+    );
+    assert_eq!(app.library.selected(), Some(second));
+    // Its original is missing, so the loupe says it cannot show it, without retrying.
+    assert!(app.status.contains("missing"), "{}", app.status);
+    h.get_by_label_contains("cannot be shown");
+    // Left goes back; the open photo shows again. Enter opens it in Develop.
+    h.key_press(egui::Key::ArrowLeft);
+    h.run();
+    assert_eq!(h.state().library.selected(), Some(first));
+    h.get_by_label("Photo preview");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().module, Module::Develop);
+    // E from Develop comes back to the loupe, and Esc to the grid.
+    h.key_press(egui::Key::E);
+    h.run();
+    assert!(h.state().loupe.open && h.state().module == Module::Library);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().loupe.open);
+}
+
+#[test]
+fn auto_advance_moves_on_after_a_rating() {
+    let catalog = TempCatalog::new("auto-advance");
+    let Some(mut h) = app(&catalog) else { return };
+    let app = h.state_mut();
+    app.library.set_photos(listed_photos(2), |_| true);
+    app.library.select(Some(rawlab_core::PhotoId(1)));
+    h.key_press(egui::Key::Num3);
+    h.run();
+    assert_eq!(
+        h.state().library.selected(),
+        Some(rawlab_core::PhotoId(1)),
+        "off by default"
+    );
+    h.state_mut().loupe.auto_advance = true;
+    h.key_press(egui::Key::Num4);
+    h.run();
+    let app = h.state();
+    assert_eq!(
+        app.library.photo(rawlab_core::PhotoId(1)).map(|p| p.rating),
+        Some(4)
+    );
+    assert_eq!(app.library.selected(), Some(rawlab_core::PhotoId(2)));
+    // At the end there is nowhere to go.
+    h.key_press(egui::Key::Num2);
+    h.run();
+    assert_eq!(h.state().library.selected(), Some(rawlab_core::PhotoId(2)));
+}
