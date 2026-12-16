@@ -103,7 +103,7 @@ fn profiles_match_cpu_in_export_and_preview() {
         assert_close(&export, &cpu, what);
         let target = create_output_texture(&g.h.device, frame.width, frame.height);
         g.p.render(&g.h.device, &g.h.queue, &img, params, &target);
-        assert_close(&read_texture(g, &target), &cpu, what);
+        assert_close(&read_texture(&g, &target), &cpu, what);
     }
     // The profiles really differ, so the comparison above means something.
     assert_ne!(cpu_rgba(&frame, &standard), cpu_rgba(&frame, &matrix));

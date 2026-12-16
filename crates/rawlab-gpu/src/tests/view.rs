@@ -17,7 +17,7 @@ fn assert_view_matches_cpu(frame: &rawlab_core::RawFrame, recipe: &EditRecipe, v
     let params = DevelopParams::resolve(frame, recipe);
     let target = create_output_texture(&g.h.device, cpu.width, cpu.height);
     g.p.render_view(&g.h.device, &g.h.queue, &img, &params, view, &target);
-    let px = read_texture(g, &target);
+    let px = read_texture(&g, &target);
     let d = max_diff(&px, &cpu.pixels);
     assert!(
         d <= tol,
@@ -120,7 +120,7 @@ fn clipping_overlay_matches_cpu() {
     let params = DevelopParams::resolve(&frame, &blown);
     let target = create_output_texture(&g.h.device, 16, 16);
     g.p.render_view(&g.h.device, &g.h.queue, &img, &params, &view, &target);
-    let px = read_texture(g, &target);
+    let px = read_texture(&g, &target);
     assert!(px.as_chunks::<4>().0.iter().all(|p| *p == [255, 0, 0, 255]));
 }
 

@@ -1,8 +1,9 @@
 //! GPU tests. They compare GPU output with the CPU reference pipeline on synthetic frames.
 //! Skipped (with a note) when no GPU adapter exists. Safe to run in parallel: the device is
-//! shared read-only through a `OnceLock`, and every test creates its own textures.
+//! shared read-only by the tests running at once (see [`gpu`]), and every test creates its own
+//! textures.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use rawlab_core::synthetic::{flat_frame, gradient_frame, pattern_frame};
 use rawlab_core::{
@@ -27,19 +28,36 @@ struct Gpu {
     p: Pipelines,
 }
 
-fn gpu() -> Option<&'static Gpu> {
-    static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
-    GPU.get_or_init(|| match Headless::new() {
+/// The device for a test, shared with the tests running at the same time and dropped when
+/// the last of them ends.
+///
+/// Not a static that lives until exit: a software driver (Mesa lavapipe in Linux CI) compiles
+/// shaders on threads of its own, and a process that exits with the device still alive can
+/// tear down LLVM under a compile still running, which crashed test processes after their test
+/// had passed (about 1 run in 100 under load). Dropping the device waits for those threads.
+fn gpu() -> Option<Arc<Gpu>> {
+    static SHARED: Mutex<Weak<Gpu>> = Mutex::new(Weak::new());
+    static NO_GPU: OnceLock<()> = OnceLock::new();
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(g) = shared.upgrade() {
+        return Some(g);
+    }
+    if NO_GPU.get().is_some() {
+        return None;
+    }
+    match Headless::new() {
         Ok(h) => {
             let p = Pipelines::new(&h.device);
-            Some(Gpu { h, p })
+            let g = Arc::new(Gpu { h, p });
+            *shared = Arc::downgrade(&g);
+            Some(g)
         }
         Err(e) => {
             eprintln!("skipping GPU tests: {e}");
+            let _ = NO_GPU.set(());
             None
         }
-    })
-    .as_ref()
+    }
 }
 
 /// The demosaic new recipes (`EditRecipe::default()`) render with.
@@ -97,7 +115,7 @@ fn describe_mismatch(gpu: &[u8], cpu: &[u8], width: usize) -> String {
 
 fn assert_matches_cpu(frame: &RawFrame, recipe: &EditRecipe) {
     let Some(g) = gpu() else { return };
-    let (w, h, gpu_px) = render_gpu(g, frame, recipe);
+    let (w, h, gpu_px) = render_gpu(&g, frame, recipe);
     let cpu = render_cpu(frame, recipe);
     assert_eq!((w, h), (cpu.width, cpu.height));
     let d = max_diff(&gpu_px, &cpu.pixels);
@@ -285,7 +303,7 @@ fn small_preview_uses_mips_and_keeps_color() {
     // Render a 64x32 preview into its own texture and read it back.
     let target = create_output_texture(&g.h.device, 64, 32);
     g.p.render(&g.h.device, &g.h.queue, &img, &params, &target);
-    let small = read_texture(g, &target);
+    let small = read_texture(&g, &target);
     let (a, b) = (mean_rgb(&full), mean_rgb(&small));
     for i in 0..3 {
         assert!((a[i] - b[i]).abs() <= 1.0, "{a:?} vs {b:?}");
@@ -350,9 +368,10 @@ fn read_texture(g: &Gpu, tex: &wgpu::Texture) -> Vec<u8> {
         .collect()
 }
 
-fn engine() -> Option<&'static Engine> {
-    static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
-    ENGINE.get_or_init(|| Engine::headless().ok()).as_ref()
+/// An engine of the test's own, dropped when the test ends (see [`gpu`] for why it is not a
+/// static).
+fn engine() -> Option<Engine> {
+    Engine::headless().ok()
 }
 
 #[test]
@@ -768,7 +787,7 @@ fn lens_corrections_follow_orientation_and_mix_with_local_controls() {
 fn lens_corrections_change_the_picture() {
     let Some(g) = gpu() else { return };
     let frame = lens_frame(96, 64);
-    let base = render_gpu(g, &frame, &EditRecipe::default()).2;
+    let base = render_gpu(&g, &frame, &EditRecipe::default()).2;
     let r = EditRecipe {
         lens: LensCorrection {
             profile: true,
@@ -776,7 +795,7 @@ fn lens_corrections_change_the_picture() {
         },
         ..Default::default()
     };
-    let px = render_gpu(g, &frame, &r).2;
+    let px = render_gpu(&g, &frame, &r).2;
     let changed = px.iter().zip(&base).filter(|(a, b)| a.abs_diff(**b) > 3).count();
     assert!(changed > px.len() / 10, "only {changed} values changed");
     // Vignetting correction brightens the corners more than the centre.
@@ -959,7 +978,7 @@ fn preview_of_local_controls_matches_downscaled_export() {
                 clarity,
                 ..Default::default()
             };
-            let d = preview_vs_downscaled_export(g, &frame, &r);
+            let d = preview_vs_downscaled_export(&g, &frame, &r);
             assert!(
                 d < 1.5,
                 "period {period}, texture {texture}, clarity {clarity}: differs by {d:.2}/255"
@@ -981,7 +1000,7 @@ fn local_controls_match_cpu_on_detailed_image_with_large_guide_blocks() {
         let v = step + stripe + 0.1 * (y as f32 / h as f32);
         [v * 1.1, v, v * 0.8]
     });
-    let base = render_gpu(g, &frame, &EditRecipe::default()).2;
+    let base = render_gpu(&g, &frame, &EditRecipe::default()).2;
     for (texture, clarity, dehaze) in [
         (100.0, 0.0, 0.0),
         (0.0, 100.0, 0.0),
@@ -996,7 +1015,7 @@ fn local_controls_match_cpu_on_detailed_image_with_large_guide_blocks() {
         };
         assert_matches_cpu(&frame, &r);
         // And the controls really changed the picture, so the match is not trivial.
-        let px = render_gpu(g, &frame, &r).2;
+        let px = render_gpu(&g, &frame, &r).2;
         let changed = px.iter().zip(&base).filter(|(a, b)| a.abs_diff(**b) > 3).count();
         assert!(changed > px.len() / 20, "{r:?} changed only {changed} values");
     }
@@ -1058,7 +1077,7 @@ fn develop_output_is_opaque() {
         shadows: -100.0,
         ..Default::default()
     };
-    let (_, _, px) = render_gpu(g, &frame, &recipe);
+    let (_, _, px) = render_gpu(&g, &frame, &recipe);
     assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 }
 

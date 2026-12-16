@@ -57,14 +57,14 @@ fn local_highlights_and_shadows_match_cpu_with_large_guide_blocks() {
     let (w, h) = (4200, 64);
     assert_eq!(rawlab_core::local::guide_blocks(w, h).0, 8);
     let frame = banded(w, h, 400);
-    let base = render_gpu(g, &frame, &EditRecipe::default()).2;
+    let base = render_gpu(&g, &frame, &EditRecipe::default()).2;
     let r = EditRecipe {
         highlights: -100.0,
         shadows: 100.0,
         ..Default::default()
     };
     assert_matches_cpu(&frame, &r);
-    let px = render_gpu(g, &frame, &r).2;
+    let px = render_gpu(&g, &frame, &r).2;
     let changed = px.iter().zip(&base).filter(|(a, b)| a.abs_diff(**b) > 3).count();
     assert!(changed > px.len() / 4, "changed only {changed} values");
 }

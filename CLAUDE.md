@@ -240,6 +240,12 @@ Follow these in every change. A PR that breaks one says why in its description.
 - RAW sample files are **not committed** (too large). Put them in `test-images/` (git-ignored).
   Tests that need them are `#[ignore]` and run with `cargo test -- --ignored`.
 - GPU tests run where an adapter exists and are skipped otherwise.
+- **No GPU device in a static that lives until exit.** A test gets the shared device from
+  `gpu()` in `rawlab-gpu/src/tests/mod.rs` (shared while tests overlap, dropped when the last
+  one ends) or owns an `Engine` of its own. Never put a device, `Engine` or pipeline in a
+  `OnceLock`/`static`: Mesa's software driver (lavapipe, used in Linux CI) compiles shaders on
+  its own threads, and a process that exits while one is compiling crashes (SIGSEGV) after
+  the tests passed.
 
 ## Workflow
 
