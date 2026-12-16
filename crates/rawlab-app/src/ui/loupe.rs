@@ -29,7 +29,8 @@ pub fn loupe_bar(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.checkbox(&mut loupe.auto_advance, "Auto advance")
                 .on_hover_text(
-                    "Move to the next photo after each rating or flag (Shift+P / X / U does it once)",
+                    "Move to the next photo after each rating or flag key, in the grid, the loupe and Develop \
+                 (Shift+P / X / U does it once)",
                 );
         });
     });
