@@ -18,6 +18,8 @@ pub enum SettingGroup {
     Presence,
     ToneCurve,
     ColorMixer,
+    /// The Color Grading wheels, Blending and Balance.
+    ColorGrading,
     /// Sharpening and noise reduction.
     Detail,
     LensCorrections,
@@ -30,13 +32,14 @@ pub enum SettingGroup {
 }
 
 impl SettingGroup {
-    pub const ALL: [SettingGroup; 11] = [
+    pub const ALL: [SettingGroup; 12] = [
         SettingGroup::Profile,
         SettingGroup::WhiteBalance,
         SettingGroup::Tone,
         SettingGroup::Presence,
         SettingGroup::ToneCurve,
         SettingGroup::ColorMixer,
+        SettingGroup::ColorGrading,
         SettingGroup::Detail,
         SettingGroup::LensCorrections,
         SettingGroup::Crop,
@@ -69,6 +72,7 @@ impl SettingGroup {
             SettingGroup::Presence => "Presence",
             SettingGroup::ToneCurve => "Tone Curve",
             SettingGroup::ColorMixer => "Color Mixer",
+            SettingGroup::ColorGrading => "Color Grading",
             SettingGroup::Detail => "Detail",
             SettingGroup::LensCorrections => "Lens Corrections",
             SettingGroup::Crop => "Crop & Straighten",
@@ -103,6 +107,7 @@ pub fn copy_settings(from: &EditRecipe, onto: &EditRecipe, groups: &[SettingGrou
             }
             SettingGroup::ToneCurve => r.tone_curve = from.tone_curve.clone(),
             SettingGroup::ColorMixer => r.hsl = from.hsl,
+            SettingGroup::ColorGrading => r.color_grading = from.color_grading,
             SettingGroup::Detail => {
                 r.sharpening = from.sharpening;
                 r.noise_reduction = from.noise_reduction;
@@ -137,6 +142,7 @@ mod tests {
         };
         r.hsl[2].saturation = 40.0;
         r.tone_curve.lights = 10.0;
+        r.color_grading.shadows.saturation = 25.0;
         r.sharpening.amount = 50.0;
         r.lens.remove_ca = true;
         r.spots.push(crate::recipe::Spot::default());

@@ -195,6 +195,13 @@ impl EditorState {
         self.apply(next, true);
     }
 
+    /// Reset every Color Grading wheel, Blending and Balance.
+    pub fn reset_color_grading(&mut self) {
+        let mut next = self.recipe().clone();
+        next.color_grading = EditRecipe::default().color_grading;
+        self.apply(next, true);
+    }
+
     /// Enable Profile Corrections on or off.
     pub fn set_lens_profile(&mut self, on: bool) {
         let mut next = self.recipe().clone();

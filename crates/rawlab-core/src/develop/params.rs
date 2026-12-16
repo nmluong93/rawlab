@@ -6,6 +6,7 @@ use crate::decode::RawFrame;
 use crate::recipe::{EditRecipe, ProcessVersion, WhiteBalance};
 
 use super::color_adjust::{HSL_CENTERS_DEG, HSL_HUE_REACH};
+use super::color_grade::GradeParams;
 use super::detail::DetailParams;
 use super::geometry::{Affine, crop_output_size, crop_to_display};
 use super::lens::{LensParams, resolve_lens};
@@ -54,6 +55,8 @@ pub struct DevelopParams {
     /// True when any color mixer, vibrance or saturation value is set. When false the Oklab
     /// stage is skipped, so photos without these edits render exactly as before.
     pub color_on: bool,
+    /// Color Grading wheels.
+    pub grade: GradeParams,
     /// Lens corrections: where each pixel reads the image, and a vignetting gain.
     pub lens: LensParams,
     /// Sharpening and noise reduction.
@@ -133,6 +136,7 @@ impl DevelopParams {
             color_on: r.vibrance != 0.0
                 || r.saturation != 0.0
                 || r.hsl.iter().any(|b| *b != crate::recipe::HslBand::default()),
+            grade: GradeParams::resolve(&r.color_grading),
             lens: resolve_lens(frame, &r.lens),
             detail: DetailParams::resolve(&r.sharpening, &r.noise_reduction),
             geometry: crop_to_display(&r.crop, frame.display_size()),

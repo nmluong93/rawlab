@@ -41,8 +41,8 @@ A change that breaks a budget needs a benchmark result in its PR and a reason.
 crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
     src/recipe/   EditRecipe (edit), process versions, profile (camera color profile choice),
-                  panels, crop, detail, masks (local adjustments), spots (spot removal),
-                  groups (Copy/Paste setting groups)
+                  panels, grading (Color Grading wheels), crop, detail, masks (local
+                  adjustments), spots (spot removal), groups (Copy/Paste setting groups)
     src/develop/  params (recipe -> numbers, per process version), demosaic, highlights
                   (white balance and clipped-highlight reconstruction), detail
                   (sharpening, noise reduction), lens (distortion, CA and vignetting tables),
@@ -50,9 +50,10 @@ crates/
                   local_adjust (texture, clarity, dehaze), masks (linear, radial, brush),
                   spots (heal and clone spot removal),
                   profile (camera profile: HSV lookup table in ProPhoto, base tone curve),
-                  tone, color_adjust, geometry (crop, straighten, zoom window), view (preview
-                  overlays), white_balance (presets, eyedropper), pixel (one pixel + CPU
-                  render), tests; src/local.rs builds their guide images
+                  tone, color_adjust, color_grade (Color Grading wheels in Oklab), geometry
+                  (crop, straighten, zoom window), view (preview overlays), white_balance
+                  (presets, eyedropper), pixel (one pixel + CPU render), tests; src/local.rs
+                  builds their guide images
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
                   data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
     src/auto/     Auto: analysis proxy built at decode, histogram tone solve (same tone
@@ -105,7 +106,8 @@ crates/
      out, so the base stays camera RGB. A version change that switches the demosaic rebuilds
      the base image (`app/develop.rs` `reload_if_demosaic_changed`).
   2. Per change: per-pixel adjustments (exposure, white balance, camera profile, contrast,
-     tone, curves, HSL, color grading, masks) are fused into one shader. The camera profile's
+     tone, curves, HSL, color grading, masks) are fused into one shader; Color Grading runs
+     last, in Oklab after the color mixer (`shaders/color_grade.wgsl`). The camera profile's
      lookup table runs before exposure and its base curve after the Tone sliders
      (`shaders/profile.wgsl`, table in a storage buffer). A DCP profile can add a look table
      after exposure and replace the camera matrix with its forward matrix; its two

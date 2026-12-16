@@ -10,6 +10,7 @@ mod curve_editor;
 mod develop_panel;
 mod export_dialog;
 mod filmstrip;
+mod grading_panel;
 mod histogram;
 mod history_panel;
 mod import_dialog;

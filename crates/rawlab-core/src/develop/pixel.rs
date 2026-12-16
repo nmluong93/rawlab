@@ -10,6 +10,7 @@ use crate::recipe::{EditRecipe, ProcessVersion};
 use crate::local::{self, LocalSample};
 
 use super::color_adjust::adjust_color;
+use super::color_grade::apply_grade;
 use super::demosaic::{Demosaic, demosaic};
 use super::detail::apply_detail;
 use super::geometry;
@@ -78,6 +79,9 @@ fn develop_pixel_with_gain(
     let mut out = color::mul_vec(&p.rgb_to_out, toned);
     if p.color_on {
         out = adjust_color(out, p);
+    }
+    if p.grade.on {
+        out = apply_grade(out, &p.grade);
     }
     out.map(|c| c.clamp(0.0, 1.0))
 }

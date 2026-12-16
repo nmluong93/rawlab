@@ -239,7 +239,7 @@ fn open_dialog_offers_decodable_formats_in_both_cases() {
 #[test]
 fn slider_lists_cover_every_control_once() {
     let all = Slider::every();
-    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 2 + 3 + 4 + 6);
+    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 12 + 2 + 2 + 3 + 4 + 6);
     for (i, a) in all.iter().enumerate() {
         assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
     }
@@ -287,6 +287,44 @@ fn reset_color_mixer_clears_every_range() {
     assert_eq!(s.recipe().hsl, EditRecipe::default().hsl);
     s.undo();
     assert_eq!(s.value(Slider::Hsl(7, HslChannel::Saturation)), -50.0);
+}
+
+#[test]
+fn color_grading_sliders_edit_their_wheel_and_reset() {
+    let mut s = state();
+    s.set(Slider::Grade(GradeRange::Highlights, HslChannel::Hue), 45.0, true);
+    s.set(
+        Slider::Grade(GradeRange::Highlights, HslChannel::Saturation),
+        30.0,
+        true,
+    );
+    s.set(
+        Slider::Grade(GradeRange::Global, HslChannel::Luminance),
+        -10.0,
+        true,
+    );
+    s.set(Slider::GradeBalance, 20.0, true);
+    let g = s.recipe().color_grading;
+    assert_eq!((g.highlights.hue, g.highlights.saturation), (45.0, 30.0));
+    assert_eq!(g.global.luminance, -10.0);
+    assert_eq!(g.shadows, rawlab_core::recipe::GradeWheel::default());
+    assert_eq!(g.balance, 20.0);
+    assert_eq!(
+        Slider::Grade(GradeRange::Highlights, HslChannel::Hue).range(),
+        (0.0, 360.0)
+    );
+    assert_eq!(
+        Slider::Grade(GradeRange::Midtones, HslChannel::Hue).history_label(),
+        "Midtones Hue"
+    );
+    // Blending resets to its default of 50, not 0.
+    s.set(Slider::GradeBlending, 90.0, true);
+    s.reset(Slider::GradeBlending);
+    assert_eq!(s.value(Slider::GradeBlending), 50.0);
+    s.reset_color_grading();
+    assert!(s.recipe().color_grading.is_neutral());
+    s.undo();
+    assert_eq!(s.recipe().color_grading.highlights.hue, 45.0);
 }
 
 fn pts(v: &[(f32, f32)]) -> Vec<CurvePoint> {

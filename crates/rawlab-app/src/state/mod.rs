@@ -99,8 +99,8 @@ pub use settings::{
 };
 pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
-pub use slider::{CurveChannel, HslChannel, Slider, is_widget_snap};
-pub use spot_edit::{SpotDrag, SpotTool, can_add_spot, hit_spot, move_part};
+pub use slider::{CurveChannel, GradeRange, HslChannel, Slider, is_widget_snap};
+pub use spot_edit::{SpotDrag, SpotTool, can_add_spot, drag_part, hit_spot, part_at};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
 pub use view::{ViewLayout, ViewState, Zoom, before_recipe, fit_inside, picture_point, view_point};
 pub use white_balance::{wb_label, wb_step_label};
