@@ -41,7 +41,8 @@ struct DevelopParams {
     lens_vignette: array<vec4<f32>, 16>,
     // Tone curve table: r, g, b, and the profile's base curve (w) for 256 input levels
     curve: array<vec4<f32>, 256>,
-    // Masks: count, photo aspect (width / height), unused, unused
+    // Masks: count, photo aspect (width / height); spots: first row pair in the dab buffer,
+    // count
     mask_info: vec4<f32>,
     // Four rows per mask (rawlab_core::develop::MaskParams::rows): shape A; kind (0 linear,
     // 1 radial, 2 brush), angle, feather, invert; exposure, contrast, temperature, tint;
@@ -58,7 +59,8 @@ struct DevelopParams {
 @group(0) @binding(0) var base: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> P: DevelopParams;
-// Brush dabs, two rows each: (x, y, radius, feather), (flow, erase, unused, unused).
+// Brush dabs, two rows each: (x, y, radius, feather), (flow, erase, unused, unused); then
+// the spots, two rows each (rawlab_core::develop::SpotParams::rows).
 @group(0) @binding(5) var<storage, read> dabs: array<vec4<f32>>;
 // Guides for Texture, Clarity and Dehaze (rawlab_core::local), in source orientation.
 @group(0) @binding(3) var clarity_guide: texture_2d<f32>;
@@ -584,6 +586,130 @@ fn apply_masks(rgb_in: vec3<f32>, disp: vec2<f32>) -> vec3<f32> {
     return max(vec3<f32>(l3) + (c - vec3<f32>(l3)) * (1.0 + saturation), vec3<f32>(0.0));
 }
 
+// The camera-RGB value at a point of the upright photo, as the rest of the chain reads it.
+struct CamSample {
+    cam: vec3<f32>,
+    // Lens vignetting correction at the point.
+    gain: f32,
+    // Where the guide images are read.
+    guide_uv: vec2<f32>,
+};
+
+fn to_source(disp: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(
+        dot(P.orient[0].xyz, vec3<f32>(disp, 1.0)),
+        dot(P.orient[1].xyz, vec3<f32>(disp, 1.0)),
+    );
+}
+
+// Must match the `read` closure of rawlab_core::develop::render_cpu_view.
+fn read_cam(disp: vec2<f32>) -> CamSample {
+    let src_uv = to_source(disp);
+    var s: CamSample;
+    s.gain = 1.0;
+    s.guide_uv = src_uv;
+    if (P.lens_info.z > 0.5) {
+        // Lens corrections: read each channel from its corrected position.
+        // Must match rawlab_core::develop::lens_map.
+        let d = src_uv - 0.5;
+        let r = length(d * P.lens_info.xy);
+        let t = lens_remap(r);
+        let uv_g = 0.5 + d * t.y;
+        s.cam = textureSampleLevel(base, samp, uv_g, P.tone_b.z).rgb;
+        if (P.lens_info.w > 0.5) {
+            s.cam.x = textureSampleLevel(base, samp, 0.5 + d * t.x, P.tone_b.z).r;
+            s.cam.z = textureSampleLevel(base, samp, 0.5 + d * t.z, P.tone_b.z).b;
+        }
+        s.gain = t.w * lens_vignette(r * t.y);
+        s.guide_uv = uv_g;
+    } else {
+        s.cam = textureSampleLevel(base, samp, src_uv, P.tone_b.z).rgb;
+    }
+    if (P.detail_c.z > 0.5) {
+        s.cam = apply_detail(s.guide_uv, s.cam);
+    }
+    return s;
+}
+
+// rawlab_core::develop::spots
+const RING_POINTS: u32 = 16u;
+const RING_SCALE: f32 = 1.1;
+const RING_SOFTEN: f32 = 0.1;
+const HEAL_RATIO_LIMIT: f32 = 4.0;
+const HEAL_EPS: f32 = 1e-5;
+// Ring samples read two mip levels up (4x4 pixels), so noise does not reach the match.
+const RING_MIP: f32 = 2.0;
+
+// A spot's ring sample. Must match the `ring` closure of render_cpu_view.
+fn ring_at(disp: vec2<f32>) -> vec3<f32> {
+    let src_uv = to_source(disp);
+    if (P.lens_info.z > 0.5) {
+        let d = src_uv - 0.5;
+        let r = length(d * P.lens_info.xy);
+        let t = lens_remap(r);
+        let gain = t.w * lens_vignette(r * t.y);
+        return textureSampleLevel(base, samp, 0.5 + d * t.y, P.tone_b.z + RING_MIP).rgb * gain;
+    }
+    return textureSampleLevel(base, samp, src_uv, P.tone_b.z + RING_MIP).rgb;
+}
+
+fn ring_point(centre: vec2<f32>, radius: f32, aspect: f32, j: u32) -> vec2<f32> {
+    let a = f32(j) * 2.0 * PI / f32(RING_POINTS);
+    return centre + vec2<f32>(cos(a) * radius / aspect, sin(a) * radius);
+}
+
+// Must match rawlab_core::develop::spot_weight.
+fn spot_weight(a: vec4<f32>, b: vec4<f32>, disp: vec2<f32>, aspect: f32) -> f32 {
+    let d = (disp - a.xy) * vec2<f32>(aspect, 1.0);
+    let dist = length(d);
+    if (dist >= b.x) {
+        return 0.0;
+    }
+    return soft_disc(dist, b.x, b.y) * b.z;
+}
+
+// Must match rawlab_core::develop::SpotParams::apply. The spots sit in the dab buffer after
+// the brush dabs: start in mask_info.z, count in mask_info.w.
+fn apply_spots(disp: vec2<f32>, cam_in: vec3<f32>, gain: f32) -> vec3<f32> {
+    var out = cam_in;
+    let aspect = P.mask_info.y;
+    let start = u32(P.mask_info.z);
+    let count = u32(P.mask_info.w);
+    for (var k = start; k < start + count; k++) {
+        let a = dabs[2u * k];
+        let b = dabs[2u * k + 1u];
+        let w = spot_weight(a, b, disp, aspect);
+        if (w <= 0.0) {
+            continue;
+        }
+        let off = a.zw - a.xy;
+        let src = read_cam(disp + off);
+        var ratio = vec3<f32>(1.0);
+        if (b.w < 0.5) {
+            let radius = b.x * RING_SCALE;
+            let soften = (RING_SOFTEN * radius) * (RING_SOFTEN * radius);
+            var dst_sum = vec3<f32>(0.0);
+            var src_sum = vec3<f32>(0.0);
+            for (var j = 0u; j < RING_POINTS; j++) {
+                let p = ring_point(a.xy, radius, aspect, j);
+                let q = ring_point(a.zw, radius, aspect, j);
+                let d = (disp - p) * vec2<f32>(aspect, 1.0);
+                let rw = 1.0 / (dot(d, d) + soften);
+                dst_sum += rw * ring_at(p);
+                src_sum += rw * ring_at(q);
+            }
+            ratio = clamp(
+                (dst_sum + HEAL_EPS) / (src_sum + HEAL_EPS),
+                vec3<f32>(1.0 / HEAL_RATIO_LIMIT),
+                vec3<f32>(HEAL_RATIO_LIMIT),
+            );
+        }
+        let moved = src.cam * src.gain * ratio / max(gain, 1e-6);
+        out += (moved - out) * w;
+    }
+    return out;
+}
+
 @fragment
 fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     // Must match rawlab_core::develop::geometry::{apply, on_photo}.
@@ -594,32 +720,12 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     if (any(disp < vec2<f32>(-1e-4)) || any(disp > vec2<f32>(1.0 + 1e-4))) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
-    let src_uv = vec2<f32>(
-        dot(P.orient[0].xyz, vec3<f32>(disp, 1.0)),
-        dot(P.orient[1].xyz, vec3<f32>(disp, 1.0)),
-    );
-    var cam: vec3<f32>;
-    var gain = 1.0;
-    var guide_uv = src_uv;
-    if (P.lens_info.z > 0.5) {
-        // Lens corrections: read each channel from its corrected position.
-        // Must match rawlab_core::develop::lens_map.
-        let d = src_uv - 0.5;
-        let r = length(d * P.lens_info.xy);
-        let t = lens_remap(r);
-        let uv_g = 0.5 + d * t.y;
-        cam = textureSampleLevel(base, samp, uv_g, P.tone_b.z).rgb;
-        if (P.lens_info.w > 0.5) {
-            cam.x = textureSampleLevel(base, samp, 0.5 + d * t.x, P.tone_b.z).r;
-            cam.z = textureSampleLevel(base, samp, 0.5 + d * t.z, P.tone_b.z).b;
-        }
-        gain = t.w * lens_vignette(r * t.y);
-        guide_uv = uv_g;
-    } else {
-        cam = textureSampleLevel(base, samp, src_uv, P.tone_b.z).rgb;
-    }
-    if (P.detail_c.z > 0.5) {
-        cam = apply_detail(guide_uv, cam);
+    let here = read_cam(disp);
+    var cam = here.cam;
+    let gain = here.gain;
+    let guide_uv = here.guide_uv;
+    if (P.mask_info.w > 0.5) {
+        cam = apply_spots(disp, cam, gain);
     }
 
     let balanced = white_balance(cam);

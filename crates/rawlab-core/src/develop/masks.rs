@@ -123,7 +123,7 @@ fn scaled(p: [f32; 2], aspect: f32) -> [f32; 2] {
 }
 
 /// 1 inside a disc of `radius`, fading to 0 at its edge over `feather` of the radius.
-fn soft_disc(dist: f32, radius: f32, feather: f32) -> f32 {
+pub(super) fn soft_disc(dist: f32, radius: f32, feather: f32) -> f32 {
     1.0 - smoothstep(1.0 - feather.max(MIN_FEATHER), 1.0, dist / radius)
 }
 

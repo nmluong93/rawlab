@@ -3,7 +3,7 @@
 use crate::GpuError;
 use crate::image::{DevelopBinding, GpuImage};
 use crate::pipelines::{Pipelines, create_output_texture};
-use crate::uniforms::profile_rows;
+use crate::uniforms::{profile_rows, storage_rows};
 use rawlab_core::{DevelopParams, ViewOptions};
 
 impl Pipelines {
@@ -72,7 +72,7 @@ impl Pipelines {
             &image.base,
             guides,
             &uniform,
-            &params.masks.dabs,
+            &storage_rows(params),
             &profile,
         );
         self.encode_pass(&mut encoder, &binding, &target);

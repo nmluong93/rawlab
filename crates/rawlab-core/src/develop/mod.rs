@@ -6,7 +6,8 @@
 //! One module per stage, in pipeline order, each matching a block of `develop.wgsl`:
 //! `params` (recipe to numbers, dispatched on process version), `demosaic` (bilinear or
 //! gradient-corrected, per process version), `highlights`
-//! (white balance and clipped-highlight reconstruction), `detail` (noise reduction and sharpening), `lens` (distortion,
+//! (white balance and clipped-highlight reconstruction), `detail` (noise reduction and sharpening), `spots` (spot
+//! removal, healed or cloned from another part of the photo), `lens` (distortion,
 //! chromatic aberration and vignetting), `local_tone` (local Highlights and Shadows, process
 //! version 5), `local_adjust` (Texture, Clarity, Dehaze), `masks` (local adjustments), `profile` (camera color profile:
 //! lookup table before exposure, base curve after `tone`), `tone`, `color_adjust`, `geometry` (crop, straighten and the
@@ -25,6 +26,7 @@ mod masks;
 mod params;
 mod pixel;
 mod profile;
+mod spots;
 mod tone;
 mod view;
 mod white_balance;
@@ -47,6 +49,7 @@ pub use profile::{
     BaseCurve, PROFILE_MAX_ENTRIES, ProfileParams, ProfileTable, apply_base_curve, apply_profile_look,
     apply_profile_table, calibration_weight, find_dcp, hsv_to_rgb, rgb_to_hsv,
 };
+pub use spots::{HEAL_RATIO_LIMIT, RING_POINTS, RING_SCALE, SpotParams, ring_point, spot_weight};
 pub(crate) use tone::TONE_GAMMA;
 pub use tone::{tone, tone_v1, tone_v2, tone_v5};
 pub use view::{SHADOW_CLIP_LEVEL, ViewOptions, clip_overlay, highlight_clip_level};

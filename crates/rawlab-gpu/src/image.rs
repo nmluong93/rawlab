@@ -1,7 +1,7 @@
 //! A photo on the GPU: the once-per-photo upload, demosaic and mip chain.
 
 use rawlab_core::develop::{Demosaic, PROFILE_MAX_ENTRIES, demosaic_gains};
-use rawlab_core::recipe::MAX_DABS;
+use rawlab_core::recipe::{MAX_DABS, MAX_SPOTS};
 use rawlab_core::{Orientation, RawFrame};
 use wgpu::util::DeviceExt;
 
@@ -34,7 +34,8 @@ pub struct GpuImage {
 /// Updated in place with `queue.write_buffer`, so a render allocates nothing on the GPU.
 pub(crate) struct DevelopBinding {
     pub(crate) uniform: wgpu::Buffer,
-    /// Brush dabs of the masks, [`DAB_ROWS`] 16-byte rows each, room for `MAX_DABS`.
+    /// Brush dabs of the masks, then the spots, [`DAB_ROWS`] 16-byte rows each, room for
+    /// `MAX_DABS` and `MAX_SPOTS`.
     pub(crate) dabs: wgpu::Buffer,
     /// The camera profile's lookup table, room for `PROFILE_MAX_ENTRIES` rows.
     pub(crate) profile: wgpu::Buffer,
@@ -59,7 +60,7 @@ impl DevelopBinding {
         });
         let dabs = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mask dabs"),
-            size: MAX_DABS as u64 * DAB_ROWS * 16,
+            size: (MAX_DABS + MAX_SPOTS) as u64 * DAB_ROWS * 16,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });

@@ -41,13 +41,14 @@ A change that breaks a budget needs a benchmark result in its PR and a reason.
 crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
     src/recipe/   EditRecipe (edit), process versions, profile (camera color profile choice),
-                  panels, crop, detail, masks (local adjustments), groups (Copy/Paste setting
-                  groups)
+                  panels, crop, detail, masks (local adjustments), spots (spot removal),
+                  groups (Copy/Paste setting groups)
     src/develop/  params (recipe -> numbers, per process version), demosaic, highlights
                   (white balance and clipped-highlight reconstruction), detail
                   (sharpening, noise reduction), lens (distortion, CA and vignetting tables),
                   local_tone (local Highlights and Shadows, process version 5),
                   local_adjust (texture, clarity, dehaze), masks (linear, radial, brush),
+                  spots (heal and clone spot removal),
                   profile (camera profile: HSV lookup table in ProPhoto, base tone curve),
                   tone, color_adjust, geometry (crop, straighten, zoom window), view (preview
                   overlays), white_balance (presets, eyedropper), pixel (one pixel + CPU
@@ -57,10 +58,10 @@ crates/
     src/auto/     Auto: analysis proxy built at decode, histogram tone solve (same tone
                   function as the pipeline), vibrance/saturation, auto white balance
     src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),
-                  schema (migrations on PRAGMA user_version), marks (ratings, flags, color labels), history
-                  (edit history, snapshots), import, thumbnail, library (the library folder),
-                  paths (relative photo paths), lock, sources (camera cards), copy (verified
-                  copy import into dated folders)
+                  schema (migrations on PRAGMA user_version), marks (ratings, flags, color
+                  labels), history (edit history, snapshots), import, thumbnail, library (the
+                  library folder), paths (relative photo paths), lock, sources (camera
+                  cards), copy (verified copy import into dated folders)
     src/camera_profile/  the user's DCP camera profiles: dcp (reading a file), library (the
                   library's Profiles folder, import, matching a profile to a camera)
     src/presets/  preset files: store (shared), develop presets, export presets
@@ -74,15 +75,17 @@ crates/
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; toolbar: toolbar and status bar;
                   develop: open photo, preview; view: zoom, Before/After; export: batch
-                  export queue; library: grid and loupe; compare: two photos side by side; marks: ratings, flags, color labels, auto-advance;
-                  library_folder: open, create, close a library, its lock; profiles: the
-                  library's DCP camera profiles; card_import: the
-                  import window and copy; settings: Copy/Paste, Sync, presets; history;
+                  export queue; library: grid and loupe; compare: two photos side by side;
+                  marks: ratings, flags, color labels, auto-advance; library_folder: open,
+                  create, close a library, its lock; profiles: the library's DCP camera
+                  profiles; card_import: the import window and copy; settings: Copy/Paste,
+                  Sync, presets; history;
                   masks; crop; white_balance; histogram; thumbnails; save: autosave), jobs
                   (background work), state/ (testable logic: slider, editor, auto, history,
                   view, crop_edit, mask_edit, curve_edit, export_dialog, batch_export, files,
-                  library, library_filter, loupe, compare, settings_copy, shortcuts, white_balance,
-                  pending_saves, prefetch, thumb_cache, settings, gate, card_import),
+                  library, library_filter, loupe, compare, settings_copy, shortcuts,
+                  white_balance, pending_saves, prefetch, thumb_cache, settings, gate,
+                  card_import),
                   ui/ (panels and widgets)
 ```
 
@@ -110,7 +113,11 @@ crates/
      and reach the pipeline attached to the decoded `RawFrame` (`camera_profiles`), so
      `DevelopParams::resolve` does no file IO; a missing DCP renders as Standard. A recipe
      saved before profiles existed reads as `Profile::CameraMatrix`, so its look does not
-     change. Sharpening and noise reduction also
+     change. Spot removal runs first, on the camera-RGB sample: a pixel inside a spot reads
+     the base at the source instead, and Heal scales it by the ratio of ring samples around
+     the spot and the source (two mip levels up), so brightness and color match its
+     surroundings. Spots ride in the brush-dab storage buffer after the dabs
+     (`mask_info.z`/`.w`). Sharpening and noise reduction also
      run in that pass, sampling neighbours of the base texture (a cached full-size
      intermediate would cost about 190 MB at 24 MP). Spatial steps read small guide images built
      once per photo on first use (`local.rs`, `guides.rs`): Gaussian-blurred log luminance for

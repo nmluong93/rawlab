@@ -12,6 +12,7 @@ use super::lens::{LensParams, resolve_lens};
 use super::local_adjust::{CLARITY_STRENGTH, TEXTURE_STRENGTH};
 use super::masks::MaskParams;
 use super::profile::ProfileParams;
+use super::spots::SpotParams;
 
 /// Recipe values resolved into the numbers the pipeline uses directly.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +64,7 @@ pub struct DevelopParams {
     pub output_size: (u32, u32),
     /// Local adjustments.
     pub masks: MaskParams,
+    pub spots: SpotParams,
 }
 
 impl DevelopParams {
@@ -136,6 +138,7 @@ impl DevelopParams {
             geometry: crop_to_display(&r.crop, frame.display_size()),
             output_size: crop_output_size(&r.crop, frame.display_size()),
             masks: MaskParams::resolve(&r.masks, frame.display_size()),
+            spots: SpotParams::resolve(&r.spots, frame.display_size()),
             profile,
         }
     }
