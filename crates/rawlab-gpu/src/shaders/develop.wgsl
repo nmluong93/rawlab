@@ -1,10 +1,10 @@
 // Pass 2, on every change: all per-pixel adjustments fused in one shader.
 // Process versions 1 to 5, picked by tone_b.w: 2 changes the tone function, 3 the white
 // balance of clipped highlights (4 changes only the demosaic), 5 moves Highlights and Shadows
-// into the local stage (apply_local_tone). The camera profile stage is
-// in profile.wgsl, appended to this file. Must match rawlab_core::develop::{develop_pixel, tone_v1,
-// tone_v2, tone_v5, apply_local_tone, highlights, adjust_color, lens_map} and
-// rawlab_core::curve::apply.
+// into the local stage (apply_local_tone). The camera profile stage is in profile.wgsl and
+// Color Grading in color_grade.wgsl, both appended to this file. Must match
+// rawlab_core::develop::{develop_pixel, tone_v1, tone_v2, tone_v5, apply_local_tone,
+// highlights, adjust_color, apply_grade, lens_map} and rawlab_core::curve::apply.
 
 struct DevelopParams {
     wb: vec4<f32>,
@@ -54,6 +54,9 @@ struct DevelopParams {
     profile_out: array<vec4<f32>, 3>,
     profile_info: vec4<f32>,
     look_info: vec4<f32>,
+    // Color Grading (color_grade.wgsl): per wheel (shadows, midtones, highlights, global)
+    // Oklab a, b and lightness offsets; then pivot, reach, on (0/1), unused
+    grade: array<vec4<f32>, 5>,
 };
 
 @group(0) @binding(0) var base: texture_2d<f32>;
@@ -761,6 +764,9 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     var lin = mat_mul(P.rgb_to_out, toned);
     if (P.color.w > 0.5) {
         lin = adjust_color(lin);
+    }
+    if (P.grade[4].z > 0.5) {
+        lin = apply_grade(lin);
     }
     var out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
     if (P.view.x > 0.5) {

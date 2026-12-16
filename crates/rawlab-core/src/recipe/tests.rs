@@ -382,3 +382,16 @@ fn spots_default_to_none_round_trip_and_are_clamped() {
     };
     assert_eq!(wild.clamped().spots[0].radius, spot_limits::RADIUS.1);
 }
+
+#[test]
+fn color_grading_defaults_when_missing_round_trips_and_is_clamped() {
+    let old = EditRecipe::from_json(r#"{"process_version": 5, "exposure": 0.5}"#).unwrap();
+    assert_eq!(old.color_grading, crate::recipe::ColorGrading::default());
+    let mut r = EditRecipe::default();
+    r.color_grading.highlights.hue = 45.0;
+    r.color_grading.highlights.saturation = 30.0;
+    r.color_grading.balance = -20.0;
+    assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
+    r.color_grading.global.luminance = 500.0;
+    assert_eq!(r.clamped().color_grading.global.luminance, 100.0);
+}

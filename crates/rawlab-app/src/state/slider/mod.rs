@@ -4,7 +4,7 @@
 mod channels;
 mod controls;
 
-pub use channels::{CurveChannel, HslChannel};
+pub use channels::{CurveChannel, GradeRange, HslChannel};
 pub use controls::Slider;
 #[cfg(test)]
 pub(super) use controls::{CurveParam, DetailParam, LensParam};

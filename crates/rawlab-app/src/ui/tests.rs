@@ -231,6 +231,26 @@ fn color_mixer_tabs_switch_the_sliders() {
 }
 
 #[test]
+fn color_grading_tabs_switch_the_wheel() {
+    let mut h = photo();
+    h.run();
+    h.get_by_label("Color Grading").click();
+    h.run();
+    // Shadows is open first.
+    h.get_all_by_role_and_label(Role::Button, "Highlights")
+        .last()
+        .expect("Highlights tab")
+        .click();
+    h.run();
+    set_slider(&mut h, "Hue", 60.0);
+    set_slider(&mut h, "Blending", 20.0);
+    let g = editor(&h).recipe().color_grading;
+    assert_eq!(g.highlights.hue, 60.0);
+    assert_eq!(g.shadows.hue, 0.0);
+    assert_eq!(g.blending, 20.0);
+}
+
+#[test]
 fn clicking_the_tone_curve_adds_a_point() {
     let mut h = photo();
     h.run();

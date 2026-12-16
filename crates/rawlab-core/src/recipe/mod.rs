@@ -3,6 +3,7 @@
 //! - `version`: process versions (which develop math a recipe asks for).
 //! - `panels`: white balance, tone curve, color mixer and lens corrections.
 //! - `profile`: the camera color profile.
+//! - `grading`: Color Grading wheels.
 //! - `crop`: crop rectangle and straighten angle.
 //! - `detail`: sharpening and noise reduction.
 //! - `masks`: local adjustments (linear, radial, brush) and their settings.
@@ -13,6 +14,7 @@
 mod crop;
 mod detail;
 mod edit;
+mod grading;
 mod groups;
 mod masks;
 mod panels;
@@ -23,6 +25,7 @@ mod version;
 pub use crop::{Crop, MIN_CROP_SIDE};
 pub use detail::{NoiseReduction, Sharpening};
 pub use edit::{EditRecipe, RecipeError, limits};
+pub use grading::{ColorGrading, GradeWheel, grade_limits};
 pub use groups::{SettingGroup, copy_settings};
 pub use masks::{Dab, LocalAmounts, MAX_DABS, MAX_MASKS, Mask, MaskShape, clamp_masks, mask_limits};
 pub use panels::{CurvePoint, HSL_BANDS, HslBand, LensCorrection, ProfileLens, ToneCurve, WhiteBalance};

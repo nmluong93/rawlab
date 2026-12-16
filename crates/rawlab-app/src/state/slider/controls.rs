@@ -1,10 +1,10 @@
 //! Which sliders exist, their labels, ranges and defaults, and which recipe field each one
 //! edits.
 
-use rawlab_core::recipe::{HSL_BANDS, ProcessVersion, limits};
+use rawlab_core::recipe::{HSL_BANDS, ProcessVersion, grade_limits, limits};
 use rawlab_core::{EditRecipe, ToneCurve};
 
-use super::channels::HslChannel;
+use super::channels::{GradeRange, HslChannel};
 
 /// A parametric tone curve control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,11 @@ pub enum Slider {
     Curve(CurveParam),
     /// Color mixer: range index into `HSL_BANDS`, and the property.
     Hsl(usize, HslChannel),
+    /// Color Grading: a wheel's hue, saturation or luminance, and the panel's Blending and
+    /// Balance.
+    Grade(GradeRange, HslChannel),
+    GradeBlending,
+    GradeBalance,
     Lens(LensParam),
     Detail(DetailParam),
 }
@@ -164,6 +169,11 @@ impl Slider {
         std::array::from_fn(|i| Slider::Hsl(i, channel))
     }
 
+    /// One Color Grading wheel's sliders: hue, saturation, luminance.
+    pub fn grade(range: GradeRange) -> [Slider; 3] {
+        HslChannel::ALL.map(|ch| Slider::Grade(range, ch))
+    }
+
     /// Every slider (History labels, and tests that check each one maps to the recipe).
     pub fn every() -> Vec<Slider> {
         let mut v: Vec<Slider> = Self::BASIC.into();
@@ -173,6 +183,10 @@ impl Slider {
         for ch in HslChannel::ALL {
             v.extend(Self::hsl(ch));
         }
+        for range in GradeRange::ALL {
+            v.extend(Self::grade(range));
+        }
+        v.extend([Slider::GradeBlending, Slider::GradeBalance]);
         v.extend(Self::LENS_PROFILE);
         v.extend(Self::LENS_MANUAL);
         v.extend(Self::SHARPENING);
@@ -205,6 +219,9 @@ impl Slider {
                 CurveParam::SplitHighlights => "Highlight split",
             },
             Slider::Hsl(i, _) => HSL_BANDS[i],
+            Slider::Grade(_, ch) => ch.label(),
+            Slider::GradeBlending => "Blending",
+            Slider::GradeBalance => "Balance",
             Slider::Lens(p) => match p {
                 LensParam::ProfileDistortion | LensParam::Distortion => "Distortion",
                 LensParam::ProfileVignetting | LensParam::Vignetting => "Vignetting",
@@ -230,6 +247,8 @@ impl Slider {
         match self {
             Slider::Curve(_) => format!("Curve {label}"),
             Slider::Hsl(_, ch) => format!("{} {label}", ch.label()),
+            Slider::Grade(range, _) => format!("{} {label}", range.label()),
+            Slider::GradeBlending | Slider::GradeBalance => format!("Grading {label}"),
             Slider::Lens(_) => format!("Lens {label}"),
             Slider::Detail(
                 DetailParam::Amount | DetailParam::Radius | DetailParam::Detail | DetailParam::Masking,
@@ -247,6 +266,9 @@ impl Slider {
             Slider::Curve(
                 CurveParam::SplitShadows | CurveParam::SplitMidtones | CurveParam::SplitHighlights,
             ) => limits::SPLIT,
+            Slider::Grade(_, HslChannel::Hue) => grade_limits::HUE,
+            Slider::Grade(_, HslChannel::Saturation) | Slider::GradeBlending => grade_limits::SATURATION,
+            Slider::Grade(_, HslChannel::Luminance) | Slider::GradeBalance => grade_limits::LUMINANCE,
             Slider::Lens(LensParam::ProfileDistortion | LensParam::ProfileVignetting) => limits::LENS_AMOUNT,
             Slider::Lens(LensParam::Midpoint) => limits::MIDPOINT,
             Slider::Detail(DetailParam::Amount) => limits::SHARPEN_AMOUNT,
@@ -259,10 +281,10 @@ impl Slider {
     /// Value after a reset (double-click). White balance resets to As Shot separately.
     pub(in crate::state) fn default_value(self) -> f32 {
         let d = ToneCurve::default();
-        if let Slider::Lens(_) | Slider::Detail(_) = self {
+        if let Slider::Lens(_) | Slider::Detail(_) | Slider::GradeBlending = self {
             return *self
                 .field(&EditRecipe::default())
-                .expect("lens and detail sliders map to a field");
+                .expect("lens, detail and grading sliders map to a field");
         }
         match self {
             Slider::Curve(CurveParam::SplitShadows) => d.split_shadows,
@@ -329,6 +351,22 @@ macro_rules! slider_field {
                 HslChannel::Saturation => &$($m)? $r.hsl[i].saturation,
                 HslChannel::Luminance => &$($m)? $r.hsl[i].luminance,
             }),
+            Slider::Grade(range, ch) => {
+                let g = &$($m)? $r.color_grading;
+                let w = match range {
+                    GradeRange::Shadows => &$($m)? g.shadows,
+                    GradeRange::Midtones => &$($m)? g.midtones,
+                    GradeRange::Highlights => &$($m)? g.highlights,
+                    GradeRange::Global => &$($m)? g.global,
+                };
+                Some(match ch {
+                    HslChannel::Hue => &$($m)? w.hue,
+                    HslChannel::Saturation => &$($m)? w.saturation,
+                    HslChannel::Luminance => &$($m)? w.luminance,
+                })
+            }
+            Slider::GradeBlending => Some(&$($m)? $r.color_grading.blending),
+            Slider::GradeBalance => Some(&$($m)? $r.color_grading.balance),
             Slider::Lens(p) => Some(match p {
                 LensParam::ProfileDistortion => &$($m)? $r.lens.profile_distortion,
                 LensParam::ProfileVignetting => &$($m)? $r.lens.profile_vignetting,

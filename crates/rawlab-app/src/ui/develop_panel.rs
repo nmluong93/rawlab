@@ -1,17 +1,18 @@
-//! The Develop panel: white balance, tone, presence, tone curve, color mixer and lens
-//! corrections.
+//! The Develop panel: white balance, tone, presence, tone curve, color mixer, color grading
+//! and lens corrections.
 
 use rawlab_core::PhotoLens;
 use rawlab_core::develop::WbPreset;
 use rawlab_core::recipe::CURRENT_PROCESS_VERSION;
 
 use crate::state::{
-    AutoTarget, CropTool, CurveChannel, EditorState, HslChannel, MaskTool, Slider, SpotTool,
+    AutoTarget, CropTool, CurveChannel, EditorState, GradeRange, HslChannel, MaskTool, Slider, SpotTool,
     missing_profile_note, profile_choices, wb_label, wb_step_label,
 };
 
 use super::crop_panel::crop_section;
 use super::curve_editor::curve_editor;
+use super::grading_panel::grading_section;
 use super::lens_panel::lens_section;
 use super::masks_panel::masks_section;
 use super::slider_row::slider_row;
@@ -21,6 +22,7 @@ use super::spots_panel::spots_section;
 pub struct PanelState {
     curve_channel: CurveChannel,
     hsl_channel: HslChannel,
+    grade_range: GradeRange,
     curve_drag: Option<usize>,
     /// Maker chosen in the lens profile picker.
     lens_maker: Option<String>,
@@ -41,6 +43,7 @@ impl Default for PanelState {
         Self {
             curve_channel: CurveChannel::Rgb,
             hsl_channel: HslChannel::Hue,
+            grade_range: GradeRange::Shadows,
             curve_drag: None,
             lens_maker: None,
             crop: CropTool::default(),
@@ -279,6 +282,7 @@ pub fn develop_panel(
                 slider_row(ui, st, s);
             }
         });
+    grading_section(ui, st, &mut panel.grade_range);
     egui::CollapsingHeader::new("Detail")
         .default_open(false)
         .show(ui, |ui| {

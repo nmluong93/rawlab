@@ -66,3 +66,30 @@ impl CurveChannel {
         }
     }
 }
+
+/// Which Color Grading wheel a slider changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GradeRange {
+    Shadows,
+    Midtones,
+    Highlights,
+    Global,
+}
+
+impl GradeRange {
+    pub const ALL: [GradeRange; 4] = [
+        GradeRange::Shadows,
+        GradeRange::Midtones,
+        GradeRange::Highlights,
+        GradeRange::Global,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GradeRange::Shadows => "Shadows",
+            GradeRange::Midtones => "Midtones",
+            GradeRange::Highlights => "Highlights",
+            GradeRange::Global => "Global",
+        }
+    }
+}
