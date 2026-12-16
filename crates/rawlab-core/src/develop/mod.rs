@@ -10,10 +10,12 @@
 //! removal, healed or cloned from another part of the photo), `lens` (distortion,
 //! chromatic aberration and vignetting), `local_tone` (local Highlights and Shadows, process
 //! version 5), `local_adjust` (Texture, Clarity, Dehaze), `masks` (local adjustments), `profile` (camera color profile:
-//! lookup table before exposure, base curve after `tone`), `tone`, `color_adjust`, `color_grade` (Color Grading wheels), `geometry` (crop, straighten and the
+//! lookup table before exposure, base curve after `tone`), `tone`, `color_adjust`, `color_grade` (Color Grading wheels and the shadows tint), `calibration` (the
+//! primaries, folded into the color matrix), `geometry` (crop, straighten and the
 //! zoomed window), `view` (preview-only options: window, clipping overlay), `white_balance` (presets and
 //! the eyedropper), and `pixel` (the chain for one pixel and the full CPU render).
 
+mod calibration;
 mod color_adjust;
 mod color_grade;
 mod demosaic;
@@ -32,6 +34,7 @@ mod tone;
 mod view;
 mod white_balance;
 
+pub use calibration::{PRIMARY_HUE_REACH, PRIMARY_SATURATION, calibration_matrix};
 pub use color_adjust::{HSL_CENTERS_DEG, adjust_color, hsl_weights, sin_cos_small};
 pub use color_grade::{GRADE_CHROMA, GRADE_LUMINANCE, GradeParams, apply_grade, grade_weights};
 pub use demosaic::{

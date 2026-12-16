@@ -55,8 +55,9 @@ struct DevelopParams {
     profile_info: vec4<f32>,
     look_info: vec4<f32>,
     // Color Grading (color_grade.wgsl): per wheel (shadows, midtones, highlights, global)
-    // Oklab a, b and lightness offsets; then pivot, reach, on (0/1), unused
-    grade: array<vec4<f32>, 5>,
+    // Oklab a, b and lightness offsets; then pivot, reach, on (0/1), unused; then
+    // Calibration's shadows tint (Oklab a, b), unused x2
+    grade: array<vec4<f32>, 6>,
 };
 
 @group(0) @binding(0) var base: texture_2d<f32>;

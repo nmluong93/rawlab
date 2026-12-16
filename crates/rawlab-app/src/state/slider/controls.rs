@@ -42,6 +42,7 @@ pub enum Slider {
     Grade(GradeRange, HslChannel),
     GradeBlending,
     GradeBalance,
+    Calibration(CalibrationParam),
     Lens(LensParam),
     Detail(DetailParam),
 }
@@ -59,6 +60,18 @@ pub enum DetailParam {
     Color,
     ColorDetail,
     ColorSmoothness,
+}
+
+/// A Calibration panel slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalibrationParam {
+    ShadowsTint,
+    RedHue,
+    RedSaturation,
+    GreenHue,
+    GreenSaturation,
+    BlueHue,
+    BlueSaturation,
 }
 
 /// A Lens Corrections slider.
@@ -169,6 +182,17 @@ impl Slider {
         std::array::from_fn(|i| Slider::Hsl(i, channel))
     }
 
+    /// The Calibration panel, in Lightroom's order.
+    pub const CALIBRATION: [Slider; 7] = [
+        Slider::Calibration(CalibrationParam::ShadowsTint),
+        Slider::Calibration(CalibrationParam::RedHue),
+        Slider::Calibration(CalibrationParam::RedSaturation),
+        Slider::Calibration(CalibrationParam::GreenHue),
+        Slider::Calibration(CalibrationParam::GreenSaturation),
+        Slider::Calibration(CalibrationParam::BlueHue),
+        Slider::Calibration(CalibrationParam::BlueSaturation),
+    ];
+
     /// One Color Grading wheel's sliders: hue, saturation, luminance.
     pub fn grade(range: GradeRange) -> [Slider; 3] {
         HslChannel::ALL.map(|ch| Slider::Grade(range, ch))
@@ -187,6 +211,7 @@ impl Slider {
             v.extend(Self::grade(range));
         }
         v.extend([Slider::GradeBlending, Slider::GradeBalance]);
+        v.extend(Self::CALIBRATION);
         v.extend(Self::LENS_PROFILE);
         v.extend(Self::LENS_MANUAL);
         v.extend(Self::SHARPENING);
@@ -222,6 +247,11 @@ impl Slider {
             Slider::Grade(_, ch) => ch.label(),
             Slider::GradeBlending => "Blending",
             Slider::GradeBalance => "Balance",
+            Slider::Calibration(p) => match p {
+                CalibrationParam::ShadowsTint => "Tint",
+                CalibrationParam::RedHue | CalibrationParam::GreenHue | CalibrationParam::BlueHue => "Hue",
+                _ => "Saturation",
+            },
             Slider::Lens(p) => match p {
                 LensParam::ProfileDistortion | LensParam::Distortion => "Distortion",
                 LensParam::ProfileVignetting | LensParam::Vignetting => "Vignetting",
@@ -249,6 +279,15 @@ impl Slider {
             Slider::Hsl(_, ch) => format!("{} {label}", ch.label()),
             Slider::Grade(range, _) => format!("{} {label}", range.label()),
             Slider::GradeBlending | Slider::GradeBalance => format!("Grading {label}"),
+            Slider::Calibration(p) => {
+                let group = match p {
+                    CalibrationParam::ShadowsTint => "Shadows",
+                    CalibrationParam::RedHue | CalibrationParam::RedSaturation => "Red Primary",
+                    CalibrationParam::GreenHue | CalibrationParam::GreenSaturation => "Green Primary",
+                    CalibrationParam::BlueHue | CalibrationParam::BlueSaturation => "Blue Primary",
+                };
+                format!("Calibration {group} {label}")
+            }
             Slider::Lens(_) => format!("Lens {label}"),
             Slider::Detail(
                 DetailParam::Amount | DetailParam::Radius | DetailParam::Detail | DetailParam::Masking,
@@ -316,88 +355,5 @@ impl Slider {
             Slider::Detail(DetailParam::Radius) => 1,
             _ => 0,
         }
-    }
-}
-
-/// The one place that maps a slider to its recipe field. `field` and `field_mut` are both
-/// generated from it, so adding a slider means one line here (plus its label and range).
-/// White balance is not a single field (it switches As Shot to Custom), so it maps to `None`.
-macro_rules! slider_field {
-    ($slider:expr, $r:expr $(, $m:ident)?) => {
-        match $slider {
-            Slider::Temperature | Slider::Tint => None,
-            Slider::Exposure => Some(&$($m)? $r.exposure),
-            Slider::Contrast => Some(&$($m)? $r.contrast),
-            Slider::Highlights => Some(&$($m)? $r.highlights),
-            Slider::Shadows => Some(&$($m)? $r.shadows),
-            Slider::Whites => Some(&$($m)? $r.whites),
-            Slider::Blacks => Some(&$($m)? $r.blacks),
-            Slider::Texture => Some(&$($m)? $r.texture),
-            Slider::Clarity => Some(&$($m)? $r.clarity),
-            Slider::Dehaze => Some(&$($m)? $r.dehaze),
-            Slider::Vibrance => Some(&$($m)? $r.vibrance),
-            Slider::Saturation => Some(&$($m)? $r.saturation),
-            Slider::Curve(p) => Some(match p {
-                CurveParam::Highlights => &$($m)? $r.tone_curve.highlights,
-                CurveParam::Lights => &$($m)? $r.tone_curve.lights,
-                CurveParam::Darks => &$($m)? $r.tone_curve.darks,
-                CurveParam::Shadows => &$($m)? $r.tone_curve.shadows,
-                CurveParam::SplitShadows => &$($m)? $r.tone_curve.split_shadows,
-                CurveParam::SplitMidtones => &$($m)? $r.tone_curve.split_midtones,
-                CurveParam::SplitHighlights => &$($m)? $r.tone_curve.split_highlights,
-            }),
-            Slider::Hsl(i, ch) => Some(match ch {
-                HslChannel::Hue => &$($m)? $r.hsl[i].hue,
-                HslChannel::Saturation => &$($m)? $r.hsl[i].saturation,
-                HslChannel::Luminance => &$($m)? $r.hsl[i].luminance,
-            }),
-            Slider::Grade(range, ch) => {
-                let g = &$($m)? $r.color_grading;
-                let w = match range {
-                    GradeRange::Shadows => &$($m)? g.shadows,
-                    GradeRange::Midtones => &$($m)? g.midtones,
-                    GradeRange::Highlights => &$($m)? g.highlights,
-                    GradeRange::Global => &$($m)? g.global,
-                };
-                Some(match ch {
-                    HslChannel::Hue => &$($m)? w.hue,
-                    HslChannel::Saturation => &$($m)? w.saturation,
-                    HslChannel::Luminance => &$($m)? w.luminance,
-                })
-            }
-            Slider::GradeBlending => Some(&$($m)? $r.color_grading.blending),
-            Slider::GradeBalance => Some(&$($m)? $r.color_grading.balance),
-            Slider::Lens(p) => Some(match p {
-                LensParam::ProfileDistortion => &$($m)? $r.lens.profile_distortion,
-                LensParam::ProfileVignetting => &$($m)? $r.lens.profile_vignetting,
-                LensParam::Distortion => &$($m)? $r.lens.distortion,
-                LensParam::Vignetting => &$($m)? $r.lens.vignetting,
-                LensParam::Midpoint => &$($m)? $r.lens.vignette_midpoint,
-            }),
-            Slider::Detail(p) => Some(match p {
-                DetailParam::Amount => &$($m)? $r.sharpening.amount,
-                DetailParam::Radius => &$($m)? $r.sharpening.radius,
-                DetailParam::Detail => &$($m)? $r.sharpening.detail,
-                DetailParam::Masking => &$($m)? $r.sharpening.masking,
-                DetailParam::Luminance => &$($m)? $r.noise_reduction.luminance,
-                DetailParam::LuminanceDetail => &$($m)? $r.noise_reduction.luminance_detail,
-                DetailParam::LuminanceContrast => &$($m)? $r.noise_reduction.luminance_contrast,
-                DetailParam::Color => &$($m)? $r.noise_reduction.color,
-                DetailParam::ColorDetail => &$($m)? $r.noise_reduction.color_detail,
-                DetailParam::ColorSmoothness => &$($m)? $r.noise_reduction.color_smoothness,
-            }),
-        }
-    };
-}
-
-impl Slider {
-    /// The recipe field this slider edits; `None` for white balance.
-    pub(in crate::state) fn field(self, r: &EditRecipe) -> Option<&f32> {
-        slider_field!(self, r)
-    }
-
-    /// The recipe field this slider edits, for writing; `None` for white balance.
-    pub(in crate::state) fn field_mut(self, r: &mut EditRecipe) -> Option<&mut f32> {
-        slider_field!(self, r, mut)
     }
 }

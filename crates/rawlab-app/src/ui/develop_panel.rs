@@ -1,5 +1,5 @@
-//! The Develop panel: white balance, tone, presence, tone curve, color mixer, color grading
-//! and lens corrections.
+//! The Develop panel: white balance, tone, presence, tone curve, color mixer, color grading,
+//! detail, lens corrections and calibration.
 
 use rawlab_core::PhotoLens;
 use rawlab_core::develop::WbPreset;
@@ -10,6 +10,7 @@ use crate::state::{
     missing_profile_note, profile_choices, wb_label, wb_step_label,
 };
 
+use super::calibration_panel::calibration_section;
 use super::crop_panel::crop_section;
 use super::curve_editor::curve_editor;
 use super::grading_panel::grading_section;
@@ -302,6 +303,7 @@ pub fn develop_panel(
             ui.small("Zoom to 1:1 (Z) to judge sharpening and noise.");
         });
     lens_section(ui, st, lens, &mut panel.lens_maker);
+    calibration_section(ui, st);
 
     ui.separator();
     ui.horizontal(|ui| {

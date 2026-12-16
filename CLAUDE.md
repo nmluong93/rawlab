@@ -41,8 +41,9 @@ A change that breaks a budget needs a benchmark result in its PR and a reason.
 crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
     src/recipe/   EditRecipe (edit), process versions, profile (camera color profile choice),
-                  panels, grading (Color Grading wheels), crop, detail, masks (local
-                  adjustments), spots (spot removal), groups (Copy/Paste setting groups)
+                  panels, grading (Color Grading wheels), calibration, crop, detail, masks
+                  (local adjustments), spots (spot removal), groups (Copy/Paste setting
+                  groups)
     src/develop/  params (recipe -> numbers, per process version), demosaic, highlights
                   (white balance and clipped-highlight reconstruction), detail
                   (sharpening, noise reduction), lens (distortion, CA and vignetting tables),
@@ -50,10 +51,11 @@ crates/
                   local_adjust (texture, clarity, dehaze), masks (linear, radial, brush),
                   spots (heal and clone spot removal),
                   profile (camera profile: HSV lookup table in ProPhoto, base tone curve),
-                  tone, color_adjust, color_grade (Color Grading wheels in Oklab), geometry
-                  (crop, straighten, zoom window), view (preview overlays), white_balance
-                  (presets, eyedropper), pixel (one pixel + CPU render), tests; src/local.rs
-                  builds their guide images
+                  tone, color_adjust, color_grade (Color Grading wheels in Oklab, and the
+                  Calibration shadows tint), calibration (primaries, folded into the color
+                  matrix), geometry (crop, straighten, zoom window), view (preview
+                  overlays), white_balance (presets, eyedropper), pixel (one pixel + CPU
+                  render), tests; src/local.rs builds their guide images
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
                   data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
     src/auto/     Auto: analysis proxy built at decode, histogram tone solve (same tone
@@ -206,7 +208,7 @@ Follow these in every change. A PR that breaks one says why in its description.
   (`Demosaic::for_process`, passed to `Engine::load`). An old recipe moves to the current
   version only when the user asks (`EditorState::update_process_version`).
 - **Single mapping table:** a slider maps to its recipe field in one place
-  (`slider_field!` in `state/slider/controls.rs`). Do not add parallel `match` blocks for get and set.
+  (`slider_field!` in `state/slider/fields.rs`). Do not add parallel `match` blocks for get and set.
 - **Test oracle:** the CPU pipeline is the specification. Every GPU stage has a CPU twin in
   `rawlab-core/src/develop/` and a GPU-vs-CPU test.
 - **Message passing for background work:** spawn with `Jobs::spawn` and handle results in

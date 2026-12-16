@@ -251,6 +251,25 @@ fn color_grading_tabs_switch_the_wheel() {
 }
 
 #[test]
+fn calibration_section_edits_the_shadows_tint_and_primaries() {
+    let mut h = photo();
+    h.run();
+    h.get_by_label("Calibration").click();
+    h.run();
+    // White balance has a "Tint" slider too; the Calibration one comes last.
+    h.get_all_by_role_and_label(Role::Slider, "Tint")
+        .last()
+        .expect("shadows tint")
+        .set_value_accesskit(25.0);
+    h.run();
+    // The first Hue slider in the section is the red primary's.
+    set_slider(&mut h, "Hue", -30.0);
+    let c = editor(&h).recipe().calibration;
+    assert_eq!((c.shadows_tint, c.red_hue), (25.0, -30.0));
+    assert!(editor(&h).is_as_shot(), "white balance untouched");
+}
+
+#[test]
 fn clicking_the_tone_curve_adds_a_point() {
     let mut h = photo();
     h.run();

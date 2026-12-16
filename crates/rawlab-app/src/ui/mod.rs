@@ -4,6 +4,7 @@
 //! `tests` drives the real panels headless with `egui_kittest`: it finds widgets by their
 //! label, clicks and drags them, and checks the recipe that comes out.
 
+mod calibration_panel;
 mod compare;
 mod crop_panel;
 mod curve_editor;

@@ -4,6 +4,7 @@
 //! - `panels`: white balance, tone curve, color mixer and lens corrections.
 //! - `profile`: the camera color profile.
 //! - `grading`: Color Grading wheels.
+//! - `calibration`: the Calibration panel (shadows tint, primaries).
 //! - `crop`: crop rectangle and straighten angle.
 //! - `detail`: sharpening and noise reduction.
 //! - `masks`: local adjustments (linear, radial, brush) and their settings.
@@ -11,6 +12,7 @@
 //! - `groups`: groups of settings for Copy / Paste, Sync and presets.
 //! - `edit`: [`EditRecipe`] itself, slider limits, clamping and JSON.
 
+mod calibration;
 mod crop;
 mod detail;
 mod edit;
@@ -22,6 +24,7 @@ mod profile;
 mod spots;
 mod version;
 
+pub use calibration::Calibration;
 pub use crop::{Crop, MIN_CROP_SIDE};
 pub use detail::{NoiseReduction, Sharpening};
 pub use edit::{EditRecipe, RecipeError, limits};

@@ -395,3 +395,15 @@ fn color_grading_defaults_when_missing_round_trips_and_is_clamped() {
     r.color_grading.global.luminance = 500.0;
     assert_eq!(r.clamped().color_grading.global.luminance, 100.0);
 }
+
+#[test]
+fn calibration_defaults_when_missing_round_trips_and_is_clamped() {
+    let old = EditRecipe::from_json(r#"{"process_version": 5, "exposure": 0.5}"#).unwrap();
+    assert_eq!(old.calibration, crate::recipe::Calibration::default());
+    let mut r = EditRecipe::default();
+    r.calibration.green_saturation = 35.0;
+    r.calibration.shadows_tint = -10.0;
+    assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
+    r.calibration.blue_hue = -250.0;
+    assert_eq!(r.clamped().calibration.blue_hue, -100.0);
+}

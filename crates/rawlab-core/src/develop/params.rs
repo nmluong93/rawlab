@@ -5,6 +5,7 @@ use crate::curve::{self, CurveLut};
 use crate::decode::RawFrame;
 use crate::recipe::{EditRecipe, ProcessVersion, WhiteBalance};
 
+use super::calibration::calibration_matrix;
 use super::color_adjust::{HSL_CENTERS_DEG, HSL_HUE_REACH};
 use super::color_grade::GradeParams;
 use super::detail::DetailParams;
@@ -24,7 +25,7 @@ pub struct DevelopParams {
     pub profile: ProfileParams,
     /// Multipliers applied to camera RGB, scaled so the smallest is 1.
     pub wb: [f32; 3],
-    /// White-balanced camera RGB to linear Rec.2020.
+    /// White-balanced camera RGB to linear Rec.2020, with Calibration's primaries.
     pub cam_to_rgb: Mat3,
     /// Linear Rec.2020 to linear sRGB (display and JPEG output).
     pub rgb_to_out: Mat3,
@@ -55,7 +56,7 @@ pub struct DevelopParams {
     /// True when any color mixer, vibrance or saturation value is set. When false the Oklab
     /// stage is skipped, so photos without these edits render exactly as before.
     pub color_on: bool,
-    /// Color Grading wheels.
+    /// Color Grading wheels and Calibration's shadows tint.
     pub grade: GradeParams,
     /// Lens corrections: where each pixel reads the image, and a vignetting gain.
     pub lens: LensParams,
@@ -106,9 +107,13 @@ impl DevelopParams {
         Self {
             process,
             wb: mult.map(|m| m / min),
-            cam_to_rgb: profile
-                .cam_to_rgb
-                .unwrap_or_else(|| color::cam_to_rec2020(&frame.xyz_to_cam)),
+            // Calibration's primaries act on the camera's colors, so they ride in this matrix.
+            cam_to_rgb: color::mul(
+                &calibration_matrix(&r.calibration),
+                &profile
+                    .cam_to_rgb
+                    .unwrap_or_else(|| color::cam_to_rec2020(&frame.xyz_to_cam)),
+            ),
             rgb_to_out: color::rec2020_to_srgb(),
             exposure_gain: (r.exposure + profile.exposure_offset).exp2(),
             contrast: r.contrast / 100.0,
@@ -136,7 +141,7 @@ impl DevelopParams {
             color_on: r.vibrance != 0.0
                 || r.saturation != 0.0
                 || r.hsl.iter().any(|b| *b != crate::recipe::HslBand::default()),
-            grade: GradeParams::resolve(&r.color_grading),
+            grade: GradeParams::resolve(&r.color_grading).with_shadows_tint(r.calibration.shadows_tint),
             lens: resolve_lens(frame, &r.lens),
             detail: DetailParams::resolve(&r.sharpening, &r.noise_reduction),
             geometry: crop_to_display(&r.crop, frame.display_size()),

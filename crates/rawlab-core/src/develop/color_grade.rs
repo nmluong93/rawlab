@@ -1,9 +1,10 @@
 //! Color Grading: tint and brighten shadows, midtones and highlights separately, in Oklab,
-//! after the color mixer.
+//! after the color mixer. Calibration's shadows tint runs here too.
 
 use crate::color;
 use crate::recipe::ColorGrading;
 
+use super::calibration::{SHADOWS_TINT_CHROMA, SHADOWS_TINT_DIR};
 use super::smoothstep;
 
 /// Oklab chroma a wheel at saturation 100 adds.
@@ -12,6 +13,8 @@ pub const GRADE_CHROMA: f32 = 0.08;
 pub const GRADE_LUMINANCE: f32 = 0.15;
 /// Below this Oklab lightness the tint fades out, so black stays black.
 const GRADE_BLACK_FADE: f32 = 0.1;
+/// Oklab lightness where Calibration's shadows tint has faded out.
+const SHADOWS_TINT_REACH: f32 = 0.5;
 
 /// Color Grading resolved into Oklab offsets.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,7 +27,9 @@ pub struct GradeParams {
     /// How far each outer range reaches into the middle (Blending), 0.25..0.75 of the
     /// remapped lightness.
     pub reach: f32,
-    /// False when no wheel is set: the stage is skipped.
+    /// Calibration's shadows tint: Oklab a and b offsets where shadows have full weight.
+    pub shadows_tint: [f32; 2],
+    /// False when no wheel and no shadows tint is set: the stage is skipped.
     pub on: bool,
 }
 
@@ -51,8 +56,17 @@ impl GradeParams {
             wheels,
             pivot: 0.5 - 0.35 * g.balance / 100.0,
             reach: 0.25 + 0.5 * g.blending / 100.0,
+            shadows_tint: [0.0; 2],
             on: !g.is_neutral(),
         }
+    }
+
+    /// Add Calibration's shadows tint, -100 (green) .. +100 (magenta).
+    pub fn with_shadows_tint(mut self, tint: f32) -> Self {
+        let k = tint / 100.0 * SHADOWS_TINT_CHROMA;
+        self.shadows_tint = SHADOWS_TINT_DIR.map(|d| d * k);
+        self.on |= tint != 0.0;
+        self
     }
 }
 
@@ -80,6 +94,9 @@ pub fn apply_grade(rgb: [f32; 3], g: &GradeParams) -> [f32; 3] {
             d[c] += wk * g.wheels[k][c];
         }
     }
+    let shadows = 1.0 - smoothstep(0.0, SHADOWS_TINT_REACH, l);
+    d[0] += shadows * g.shadows_tint[0];
+    d[1] += shadows * g.shadows_tint[1];
     let l2 = (l + d[2]).max(0.0);
     let fade = smoothstep(0.0, GRADE_BLACK_FADE, l2);
     color::oklab_to_srgb([l2, a + d[0] * fade, b + d[1] * fade])
@@ -141,6 +158,22 @@ mod tests {
             "white stays neutral: {bright:?}"
         );
         assert_eq!(apply_grade([0.0; 3], &g), [0.0; 3], "black stays black");
+    }
+
+    #[test]
+    fn shadows_tint_turns_shadows_magenta_or_green_and_spares_highlights() {
+        let magenta = GradeParams::default().with_shadows_tint(100.0);
+        assert!(magenta.on);
+        let dark = apply_grade([0.03; 3], &magenta);
+        assert!(dark[0] > dark[1] && dark[2] > dark[1], "magenta: {dark:?}");
+        let green = apply_grade([0.03; 3], &GradeParams::default().with_shadows_tint(-100.0));
+        assert!(green[1] > green[0] && green[1] > green[2], "green: {green:?}");
+        let bright = apply_grade([0.9; 3], &magenta);
+        assert!(
+            (bright[0] - bright[1]).abs() < 1e-4,
+            "highlights untouched: {bright:?}"
+        );
+        assert!(!GradeParams::default().with_shadows_tint(0.0).on);
     }
 
     #[test]

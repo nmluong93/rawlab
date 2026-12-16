@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use super::masks::{Mask, clamp_masks};
 use super::spots::{Spot, clamp_spots};
 use super::{
-    CURRENT_PROCESS_VERSION, ColorGrading, Crop, CurvePoint, HslBand, LensCorrection, NoiseReduction,
-    ProcessVersion, Profile, Sharpening, ToneCurve, WhiteBalance, clamp_or,
+    CURRENT_PROCESS_VERSION, Calibration, ColorGrading, Crop, CurvePoint, HslBand, LensCorrection,
+    NoiseReduction, ProcessVersion, Profile, Sharpening, ToneCurve, WhiteBalance, clamp_or,
 };
 
 /// All Develop settings for one photo. Ranges match the familiar Lightroom sliders so
@@ -43,6 +43,8 @@ pub struct EditRecipe {
     pub hsl: [HslBand; 8],
     /// Color Grading wheels.
     pub color_grading: ColorGrading,
+    /// Calibration: shadows tint and the camera primaries.
+    pub calibration: Calibration,
     pub tone_curve: ToneCurve,
     pub lens: LensCorrection,
     /// Detail panel.
@@ -75,6 +77,7 @@ impl Default for EditRecipe {
             saturation: 0.0,
             hsl: [HslBand::default(); 8],
             color_grading: ColorGrading::default(),
+            calibration: Calibration::default(),
             tone_curve: ToneCurve::default(),
             lens: LensCorrection::default(),
             sharpening: Sharpening::default(),
@@ -155,6 +158,7 @@ impl EditRecipe {
                 luminance: t(b.luminance),
             }),
             color_grading: self.color_grading.clamped(),
+            calibration: self.calibration.clamped(),
             tone_curve: {
                 let c = &self.tone_curve;
                 let split = |v: f32, neutral: f32| clamp_or(v, limits::SPLIT, neutral);
