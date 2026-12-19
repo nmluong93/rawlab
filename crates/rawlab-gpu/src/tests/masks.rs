@@ -13,6 +13,7 @@ fn amounts() -> LocalAmounts {
         temperature: 25.0,
         tint: -15.0,
         saturation: 40.0,
+        ..LocalAmounts::default()
     }
 }
 
@@ -93,6 +94,32 @@ fn mask_amount_and_ranges_match_cpu() {
         },
     };
     m[2].refine.amount = 35.0;
+    let r = EditRecipe {
+        masks: m,
+        ..EditRecipe::default()
+    };
+    assert_matches_cpu(&gradient_frame(64, 48), &r);
+}
+
+#[test]
+fn mask_tones_and_detail_match_cpu() {
+    let mut m = masks();
+    m[0].amounts = LocalAmounts {
+        highlights: -70.0,
+        shadows: 60.0,
+        clarity: 80.0,
+        ..LocalAmounts::default()
+    };
+    m[1].amounts = LocalAmounts {
+        texture: 70.0,
+        dehaze: 60.0,
+        ..LocalAmounts::default()
+    };
+    m[2].amounts = LocalAmounts {
+        dehaze: -50.0,
+        shadows: -40.0,
+        ..LocalAmounts::default()
+    };
     let r = EditRecipe {
         masks: m,
         ..EditRecipe::default()

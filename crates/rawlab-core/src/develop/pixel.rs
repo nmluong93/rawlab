@@ -57,7 +57,13 @@ fn develop_pixel_with_gain(
         rgb = apply_local(rgb, cam, ls, p);
     }
     if let (true, Some(d)) = (p.masks.on(), disp) {
-        rgb = apply_masks(rgb, &p.masks.sum_at(d, rgb, &p.rgb_to_out));
+        rgb = apply_masks(
+            rgb,
+            cam,
+            ls,
+            &p.masks.sum_at(d, rgb, &p.rgb_to_out),
+            p.exposure_gain,
+        );
     }
 
     let l = luma(rgb);

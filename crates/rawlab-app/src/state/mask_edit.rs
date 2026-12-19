@@ -9,15 +9,25 @@ use rawlab_core::recipe::{Dab, LocalAmounts, MAX_MASKS, Mask, MaskShape, mask_li
 pub enum MaskParam {
     Exposure,
     Contrast,
+    Highlights,
+    Shadows,
+    Texture,
+    Clarity,
+    Dehaze,
     Temperature,
     Tint,
     Saturation,
 }
 
 impl MaskParam {
-    pub const ALL: [MaskParam; 5] = [
+    pub const ALL: [MaskParam; 10] = [
         MaskParam::Exposure,
         MaskParam::Contrast,
+        MaskParam::Highlights,
+        MaskParam::Shadows,
+        MaskParam::Texture,
+        MaskParam::Clarity,
+        MaskParam::Dehaze,
         MaskParam::Temperature,
         MaskParam::Tint,
         MaskParam::Saturation,
@@ -27,6 +37,11 @@ impl MaskParam {
         match self {
             MaskParam::Exposure => "Exposure",
             MaskParam::Contrast => "Contrast",
+            MaskParam::Highlights => "Highlights",
+            MaskParam::Shadows => "Shadows",
+            MaskParam::Texture => "Texture",
+            MaskParam::Clarity => "Clarity",
+            MaskParam::Dehaze => "Dehaze",
             MaskParam::Temperature => "Temp",
             MaskParam::Tint => "Tint",
             MaskParam::Saturation => "Saturation",
@@ -49,6 +64,11 @@ impl MaskParam {
         match self {
             MaskParam::Exposure => &mut a.exposure,
             MaskParam::Contrast => &mut a.contrast,
+            MaskParam::Highlights => &mut a.highlights,
+            MaskParam::Shadows => &mut a.shadows,
+            MaskParam::Texture => &mut a.texture,
+            MaskParam::Clarity => &mut a.clarity,
+            MaskParam::Dehaze => &mut a.dehaze,
             MaskParam::Temperature => &mut a.temperature,
             MaskParam::Tint => &mut a.tint,
             MaskParam::Saturation => &mut a.saturation,
@@ -270,7 +290,19 @@ mod tests {
             let (lo, hi) = p.range();
             assert!(lo < 0.0 && hi > 0.0);
         }
-        assert_eq!(a.saturation, 5.0);
+        assert_eq!(
+            [
+                a.exposure,
+                a.contrast,
+                a.highlights,
+                a.shadows,
+                a.texture,
+                a.clarity,
+                a.dehaze
+            ],
+            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+        );
+        assert_eq!([a.temperature, a.tint, a.saturation], [8.0, 9.0, 10.0]);
         assert_eq!(MaskParam::Exposure.decimals(), 2);
     }
 

@@ -688,3 +688,42 @@ fn the_masks_section_sets_amount_and_range() {
     assert_eq!(editor(&h).recipe().masks[0].refine.range, MaskRange::None);
     assert_eq!(editor(&h).recipe().masks[0].refine.amount, 40.0, "amount kept");
 }
+
+#[test]
+fn the_masks_section_sets_tone_and_detail() {
+    use crate::state::{MaskTool, linear_from_drag, new_mask};
+    // The masks section alone: the Basic panel and the tone curve have sliders with these
+    // names too.
+    let mut st = EditorState::new(5200.0, 4.0);
+    st.set_masks(
+        vec![new_mask(linear_from_drag([0.5, 0.0], [0.5, 0.5]), &[])],
+        true,
+    );
+    let tool = MaskTool {
+        selected: Some(0),
+        ..MaskTool::default()
+    };
+    let mut h = Harness::builder().with_size([360.0, 1200.0]).build_ui_state(
+        |ui, (st, tool): &mut (EditorState, MaskTool)| super::masks_panel::masks_section(ui, st, tool),
+        (st, tool),
+    );
+    h.run();
+    h.get_by_label("Masks").click();
+    h.run();
+    for (label, value) in [
+        ("Highlights", -40.0),
+        ("Shadows", 30.0),
+        ("Clarity", 25.0),
+        ("Dehaze", 15.0),
+    ] {
+        h.get_by_role_and_label(Role::Slider, label)
+            .set_value_accesskit(value);
+        h.run();
+    }
+    let a = h.state().0.recipe().masks[0].amounts;
+    assert_eq!(
+        (a.highlights, a.shadows, a.clarity, a.dehaze),
+        (-40.0, 30.0, 25.0, 15.0)
+    );
+    assert_eq!(h.state().0.recipe().clarity, 0.0, "global slider untouched");
+}
