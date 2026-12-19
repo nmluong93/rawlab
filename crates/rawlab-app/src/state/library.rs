@@ -8,7 +8,7 @@ use rawlab_core::catalog::ImportReport;
 use rawlab_core::catalog::{Collection, CollectionId};
 use rawlab_core::{CatalogPhoto, PhotoId};
 
-use super::collections::{CollectionDraft, collection_counts, set_membership};
+use super::collections::{CollectionDraft, collection_counts, in_collection, set_membership};
 use super::keywords::{KeywordEdit, keyword_counts};
 use super::library_filter::{LibraryFilter, Mark};
 
@@ -117,8 +117,18 @@ impl LibraryState {
         self.collections = collection_counts(list, &self.all);
         self.collection_draft.keep_known(&self.collections);
         if self.source.is_some_and(|id| self.collection(id).is_none()) {
-            self.set_source(None);
+            self.source = None;
         }
+        // A smart collection's new rules may show other photos.
+        self.refilter();
+    }
+
+    /// How many photos collection `id` holds (0 when unknown).
+    pub fn collection_count(&self, id: CollectionId) -> usize {
+        self.collections
+            .iter()
+            .find(|(c, _)| c.id == id)
+            .map_or(0, |(_, n)| *n)
     }
 
     /// The collections with the names being typed, for the Collections panel.
@@ -195,10 +205,15 @@ impl LibraryState {
         let old_index = self
             .selected
             .and_then(|id| self.photos.iter().position(|p| p.id == id));
+        // Marks, keywords and edits change what smart collections hold.
+        self.recount_collections();
+        let source = self
+            .source
+            .and_then(|id| self.collections.iter().map(|(c, _)| c).find(|c| c.id == id));
         self.photos = self
             .all
             .iter()
-            .filter(|p| self.source.is_none_or(|c| p.collections.contains(&c)))
+            .filter(|p| source.is_none_or(|c| in_collection(c, p)))
             .filter(|p| self.filter.matches(p))
             .cloned()
             .collect();
@@ -296,11 +311,8 @@ impl LibraryState {
         if let Some(p) = self.all.iter_mut().find(|p| p.id == id) {
             p.edited = edited;
         }
-        if self.filter.edited_only {
-            self.refilter();
-        } else if let Some(p) = self.photos.iter_mut().find(|p| p.id == id) {
-            p.edited = edited;
-        }
+        // The Edited filter and smart collections may show it differently now.
+        self.refilter();
     }
 
     /// Record that a photo now has a stored thumbnail.

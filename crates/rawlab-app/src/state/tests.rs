@@ -1336,10 +1336,7 @@ mod selection {
     fn a_collection_shows_its_photos_and_follows_changes() {
         use rawlab_core::catalog::{Collection, CollectionId};
         let id = CollectionId(7);
-        let alps = Collection {
-            id,
-            name: "Alps".into(),
-        };
+        let alps = Collection::manual(id, "Alps");
         let mut l = library(4);
         l.set_source(Some(id));
         assert_eq!(l.source(), None, "an unknown collection shows every photo");
@@ -1374,6 +1371,32 @@ mod selection {
         assert_eq!(l.source(), None, "a deleted collection shows every photo");
         assert_eq!(l.photos().len(), 4);
         assert!(l.photos().iter().all(|p| p.collections.is_empty()));
+    }
+
+    #[test]
+    fn a_smart_collection_follows_marks_as_they_change() {
+        use rawlab_core::catalog::{Collection, CollectionId, CollectionKind, Rule, SmartRules};
+        let id = CollectionId(9);
+        let picks = Collection {
+            kind: CollectionKind::Smart(SmartRules {
+                rules: vec![Rule::Flag {
+                    flag: rawlab_core::Flag::Pick,
+                }],
+                ..SmartRules::default()
+            }),
+            ..Collection::manual(id, "Picks")
+        };
+        let mut l = library(3);
+        l.set_collections(vec![picks]);
+        l.set_source(Some(id));
+        assert!(l.photos().is_empty());
+        l.set_mark(&[PhotoId(1), PhotoId(3)], Mark::Flag(rawlab_core::Flag::Pick));
+        let shown: Vec<PhotoId> = l.photos().iter().map(|p| p.id).collect();
+        assert_eq!(shown, vec![PhotoId(1), PhotoId(3)]);
+        assert_eq!(l.collection_count(id), 2);
+        l.set_mark(&[PhotoId(1)], Mark::Flag(rawlab_core::Flag::Reject));
+        assert_eq!(l.photos().len(), 1);
+        assert_eq!(l.collection_count(id), 1);
     }
 }
 

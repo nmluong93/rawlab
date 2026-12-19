@@ -26,6 +26,7 @@ mod masks_panel;
 mod settings_dialogs;
 mod shortcuts;
 mod slider_row;
+mod smart_editor;
 mod spots_panel;
 mod view_bar;
 
@@ -43,6 +44,7 @@ pub use library_gate::{LibraryChoice, library_gate, library_menu};
 pub use loupe::{loupe_bar, loupe_keys};
 pub use settings_dialogs::{DialogResult, PresetAction, presets_section, settings_dialog};
 pub use shortcuts::shortcuts_window;
+pub use smart_editor::{SmartEditorAnswer, smart_editor};
 pub use view_bar::view_bar;
 
 #[cfg(test)]

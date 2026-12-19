@@ -836,10 +836,7 @@ fn collections_are_shown_created_and_renamed_in_the_panel() {
         draft: CollectionDraft,
         actions: Vec<CollectionAction>,
     }
-    let alps = Collection {
-        id: CollectionId(3),
-        name: "Alps".into(),
-    };
+    let alps = Collection::manual(CollectionId(3), "Alps");
     let mut h = Harness::builder().with_size([260.0, 500.0]).build_ui_state(
         |ui, s: &mut Panel| {
             if let Some(a) = super::collections_panel(ui, &s.list, None, 10, 2, &mut s.draft) {
@@ -907,10 +904,7 @@ fn a_collection_menu_adds_removes_and_deletes_after_asking() {
         draft: CollectionDraft,
         actions: Vec<CollectionAction>,
     }
-    let alps = Collection {
-        id: CollectionId(3),
-        name: "Alps".into(),
-    };
+    let alps = Collection::manual(CollectionId(3), "Alps");
     let id = alps.id;
     let mut h = Harness::builder().with_size([300.0, 500.0]).build_ui_state(
         |ui, s: &mut Panel| {
@@ -974,4 +968,120 @@ fn a_collection_menu_adds_removes_and_deletes_after_asking() {
     h.get_by_label("Add 0 selected photos").click();
     h.run();
     assert_eq!(h.state().actions.len(), before);
+}
+
+#[test]
+fn the_smart_editor_builds_rules_row_by_row() {
+    use rawlab_core::catalog::{Compare, Matching, Rule, TextMatch};
+
+    use crate::state::SmartDraft;
+    struct Editor {
+        draft: SmartDraft,
+        answers: Vec<super::SmartEditorAnswer>,
+    }
+    let mut h = Harness::builder().with_size([640.0, 500.0]).build_ui_state(
+        |ui, s: &mut Editor| {
+            if let Some(a) = super::smart_editor(ui, &mut s.draft) {
+                s.answers.push(a);
+            }
+        },
+        Editor {
+            draft: SmartDraft::new(),
+            answers: Vec::new(),
+        },
+    );
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    assert!(h.state().answers.is_empty(), "no name yet");
+    h.get_by_role_and_label(Role::TextInput, "Name").focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Name")
+        .type_text("Best beach");
+    h.run();
+
+    h.get_by_label("Match").click();
+    h.run();
+    h.get_by_label("any of these rules").click();
+    h.run();
+    h.get_by_label("Rule 1 stars").click();
+    h.run();
+    h.get_by_label("4 stars").click();
+    h.run();
+
+    h.get_by_label("Add rule").click();
+    h.run();
+    h.get_by_label("Rule 2 field").click();
+    h.run();
+    h.get_by_label("Keyword").click();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Rule 2 text").focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Rule 2 text")
+        .type_text("beach");
+    h.run();
+
+    h.get_by_label("Add rule").click();
+    h.run();
+    h.get_by_label("Remove rule 3").click();
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    let s = h.state();
+    assert_eq!(s.answers, [super::SmartEditorAnswer::Save]);
+    assert_eq!(s.draft.name, "Best beach");
+    assert_eq!(s.draft.rules.matching, Matching::Any);
+    assert_eq!(
+        s.draft.rules.rules,
+        [
+            Rule::Rating {
+                compare: Compare::AtLeast,
+                stars: 4
+            },
+            Rule::Keyword {
+                text: TextMatch::Contains,
+                value: "beach".into()
+            }
+        ]
+    );
+}
+
+#[test]
+fn a_smart_collection_offers_its_rules_not_add_and_remove() {
+    use rawlab_core::catalog::{Collection, CollectionId, CollectionKind, SmartRules};
+
+    use crate::state::CollectionDraft;
+    struct Panel {
+        list: Vec<(Collection, usize)>,
+        draft: CollectionDraft,
+    }
+    let smart = Collection {
+        kind: CollectionKind::Smart(SmartRules::default()),
+        ..Collection::manual(CollectionId(5), "Picks")
+    };
+    let mut h = Harness::builder().with_size([300.0, 500.0]).build_ui_state(
+        |ui, s: &mut Panel| {
+            super::collections_panel(ui, &s.list, Some(CollectionId(5)), 10, 2, &mut s.draft);
+        },
+        Panel {
+            list: vec![(smart, 3)],
+            draft: CollectionDraft::default(),
+        },
+    );
+    h.run();
+    assert!(h.query_by_label("Remove from collection").is_none());
+    h.get_by_label("Picks (3)").click_secondary();
+    h.run();
+    assert!(h.query_by_label("Add 2 selected photos").is_none());
+    h.get_by_label("Edit rules...").click();
+    h.run();
+    assert_eq!(
+        h.state().draft.smart.as_ref().and_then(|d| d.editing),
+        Some(CollectionId(5))
+    );
+    h.state_mut().draft = CollectionDraft::default();
+    h.run();
+    h.get_by_label("New smart collection...").click();
+    h.run();
+    assert_eq!(h.state().draft.smart.as_ref().map(|d| d.editing), Some(None));
 }

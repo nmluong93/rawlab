@@ -1,7 +1,7 @@
 //! The Collections panel at the left of the Library: every photo or one collection, and
 //! creating, renaming, deleting and filling collections.
 
-use rawlab_core::catalog::{Collection, CollectionId};
+use rawlab_core::catalog::{Collection, CollectionId, CollectionKind};
 
 use crate::state::{CollectionAction, CollectionDraft};
 
@@ -25,7 +25,14 @@ pub fn collections_panel(
         action = Some(CollectionAction::Show(None));
     }
     for (c, n) in list {
-        let item = ui.selectable_label(shown == Some(c.id), format!("{} ({n})", c.name));
+        let mut item = ui.selectable_label(shown == Some(c.id), format!("{} ({n})", c.name));
+        item = match c.kind {
+            CollectionKind::Manual => item,
+            CollectionKind::Smart(_) => item.on_hover_text("Smart collection: its rules pick the photos"),
+            CollectionKind::Unreadable => {
+                item.on_hover_text("Smart collection from a newer version of rawlab; update rawlab to use it")
+            }
+        };
         if item.clicked() {
             action = Some(CollectionAction::Show(Some(c.id)));
         }
@@ -86,17 +93,30 @@ fn collection_menu(
     } else {
         format!("{selected} selected photos")
     };
-    if ui
-        .add_enabled(selected > 0, egui::Button::new(format!("Add {photos}")))
-        .clicked()
-    {
-        return Some(CollectionAction::AddSelected(c.id));
-    }
-    if ui
-        .add_enabled(selected > 0, egui::Button::new(format!("Remove {photos}")))
-        .clicked()
-    {
-        return Some(CollectionAction::RemoveSelected(c.id));
+    match c.kind {
+        CollectionKind::Manual => {
+            if ui
+                .add_enabled(selected > 0, egui::Button::new(format!("Add {photos}")))
+                .clicked()
+            {
+                return Some(CollectionAction::AddSelected(c.id));
+            }
+            if ui
+                .add_enabled(selected > 0, egui::Button::new(format!("Remove {photos}")))
+                .clicked()
+            {
+                return Some(CollectionAction::RemoveSelected(c.id));
+            }
+        }
+        CollectionKind::Smart(_) => {
+            if ui.button("Edit rules...").clicked() {
+                draft.start_smart(Some(c));
+                ui.close();
+            }
+        }
+        CollectionKind::Unreadable => {
+            ui.weak("Made by a newer version of rawlab");
+        }
     }
     ui.separator();
     if ui.button("Rename...").clicked() {
@@ -114,14 +134,17 @@ fn collection_menu(
     None
 }
 
-/// While a collection is shown: take the selected photos out of it.
+/// While a hand-made collection is shown: take the selected photos out of it.
 fn shown_collection_buttons(
     ui: &mut egui::Ui,
     list: &[(Collection, usize)],
     shown: Option<CollectionId>,
     selected: usize,
 ) -> Option<CollectionAction> {
-    let id = shown.filter(|&id| list.iter().any(|(c, _)| c.id == id))?;
+    let id = shown.filter(|&id| {
+        list.iter()
+            .any(|(c, _)| c.id == id && c.kind == CollectionKind::Manual)
+    })?;
     ui.add_enabled(selected > 0, egui::Button::new("Remove from collection"))
         .on_hover_text("Take the selected photos out of this collection")
         .clicked()
@@ -154,6 +177,13 @@ fn name_editor(ui: &mut egui::Ui, selected: usize, draft: &mut CollectionDraft) 
     let Some(name) = &mut draft.creating else {
         if ui.button("New collection...").clicked() {
             draft.start_create(selected);
+        }
+        if ui
+            .button("New smart collection...")
+            .on_hover_text("A collection that fills itself from rules")
+            .clicked()
+        {
+            draft.start_smart(None);
         }
         return None;
     };

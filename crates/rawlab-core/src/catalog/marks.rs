@@ -9,7 +9,8 @@ use super::{Catalog, CatalogError, PhotoId};
 pub const MAX_RATING: u8 = 5;
 
 /// A photo's pick flag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Flag {
     #[default]
     Unflagged,
@@ -39,7 +40,8 @@ impl Flag {
 
 /// A photo's color label. The names and keys (6 to 9; purple has no key) match the ones
 /// photographers know from other editors, so an imported label keeps its meaning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ColorLabel {
     #[default]
     None,

@@ -37,6 +37,10 @@ pub enum CatalogError {
     CollectionExists(String),
     #[error("that collection is no longer in the catalog")]
     CollectionNotFound,
+    #[error("a smart collection's rules pick its photos; they cannot be added or removed by hand")]
+    SmartCollection,
+    #[error("only a smart collection made by this version of rawlab has rules to change")]
+    NotSmartCollection,
 }
 
 /// An open catalog. Each thread opens its own (SQLite connections are not shared); the file is

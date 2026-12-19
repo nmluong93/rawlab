@@ -3,6 +3,7 @@
 
 use super::RawlabApp;
 use crate::state::{CollectionAction, collection_status};
+use crate::ui::{SmartEditorAnswer, smart_editor};
 
 impl RawlabApp {
     /// Read the collection list again (after opening a library or a change).
@@ -52,6 +53,12 @@ impl RawlabApp {
             CollectionAction::RemoveSelected(id) => catalog
                 .remove_from_collection(*id, &targets)
                 .map(|()| (name_of(*id), *id, targets)),
+            CollectionAction::CreateSmart { name, rules } => catalog
+                .create_smart_collection(name, rules)
+                .map(|c| (c.name, c.id, Vec::new())),
+            CollectionAction::SetRules(id, rules) => catalog
+                .set_collection_rules(*id, rules)
+                .map(|c| (c.name, *id, Vec::new())),
         };
         let (name, id, ids) = match done {
             Ok(done) => done,
@@ -78,9 +85,41 @@ impl RawlabApp {
             }
             CollectionAction::AddSelected(_) => self.library.set_in_collection(id, &ids, true),
             CollectionAction::RemoveSelected(_) => self.library.set_in_collection(id, &ids, false),
+            CollectionAction::CreateSmart { .. } | CollectionAction::SetRules(..) => {
+                self.library.collection_draft_mut().smart = None;
+                self.refresh_collections();
+                self.library.set_source(Some(id));
+                // A smart collection's count is what its rules match.
+                added_count = Some(self.library.collection_count(id));
+            }
             CollectionAction::Show(_) => {}
         }
         // Photos already in the collection are not counted as added.
         self.status = collection_status(&action, &name, added_count.unwrap_or(ids.len()));
+    }
+
+    /// The smart collection editor, while it is open.
+    pub(super) fn smart_editor_window(&mut self, ctx: &egui::Context) {
+        let Some(draft) = self.library.collection_draft_mut().smart.as_mut() else {
+            return;
+        };
+        let title = if draft.editing.is_some() {
+            "Smart collection rules"
+        } else {
+            "New smart collection"
+        };
+        let answer = egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| smart_editor(ui, draft))
+            .and_then(|r| r.inner.flatten());
+        match answer {
+            Some(SmartEditorAnswer::Save) => {
+                let action = draft.action();
+                self.collection_action(action);
+            }
+            Some(SmartEditorAnswer::Cancel) => self.library.collection_draft_mut().smart = None,
+            None => {}
+        }
     }
 }
