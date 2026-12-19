@@ -13,10 +13,6 @@ impl Ratio<u32> {
     pub fn positive(num: u32, den: u32) -> Option<Self> {
         (num > 0 && den > 0).then_some(Self { num, den })
     }
-
-    pub fn value(self) -> f64 {
-        self.num as f64 / self.den as f64
-    }
 }
 
 impl Ratio<i32> {
@@ -66,7 +62,7 @@ mod tests {
     fn unknown_values_are_none() {
         assert_eq!(Ratio::positive(0, 1), None);
         assert_eq!(Ratio::positive(1, 0), None);
-        assert_eq!(Ratio::positive(1, 250).map(Ratio::value), Some(0.004));
+        assert_eq!(Ratio::positive(1, 250), Some(Ratio { num: 1, den: 250 }));
         assert_eq!(Ratio::signed(-1, 3), Some(Ratio { num: -1, den: 3 }));
         assert_eq!(Ratio::signed(1, 0), None);
         assert_eq!(text(Some("  \0".into())), None);

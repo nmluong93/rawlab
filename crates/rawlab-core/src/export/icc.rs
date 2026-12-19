@@ -8,7 +8,7 @@ use crate::color::{BRADFORD_D65_TO_D50, Mat3, SRGB_TO_XYZ, mul};
 
 /// The transfer curve from encoded values to linear light.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Trc {
+enum Trc {
     /// The sRGB curve (linear toe, then a 2.4 power).
     Srgb,
 }
@@ -22,20 +22,24 @@ pub fn srgb_profile() -> &'static [u8] {
 /// The CIE D50 white of the ICC profile connection space.
 const D50: [f32; 3] = [0.9642, 1.0, 0.8249];
 
+/// The display's own white, D65, stored as the media white point as version 2 display
+/// profiles do (sRGB IEC61966-2.1, Adobe RGB 1998).
+const D65: [f32; 3] = [0.9505, 1.0, 1.0891];
+
 /// Entries in a sampled curve: enough that steps are far below one 16-bit code value.
 const CURVE_POINTS: usize = 1024;
 
 /// Build an ICC v2 RGB display profile from the space's linear RGB (D65) to XYZ matrix and its
 /// transfer curve. The matrix is adapted to the D50 connection space with Bradford, as the
 /// ICC specification asks.
-pub(crate) fn build_profile(description: &str, to_xyz_d65: &Mat3, trc: Trc) -> Vec<u8> {
+fn build_profile(description: &str, to_xyz_d65: &Mat3, trc: Trc) -> Vec<u8> {
     let m = mul(&BRADFORD_D65_TO_D50, to_xyz_d65);
     let column = |c: usize| xyz_tag([m[0][c], m[1][c], m[2][c]]);
     let curve = curve_tag(trc);
     let tags: [(&[u8; 4], Vec<u8>); 9] = [
         (b"desc", desc_tag(description)),
         (b"cprt", text_tag("No copyright, use freely")),
-        (b"wtpt", xyz_tag(D50)),
+        (b"wtpt", xyz_tag(D65)),
         (b"rXYZ", column(0)),
         (b"gXYZ", column(1)),
         (b"bXYZ", column(2)),
