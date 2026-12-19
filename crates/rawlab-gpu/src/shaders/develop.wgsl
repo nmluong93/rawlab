@@ -1,7 +1,8 @@
 // Pass 2, on every change: all per-pixel adjustments fused in one shader.
-// Process versions 1 to 5, picked by tone_b.w: 2 changes the tone function, 3 the white
+// Process versions 1 to 6, picked by tone_b.w: 2 changes the tone function, 3 the white
 // balance of clipped highlights (4 changes only the demosaic), 5 moves Highlights and Shadows
-// into the local stage (apply_local_tone). The camera profile stage is in profile.wgsl,
+// into the local stage (apply_local_tone), 6 adds a second scale to noise reduction (its
+// amounts in detail_d, zero before version 6). The camera profile stage is in profile.wgsl,
 // Color Grading in color_grade.wgsl and Effects in effects.wgsl, all appended to this file.
 // Must match rawlab_core::develop::{develop_pixel, tone_v1, tone_v2, tone_v5,
 // apply_local_tone, highlights, adjust_color, apply_grade, apply_effects, lens_map} and
@@ -21,11 +22,14 @@ struct DevelopParams {
     detail_b: vec4<f32>,
     // Detail: color sigma, color tap spacing (px), flags (1 sharpen, 2 luminance, 4 color), unused
     detail_c: vec4<f32>,
+    // Detail, two-scale noise reduction: coarse luminance share, pull toward the chroma
+    // guide, unused x2
+    detail_d: vec4<f32>,
     // clipping overlay on (0/1), highlight clip level, shadow clip level, unused
     view: vec4<f32>,
     // exposure gain, contrast, highlights, shadows
     tone_a: vec4<f32>,
-    // whites, blacks, mip level, process version (1 to 5)
+    // whites, blacks, mip level, process version (1 to 6)
     tone_b: vec4<f32>,
     // vibrance, saturation, curve on (0/1), color stage on (0/1)
     color: vec4<f32>,
@@ -47,8 +51,8 @@ struct DevelopParams {
     mask_info: vec4<f32>,
     // Six rows per mask (rawlab_core::develop::MaskParams::rows): shape A; kind (0 linear,
     // 1 radial, 2 brush), angle, feather, invert; exposure, contrast, temperature, tint;
-    // saturation, unused x3; amount, range kind (0 none, 1 luminance, 2 color), two range
-    // values; two more range values, unused x2
+    // saturation, highlights, shadows, clarity; amount, range kind (0 none, 1 luminance,
+    // 2 color), two range values; two more range values, dehaze, texture
     masks: array<vec4<f32>, 48>,
     // Camera profile (profile.wgsl): Rec.2020 -> ProPhoto, ProPhoto -> Rec.2020, and
     // lookup table divisions and flags, look table divisions and first row
@@ -75,6 +79,9 @@ struct DevelopParams {
 @group(0) @binding(4) var texture_guide: texture_2d<f32>;
 // Edge-aware local brightness for Highlights and Shadows from process version 5.
 @group(0) @binding(7) var tone_guide: texture_2d<f32>;
+// Blurred chroma (red and blue over luminance) for two-scale color noise reduction from
+// process version 6.
+@group(0) @binding(8) var chroma_guide: texture_2d<f32>;
 
 const LUMA = vec3<f32>(0.2627002, 0.6779981, 0.0593017);
 const TONE_GAMMA: f32 = 2.2;
@@ -456,7 +463,23 @@ fn apply_detail(uv: vec2<f32>, cam: vec3<f32>) -> vec3<f32> {
                 wsum += w;
             }
         }
-        let smoothed = sum / wsum;
+        var smoothed = sum / wsum;
+        if (P.detail_d.x > 0.0) {
+            // The same filter over 3x3 taps two pixels apart.
+            var csum = 0.0;
+            var cwsum = 0.0;
+            for (var j = -1; j <= 1; j++) {
+                for (var i = -1; i <= 1; i++) {
+                    let t = dot(D_LUMA, d_at(uv, texel, 2.0 * f32(i), 2.0 * f32(j)));
+                    let ds = f32(i * i + j * j) / (2.0 * D_SPATIAL_SIGMA * D_SPATIAL_SIGMA);
+                    let dr = (t - yc) * (t - yc) / (2.0 * sigma * sigma);
+                    let w = exp(-ds - dr);
+                    csum += w * t;
+                    cwsum += w;
+                }
+            }
+            smoothed += (csum / cwsum - smoothed) * P.detail_d.x;
+        }
         y = yc + (smoothed - yc) * P.detail_b.y;
         y += (yc - smoothed) * P.detail_b.z * 0.5 * s;
     }
@@ -480,6 +503,14 @@ fn apply_detail(uv: vec2<f32>, cam: vec3<f32>) -> vec3<f32> {
             }
         }
         chroma = cc + (sum / wsum - cc) * P.detail_b.w;
+        if (P.detail_d.y > 0.0) {
+            // Green follows from red and blue: 1 = D_LUMA . chroma.
+            let rb = sample_guide(chroma_guide, uv);
+            let g = vec3<f32>(rb.x, (1.0 - D_LUMA.x * rb.x - D_LUMA.z * rb.y) / D_LUMA.y, rb.y);
+            let diff = dot(g - chroma, g - chroma);
+            let w = P.detail_d.y * exp(-diff / (2.0 * cs * cs));
+            chroma += (g - chroma) * w;
+        }
         has_chroma = true;
     }
 

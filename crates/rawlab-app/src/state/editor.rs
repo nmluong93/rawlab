@@ -326,14 +326,22 @@ impl EditorState {
         let v = self.recipe().process_version;
         let changes = match self.recipe().process() {
             ProcessVersion::V1 => {
-                "weaker Blacks and Whites, no highlight recovery, softer demosaic, global Highlights and Shadows"
+                "weaker Blacks and Whites, no highlight recovery, softer demosaic, global Highlights and Shadows, \
+                 single-scale noise reduction"
             }
-            ProcessVersion::V2 => "no highlight recovery, softer demosaic, global Highlights and Shadows",
+            ProcessVersion::V2 => {
+                "no highlight recovery, softer demosaic, global Highlights and Shadows, single-scale noise reduction"
+            }
             ProcessVersion::V3 => {
-                "softer demosaic with more color fringes at 1:1, global Highlights and Shadows"
+                "softer demosaic with more color fringes at 1:1, global Highlights and Shadows, \
+                 single-scale noise reduction"
             }
-            ProcessVersion::V4 => "global Highlights and Shadows, which flatten bright midtones and textures",
-            ProcessVersion::V5 => return String::new(),
+            ProcessVersion::V4 => {
+                "global Highlights and Shadows, which flatten bright midtones and textures, \
+                 single-scale noise reduction"
+            }
+            ProcessVersion::V5 => "single-scale noise reduction, which leaves color blotches at high ISO",
+            ProcessVersion::V6 => return String::new(),
         };
         format!("This photo uses process version {v}: {changes}.")
     }

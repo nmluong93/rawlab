@@ -151,6 +151,7 @@ impl Pipelines {
                 clarity: guide_texture(device, "placeholder clarity guide", (1, 1), CLARITY_GUIDE_FORMAT),
                 texture: guide_texture(device, "placeholder texture guide", (1, 1), TEXTURE_GUIDE_FORMAT),
                 tone: guide_texture(device, "placeholder tone guide", (1, 1), TEXTURE_GUIDE_FORMAT),
+                chroma: guide_texture(device, "placeholder chroma guide", (1, 1), CLARITY_GUIDE_FORMAT),
             },
             previews_in_flight: Default::default(),
         }

@@ -130,8 +130,10 @@ crates/
      run in that pass, sampling neighbours of the base texture (a cached full-size
      intermediate would cost about 190 MB at 24 MP). Spatial steps read small guide images built
      once per photo on first use (`local.rs`, `guides.rs`): Gaussian-blurred log luminance for
-     Texture, Clarity and Dehaze, and an edge-aware (bilateral) one, the tone guide, for
-     Highlights and Shadows from process version 5. Those move each pixel by the gain the old
+     Texture, Clarity and Dehaze, an edge-aware (bilateral) one, the tone guide, for
+     Highlights and Shadows from process version 5, and blurred chroma, the chroma guide, for
+     two-scale color noise reduction from process version 6
+     (`DevelopParams::needs_guides`). Those move each pixel by the gain the old
      bells give its local brightness, so detail is kept and strong edges get no halo; versions
      1 to 4 keep the global bells in the tone function.
   3. Preview renders at window size. Full resolution only for 1:1 zoom (visible tiles) and export.
@@ -209,7 +211,7 @@ Follow these in every change. A PR that breaks one says why in its description.
   new code path; the old path stays. `DevelopParams::resolve` branches on it, and
   `DevelopParams::process` carries it to the stage modules and (as `tone_b.w`) to the develop
   shader, which branch on it where the math differs (today: `develop/tone.rs`,
-  `develop/highlights.rs` and `develop/local_tone.rs`). The demosaic is chosen per photo upload instead
+  `develop/highlights.rs`, `develop/local_tone.rs` and `develop/detail.rs`). The demosaic is chosen per photo upload instead
   (`Demosaic::for_process`, passed to `Engine::load`). An old recipe moves to the current
   version only when the user asks (`EditorState::update_process_version`).
 - **Single mapping table:** a slider maps to its recipe field in one place

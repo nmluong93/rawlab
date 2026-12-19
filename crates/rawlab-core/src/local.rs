@@ -41,6 +41,10 @@ const TONE_SIGMA_MAX: f32 = 21.0;
 /// Tone guide range sigma, in stops: neighbours this much brighter or darker count far less,
 /// so the blur stops at edges.
 pub const TONE_RANGE: f32 = 1.0;
+/// Chroma guide blur radius in chroma-guide pixels. With the chroma guide's blocks (twice the
+/// texture guide's), it reaches about 10 px of a 24 MP photo: the size of color blotches at
+/// high ISO, which the 5x5 color noise reduction is too small to even out.
+const CHROMA_SIGMA: f32 = 2.5;
 
 /// A guide image: `channels` floats per pixel, row by row.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +82,15 @@ pub fn tone_sigma(w: u32, h: u32) -> f32 {
 
 pub fn texture_sigma() -> f32 {
     TEXTURE_SIGMA
+}
+
+pub fn chroma_sigma() -> f32 {
+    CHROMA_SIGMA
+}
+
+/// Block size of the chroma guide of a `w` x `h` image.
+pub fn chroma_block(w: u32, h: u32) -> u32 {
+    guide_blocks(w, h).1 * 2
 }
 
 /// Normalized Gaussian weights for offsets 0..=radius (radius = ceil(3 sigma)).
@@ -124,6 +137,42 @@ pub fn extract(cam: &[[f32; 3]], w: u32, h: u32, block: u32, wb: [f32; 3], with_
         width: gw,
         height: gh,
         channels,
+        data,
+    }
+}
+
+/// Average `block` x `block` tiles of camera RGB into chroma: red and blue over the guide
+/// luminance ([`GUIDE_LUMA`]), which color noise reduction compares pixels with (green follows
+/// from the two). Rounded to half-float precision like [`extract`].
+pub fn extract_chroma(cam: &[[f32; 3]], w: u32, h: u32, block: u32) -> Guide {
+    let (gw, gh) = guide_size(w, h, block);
+    let mut data = vec![0.0; (gw * gh) as usize * 2];
+    data.par_chunks_mut(gw as usize * 2)
+        .enumerate()
+        .for_each(|(gy, row)| {
+            for gx in 0..gw {
+                let mut sum = [0.0f32; 3];
+                let mut n = 0.0f32;
+                for y in (gy as u32 * block)..((gy as u32 + 1) * block).min(h) {
+                    for x in (gx * block)..((gx + 1) * block).min(w) {
+                        let p = cam[(y * w + x) as usize];
+                        for c in 0..3 {
+                            sum[c] += p[c];
+                        }
+                        n += 1.0;
+                    }
+                }
+                let avg = sum.map(|s| s / n);
+                let lum =
+                    (avg[0] * GUIDE_LUMA[0] + avg[1] * GUIDE_LUMA[1] + avg[2] * GUIDE_LUMA[2]).max(LOG_FLOOR);
+                row[gx as usize * 2] = round_to_f16(avg[0] / lum);
+                row[gx as usize * 2 + 1] = round_to_f16(avg[2] / lum);
+            }
+        });
+    Guide {
+        width: gw,
+        height: gh,
+        channels: 2,
         data,
     }
 }
@@ -209,6 +258,8 @@ pub struct LocalGuides {
     pub clarity: Guide,
     pub texture: Guide,
     pub tone: Guide,
+    /// Blurred chroma for two-scale color noise reduction (process version 6).
+    pub chroma: Guide,
 }
 
 /// All guides for a demosaiced image, as the GPU builds them.
@@ -230,10 +281,12 @@ pub fn build_guides(cam: &[[f32; 3]], w: u32, h: u32, as_shot_wb: [f32; 3]) -> L
     let mut texture = extract(cam, w, h, tb, as_shot_wb, false);
     texture.data.iter_mut().for_each(|v| *v = round_to_f16(*v));
     let texture = blur(&texture, texture_sigma());
+    let chroma = blur(&extract_chroma(cam, w, h, chroma_block(w, h)), chroma_sigma());
     LocalGuides {
         clarity,
         texture,
         tone,
+        chroma,
     }
 }
 
@@ -266,6 +319,8 @@ pub struct LocalSample {
     pub texture_base: f32,
     /// Edge-aware smoothed log2 luminance: the local brightness for Highlights and Shadows.
     pub tone_base: f32,
+    /// Blurred chroma (red and blue over the guide luminance) for color noise reduction.
+    pub chroma: [f32; 2],
 }
 
 pub fn sample_guides(g: &LocalGuides, u: f32, v: f32) -> LocalSample {
@@ -274,6 +329,7 @@ pub fn sample_guides(g: &LocalGuides, u: f32, v: f32) -> LocalSample {
         haze: sample(&g.clarity, u, v, 1),
         texture_base: sample(&g.texture, u, v, 0),
         tone_base: sample(&g.tone, u, v, 0),
+        chroma: [sample(&g.chroma, u, v, 0), sample(&g.chroma, u, v, 1)],
     }
 }
 
