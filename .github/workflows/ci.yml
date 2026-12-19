@@ -60,9 +60,21 @@ jobs:
       - name: Exit crash diagnosis (Linux)
         if: runner.os == 'Linux'
         run: |
-          for i in 1 2 3 4 5 6; do
-            code=0; cargo test -q -p rawlab-app --bin rawlab > /tmp/out.txt 2>&1 || code=$?
-            echo "run $i exit $code"; grep -E "test result|signal|SIGSEGV" /tmp/out.txt || true
+          sudo apt-get install -y gdb > /dev/null
+          ulimit -c unlimited
+          sudo sysctl -w kernel.core_pattern=/tmp/core.%p
+          bin=$(cargo test -p rawlab-app --bin rawlab --no-run --message-format=json 2>/dev/null | jq -r 'select(.executable != null and .target.kind[0] == "bin") | .executable')
+          for i in 1 2 3 4 5 6 7 8; do
+            code=0; "$bin" > /tmp/out.txt 2>&1 || code=$?
+            echo "run $i exit $code"
+            if [ "$code" != 0 ]; then
+              tail -n 25 /tmp/out.txt
+              core=$(ls /tmp/core.* 2>/dev/null | head -1)
+              if [ -n "$core" ]; then
+                gdb -q -batch -ex "bt 40" -ex "info threads" "$bin" "$core" 2>&1 | grep -v "^\[New LWP" | head -150
+                rm -f /tmp/core.*
+              fi
+            fi
           done
       # Starts the real app in a real window, draws a few frames and quits. Catches a window,
       # GPU or startup failure that the headless UI tests cannot see. macOS only: it is the
