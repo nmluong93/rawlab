@@ -123,6 +123,7 @@ mod tests {
                 flag: Flag::Unflagged,
                 label: ColorLabel::None,
                 keywords: Vec::new(),
+                collections: Vec::new(),
             })
             .collect();
         let mut l = LibraryState::default();

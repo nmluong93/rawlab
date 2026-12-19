@@ -76,6 +76,7 @@ mod tests {
                 flag: Flag::Unflagged,
                 label: rawlab_core::ColorLabel::None,
                 keywords: Vec::new(),
+                collections: Vec::new(),
             })
             .collect()
     }

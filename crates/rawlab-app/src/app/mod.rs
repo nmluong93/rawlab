@@ -11,6 +11,8 @@
 //! - `history`: the History and Snapshots panel, and storing the history.
 //! - `keys`: keyboard shortcuts.
 //! - `library`: the catalog: import, the grid, opening and removing photos.
+//! - `loupe`: the Library loupe and switching to it with E.
+//! - `collections`: the Collections panel stored in the catalog.
 //! - `masks`: the Masks tool on the photo (gradients, brush, outlines).
 //! - `marks`: star ratings and pick / reject flags.
 //! - `lightroom_catalog`: Import Lightroom catalog, on a worker.
@@ -26,6 +28,7 @@
 
 mod auto;
 mod card_import;
+mod collections;
 mod compare;
 mod crop;
 mod develop;
@@ -36,6 +39,7 @@ mod keys;
 mod library;
 mod library_folder;
 mod lightroom_catalog;
+mod loupe;
 mod marks;
 mod masks;
 mod profiles;

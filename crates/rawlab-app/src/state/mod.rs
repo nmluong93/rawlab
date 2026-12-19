@@ -1,8 +1,10 @@
 //! Editor state and UI logic that does not draw anything, so it can be unit tested.
 //!
 //! - `auto`: Auto requests, running them and applying the result.
+//! - `autosave`: when the open photo's edits are saved to the catalog.
 //! - `card_import`: the import window: source, ticked photos, copy or add, destination.
 //! - `settings_copy`: Copy / Paste, Sync and preset dialogs.
+//! - `collections`: the Library's collections: which one shows, counts, names being typed.
 //! - `keywords`: adding and removing keywords in the Library, and the filter's list.
 //! - `preset_import`: Import Lightroom presets: names and the status line.
 //! - `lightroom_catalog`: Import Lightroom catalog: the status line.
@@ -35,8 +37,10 @@
 //! - `profile_menu`: the camera Profile menu and the missing-profile note.
 
 mod auto;
+mod autosave;
 mod batch_export;
 mod card_import;
+mod collections;
 mod compare;
 mod crop_edit;
 mod curve_edit;
@@ -69,8 +73,10 @@ mod view;
 mod white_balance;
 
 pub use auto::{AutoResult, AutoTarget, run_auto};
+pub use autosave::{AUTOSAVE_RETRY, Autosave, UI_CATALOG_BUSY_WAIT};
 pub use batch_export::{BatchProgress, ExportSource, naming_example, plan_targets};
 pub use card_import::{Destination, ImportDialog, ImportMode, copy_fraction, copy_status};
+pub use collections::{CollectionAction, CollectionDraft, collection_status};
 pub use compare::{COMPARE_CACHE_CAPACITY, COMPARE_RENDER_SIDE, Compare};
 pub use crop_edit::{
     Aspect, CropDrag, CropTool, Handle, apply_aspect, canvas_recipe, hit_handle, set_angle, thirds,
@@ -90,10 +96,7 @@ pub use history::snapshot_name;
 pub use keywords::{KeywordEdit, KeywordInput};
 pub use launch::{LaunchArgs, smoke_test_done};
 pub use lens::{lens_summary, picker_maker};
-pub use library::{
-    AUTOSAVE_RETRY, Autosave, GRID_CELL, LibraryState, Module, UI_CATALOG_BUSY_WAIT, grid_columns,
-    import_status,
-};
+pub use library::{GRID_CELL, LibraryState, Module, grid_columns, import_status};
 pub use library_filter::{FlagFilter, LibraryFilter, Mark, count_label, stars};
 pub use lightroom_catalog::catalog_import_status;
 pub use loupe::{Loupe, advance_target};

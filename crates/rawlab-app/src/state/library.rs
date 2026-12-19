@@ -1,13 +1,14 @@
-//! Library logic: which module is showing, the photo list and selection, where the catalog
-//! lives, grid layout, when edits are saved, and import messages.
+//! Library logic: which module is showing, the photo list and selection, the collection
+//! shown, grid layout, and import messages.
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use rawlab_core::catalog::ImportReport;
+use rawlab_core::catalog::{Collection, CollectionId};
 use rawlab_core::{CatalogPhoto, PhotoId};
 
+use super::collections::{CollectionDraft, collection_counts, set_membership};
 use super::keywords::{KeywordEdit, keyword_counts};
 use super::library_filter::{LibraryFilter, Mark};
 
@@ -35,6 +36,12 @@ pub struct LibraryState {
     selection: Vec<PhotoId>,
     /// Every keyword in the catalog with its photo count, kept with `all`.
     keywords: Vec<(String, usize)>,
+    /// Every collection with its photo count, kept with `all`.
+    collections: Vec<(Collection, usize)>,
+    /// The collection the grid shows (`None`: every photo); the filter applies within it.
+    source: Option<CollectionId>,
+    /// Collection names being typed; kept here so a new library starts without them.
+    collection_draft: CollectionDraft,
 }
 
 impl LibraryState {
@@ -45,6 +52,7 @@ impl LibraryState {
         self.missing = photos.iter().filter(|p| !exists(&p.path)).map(|p| p.id).collect();
         self.keywords = keyword_counts(&photos);
         self.all = photos;
+        self.recount_collections();
         if self.selected.is_some_and(|id| self.photo(id).is_none()) {
             self.selected = None;
         }
@@ -103,6 +111,77 @@ impl LibraryState {
         &self.keywords
     }
 
+    /// Replace the collection list (read from the catalog). When the collection shown is gone,
+    /// the grid shows every photo again.
+    pub fn set_collections(&mut self, list: Vec<Collection>) {
+        self.collections = collection_counts(list, &self.all);
+        self.collection_draft.keep_known(&self.collections);
+        if self.source.is_some_and(|id| self.collection(id).is_none()) {
+            self.set_source(None);
+        }
+    }
+
+    /// The collections with the names being typed, for the Collections panel.
+    pub fn collections_and_draft(&mut self) -> (&[(Collection, usize)], &mut CollectionDraft) {
+        (&self.collections, &mut self.collection_draft)
+    }
+
+    pub fn collection_draft_mut(&mut self) -> &mut CollectionDraft {
+        &mut self.collection_draft
+    }
+
+    /// Every collection with how many photos it holds, sorted by name.
+    #[cfg(test)]
+    pub fn collections(&self) -> &[(Collection, usize)] {
+        &self.collections
+    }
+
+    pub fn collection(&self, id: CollectionId) -> Option<&Collection> {
+        self.collections.iter().map(|(c, _)| c).find(|c| c.id == id)
+    }
+
+    /// The collection the grid shows; `None` for every photo.
+    pub fn source(&self) -> Option<CollectionId> {
+        self.source
+    }
+
+    /// Show a collection (`None`: every photo); unknown ids show every photo.
+    pub fn set_source(&mut self, id: Option<CollectionId>) {
+        let id = id.filter(|&id| self.collection(id).is_some());
+        if id != self.source {
+            self.source = id;
+            self.refilter();
+        }
+    }
+
+    /// Put photos in a collection or take them out (after the catalog stored it), then show
+    /// the grid again: a photo taken out of the collection shown leaves it.
+    pub fn set_in_collection(&mut self, id: CollectionId, ids: &[PhotoId], member: bool) {
+        set_membership(&mut self.all, id, ids, member);
+        self.recount_collections();
+        self.refilter();
+    }
+
+    /// A deleted collection: no photo lists it any more.
+    pub fn forget_collection(&mut self, id: CollectionId) {
+        let ids: Vec<PhotoId> = self.all.iter().map(|p| p.id).collect();
+        self.set_in_collection(id, &ids, false);
+    }
+
+    fn recount_collections(&mut self) {
+        let list = self.collections.drain(..).map(|(c, _)| c).collect();
+        self.collections = collection_counts(list, &self.all);
+    }
+
+    /// How many photos a mark applies to (see [`Self::mark_targets`]), without a copy.
+    pub fn target_count(&self) -> usize {
+        if self.selection.is_empty() {
+            usize::from(self.selected.is_some())
+        } else {
+            self.selection.len()
+        }
+    }
+
     /// The photos a mark applies to: the selection, or the active photo alone.
     pub fn mark_targets(&self) -> Vec<PhotoId> {
         if self.selection.is_empty() {
@@ -119,6 +198,7 @@ impl LibraryState {
         self.photos = self
             .all
             .iter()
+            .filter(|p| self.source.is_none_or(|c| p.collections.contains(&c)))
             .filter(|p| self.filter.matches(p))
             .cloned()
             .collect();
@@ -245,81 +325,6 @@ pub fn grid_columns(width: f32, cell_width: f32) -> usize {
         return 1;
     }
     ((width / cell_width).floor() as usize).max(1)
-}
-
-/// How long after the last change the recipe is saved: long enough that a slider drag is
-/// saved once, at its end, short enough that a crash loses almost nothing.
-pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
-
-/// How long to wait before retrying a save that failed (for example while an import holds the
-/// catalog's write lock).
-pub const AUTOSAVE_RETRY: Duration = Duration::from_secs(5);
-
-/// How long the UI's catalog connection waits for a busy catalog (an import writing) before a
-/// save gives up and retries later, so the window never freezes on a save.
-pub const UI_CATALOG_BUSY_WAIT: Duration = Duration::from_millis(50);
-
-/// Tracks the open photo's recipe revision against the one last saved to the catalog.
-#[derive(Debug, Clone, Copy)]
-pub struct Autosave {
-    saved: u64,
-    seen: u64,
-    changed_at: Instant,
-    /// After a failed save, no retry before this time.
-    retry_at: Option<Instant>,
-}
-
-impl Autosave {
-    /// For a photo just opened at `revision` (already in the catalog).
-    pub fn new(revision: u64, now: Instant) -> Self {
-        Self {
-            saved: revision,
-            seen: revision,
-            changed_at: now,
-            retry_at: None,
-        }
-    }
-
-    /// Note the editor's current revision; a new one restarts the delay.
-    pub fn observe(&mut self, revision: u64, now: Instant) {
-        if revision != self.seen {
-            self.seen = revision;
-            self.changed_at = now;
-        }
-    }
-
-    /// True when there are edits not saved yet.
-    pub fn dirty(&self) -> bool {
-        self.seen != self.saved
-    }
-
-    /// Time left until a save is due: `Some(ZERO)` means save now, `None` that nothing is
-    /// waiting.
-    pub fn due_in(&self, now: Instant) -> Option<Duration> {
-        let wait = |until: Instant| until.saturating_duration_since(now);
-        self.dirty().then(|| {
-            let settle = wait(self.changed_at + AUTOSAVE_DELAY);
-            self.retry_at.map_or(settle, |r| settle.max(wait(r)))
-        })
-    }
-
-    /// The revision last observed (what a save now would store).
-    pub fn revision(&self) -> u64 {
-        self.seen
-    }
-
-    pub fn mark_saved(&mut self, revision: u64) {
-        self.saved = revision;
-        self.retry_at = None;
-    }
-
-    /// A save failed: the edits stay unsaved and the next try waits [`AUTOSAVE_RETRY`]. Returns
-    /// true for the first failure in a row, so the error is reported once, not every retry.
-    pub fn mark_failed(&mut self, now: Instant) -> bool {
-        let first = self.retry_at.is_none();
-        self.retry_at = Some(now + AUTOSAVE_RETRY);
-        first
-    }
 }
 
 /// Status line after an import.

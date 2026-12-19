@@ -79,6 +79,19 @@ pub(super) const MIGRATIONS: &[&str] = &[
     BEGIN
         DELETE FROM keywords WHERE id = OLD.keyword_id;
     END;",
+    // 7 -> 8: collections, sets of photos the user gathers by hand. `key` folds the name like
+    // a keyword's, so two collections cannot differ only in case.
+    "CREATE TABLE collections (
+        id            INTEGER PRIMARY KEY,
+        name          TEXT NOT NULL,
+        key           TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE collection_photos (
+        collection_id INTEGER NOT NULL REFERENCES collections (id) ON DELETE CASCADE,
+        photo_id      INTEGER NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
+        PRIMARY KEY (collection_id, photo_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX collection_photos_photo ON collection_photos (photo_id);",
 ];
 
 /// The schema version this build writes.
