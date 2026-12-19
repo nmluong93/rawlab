@@ -20,12 +20,14 @@
 //! - `launch`: command-line arguments and the smoke test.
 //! - `library`: the module shown, the photo list and selection, catalog location, autosave.
 //! - `library_filter`: star / flag marks and the Library filter.
+//! - `library_sort`: the Library grid's sort order (several fields).
 //! - `compare`: the Library compare view: which two photos it shows, its keys.
 //! - `loupe`: the Library loupe: which photo it opens, auto-advance after a mark.
 //! - `mask_edit`: the Masks tool (gradients, brush, mask sliders).
 //! - `mask_refine`: a mask's Amount and its Luminance or Color range.
 //! - `spot_edit`: the Spot Removal tool (placing, moving and sizing spots).
 //! - `settings`: this computer's settings and which library to open at launch.
+//! - `grid`: the Library grid's cell size and columns.
 //! - `gate`: what to show while no library is open.
 //! - `pending_saves`: edits handed to save workers that have not reported yet.
 //! - `prefetch`: photos decoded ahead of time (the neighbours of the photo in Develop).
@@ -49,6 +51,7 @@ mod editor;
 mod export_dialog;
 mod files;
 mod gate;
+mod grid;
 mod histogram;
 mod history;
 mod keywords;
@@ -56,6 +59,7 @@ mod launch;
 mod lens;
 mod library;
 mod library_filter;
+mod library_sort;
 mod lightroom_catalog;
 mod loupe;
 mod mask_edit;
@@ -77,6 +81,7 @@ mod white_balance;
 pub use auto::{AutoResult, AutoTarget, run_auto};
 pub use autosave::{AUTOSAVE_RETRY, Autosave, UI_CATALOG_BUSY_WAIT};
 pub use batch_export::{BatchProgress, ExportSource, naming_example, plan_targets};
+pub use card_import::import_status;
 pub use card_import::{Destination, ImportDialog, ImportMode, copy_fraction, copy_status};
 pub use collections::{CollectionAction, CollectionDraft, collection_status};
 pub use compare::{COMPARE_CACHE_CAPACITY, COMPARE_RENDER_SIDE, Compare};
@@ -93,13 +98,15 @@ pub use export_dialog::{
 };
 pub use files::open_dialog_extensions;
 pub use gate::{Gate, gate_text, taken_over_status};
+pub use grid::{GRID_CELL, grid_columns};
 pub use histogram::{HistogramKey, HistogramRequests};
 pub use history::snapshot_name;
 pub use keywords::{KeywordEdit, KeywordInput};
 pub use launch::{LaunchArgs, smoke_test_done};
 pub use lens::{lens_summary, picker_maker};
-pub use library::{GRID_CELL, LibraryState, Module, grid_columns, import_status};
+pub use library::{LibraryState, Module};
 pub use library_filter::{FlagFilter, LibraryFilter, Mark, count_label, stars};
+pub use library_sort::{LibrarySort, MAX_SORT_KEYS, SortField, SortKey};
 pub use lightroom_catalog::catalog_import_status;
 pub use loupe::{Loupe, advance_target};
 pub use mask_edit::{

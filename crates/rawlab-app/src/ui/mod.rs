@@ -39,7 +39,7 @@ pub use histogram::histogram_view;
 pub use history_panel::{HistoryAction, history_panel};
 pub use import_dialog::{ImportAction, import_window};
 pub use library::{GridOutput, InfoAction, LibraryAction, confirm_remove, library_grid, photo_info};
-pub use library_filter::filter_bar;
+pub use library_filter::{filter_bar, sort_bar};
 pub use library_gate::{LibraryChoice, library_gate, library_menu};
 pub use loupe::{loupe_bar, loupe_keys};
 pub use settings_dialogs::{DialogResult, PresetAction, presets_section, settings_dialog};

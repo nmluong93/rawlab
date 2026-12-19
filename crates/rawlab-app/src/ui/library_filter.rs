@@ -1,8 +1,9 @@
-//! The Library filter bar and the rating / flag / color label controls of the info panel.
+//! The Library filter and sort bars, and the rating / flag / color label controls of the
+//! info panel.
 
 use rawlab_core::{ColorLabel, Flag, MAX_RATING};
 
-use crate::state::{FlagFilter, LibraryFilter, Mark};
+use crate::state::{FlagFilter, LibraryFilter, LibrarySort, MAX_SORT_KEYS, Mark, SortField, SortKey};
 
 /// The filter bar above the grid. Returns the new filter when the user changed it.
 /// `keywords` lists the catalog's keywords (with photo counts) for the keyword filter.
@@ -70,6 +71,58 @@ pub fn filter_bar(
         }
     });
     (f != *current).then_some(f)
+}
+
+/// The sort bar under the filter bar: the first field, then up to two more. Returns the new
+/// order when the user changed it.
+pub fn sort_bar(ui: &mut egui::Ui, current: &LibrarySort) -> Option<LibrarySort> {
+    let mut keys: Vec<Option<SortKey>> = current.keys.iter().copied().map(Some).collect();
+    keys.resize(MAX_SORT_KEYS, None);
+    ui.horizontal(|ui| {
+        for (i, key) in keys.iter_mut().enumerate() {
+            // A later key is offered only once the one before it is set.
+            if i > 0 && key.is_none() && current.keys.len() < i {
+                break;
+            }
+            let n = i + 1;
+            ui.label(if i == 0 { "Sort by" } else { "then" });
+            let none = if i == 0 { None } else { Some("None") };
+            let text = key.map_or("None", |k| k.field.label());
+            let _ = egui::ComboBox::from_id_salt(("sort-field", i))
+                .selected_text(text)
+                .show_ui(ui, |ui| {
+                    if let Some(none) = none {
+                        ui.selectable_value(key, None, none);
+                    }
+                    for f in SortField::ALL {
+                        let descending = key.is_some_and(|k| k.descending);
+                        let selected = key.is_some_and(|k| k.field == f);
+                        if ui.selectable_label(selected, f.label()).clicked() {
+                            *key = Some(SortKey::new(f, descending));
+                        }
+                    }
+                })
+                .response
+                .accessible_name(format!("Sort field {n}"));
+            if let Some(k) = key {
+                let direction = |d: bool| if d { "descending" } else { "ascending" };
+                let _ = egui::ComboBox::from_id_salt(("sort-direction", i))
+                    .selected_text(direction(k.descending))
+                    .show_ui(ui, |ui| {
+                        for d in [false, true] {
+                            ui.selectable_value(&mut k.descending, d, direction(d));
+                        }
+                    })
+                    .response
+                    .accessible_name(format!("Sort direction {n}"));
+            }
+        }
+    });
+    let new = LibrarySort {
+        keys: keys.into_iter().flatten().collect(),
+    }
+    .cleaned();
+    (new != *current).then_some(new)
 }
 
 fn label_filter_text(label: Option<ColorLabel>) -> &'static str {

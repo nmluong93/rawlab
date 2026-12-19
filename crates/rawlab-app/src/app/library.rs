@@ -11,12 +11,13 @@ use crate::jobs::{Job, OpenRequest};
 use crate::state::{Module, import_status, open_dialog_extensions};
 use crate::ui::{
     GridOutput, InfoAction, LibraryAction, collections_panel, confirm_remove, filmstrip, filter_bar,
-    library_grid, photo_info,
+    library_grid, photo_info, sort_bar,
 };
 
 impl RawlabApp {
     pub(super) fn refresh_library(&mut self) {
         let Some(catalog) = &self.catalog else { return };
+        self.library.set_sort(self.settings.library_sort.clone());
         match catalog.photos() {
             Ok(photos) => self.library.set_photos(photos, Path::exists),
             Err(e) => self.status = format!("Could not read the catalog: {e}"),
@@ -236,13 +237,20 @@ impl RawlabApp {
                 self.collection_action(action);
             }
             self.smart_editor_window(ui.ctx());
-            let changed = egui::Panel::top("library filter")
+            let (changed, sorted) = egui::Panel::top("library filter")
                 .show(ui, |ui| {
-                    filter_bar(ui, self.library.filter(), self.library.keywords())
+                    let f = filter_bar(ui, self.library.filter(), self.library.keywords());
+                    (f, sort_bar(ui, self.library.sort()))
                 })
                 .inner;
             if let Some(f) = changed {
                 self.library.set_filter(f);
+            }
+            if let Some(sort) = sorted {
+                self.library.set_sort(sort.clone());
+                // The order is this computer's habit, kept for every library.
+                self.settings.library_sort = sort;
+                self.save_settings();
             }
         }
         let mut output = None;

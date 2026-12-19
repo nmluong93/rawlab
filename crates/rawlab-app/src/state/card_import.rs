@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rawlab_core::catalog::{CardPhoto, CopyReport};
+use rawlab_core::catalog::{CardPhoto, CopyReport, ImportReport};
 
 /// Copy photos into the library, or add them where they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,6 +202,27 @@ pub fn copy_status(report: &CopyReport, library: &Path) -> String {
         parts.push(match report.failed.len() {
             1 => format!("1 failed: {name}: {why}"),
             k => format!("{k} failed (first: {name}: {why})"),
+        });
+    }
+    parts.join(" · ")
+}
+
+/// Status line after an import.
+pub fn import_status(report: &ImportReport) -> String {
+    let existing = report.photos.len() - report.added;
+    let mut parts = vec![format!(
+        "Imported {} photo{}",
+        report.added,
+        if report.added == 1 { "" } else { "s" }
+    )];
+    if existing > 0 {
+        parts.push(format!("{existing} already in the catalog"));
+    }
+    if let Some((path, why)) = report.failed.first() {
+        let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        parts.push(match report.failed.len() {
+            1 => format!("could not import {name}: {why}"),
+            n => format!("{n} could not be imported (first: {name}: {why})"),
         });
     }
     parts.join(" · ")

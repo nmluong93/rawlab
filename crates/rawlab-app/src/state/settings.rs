@@ -1,5 +1,5 @@
-//! Settings that belong to this computer, not to a library: which library was open last and
-//! the recent ones. Kept in the user's settings folder, never inside the app bundle (an update
+//! Settings that belong to this computer, not to a library: which library was open last,
+//! the recent ones, and how the grid is sorted. Kept in the user's settings folder, never inside the app bundle (an update
 //! replaces it) and never inside a library (another computer has other settings).
 
 use std::ffi::OsString;
@@ -23,6 +23,8 @@ pub struct Settings {
     /// The folder copies went to last time, if the user picked one instead of the library's
     /// dated folders.
     pub copy_to: Option<PathBuf>,
+    /// The Library grid's order.
+    pub library_sort: super::LibrarySort,
 }
 
 impl Settings {
