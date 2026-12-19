@@ -20,6 +20,7 @@ use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
 use super::local_tone::apply_local_tone;
 use super::masks::apply_masks;
+use super::output::OutputSpace;
 use super::params::DevelopParams;
 use super::profile::{apply_base_curve, apply_profile_look, apply_profile_table};
 use super::tone::{TONE_GAMMA, tone};
@@ -42,6 +43,18 @@ pub fn develop_pixel_local(cam: [f32; 3], ls: LocalSample, p: &DevelopParams) ->
 /// ranges look at the pixel as it reaches them. The gain scales like exposure, after the white balance
 /// clip, so clipped highlights stay neutral.
 fn develop_pixel_with_gain(
+    cam: [f32; 3],
+    ls: LocalSample,
+    gain: f32,
+    disp: Option<[f32; 2]>,
+    p: &DevelopParams,
+) -> [f32; 3] {
+    develop_linear(cam, ls, gain, disp, p).map(|c| c.clamp(0.0, 1.0))
+}
+
+/// [`develop_pixel_with_gain`] before the clamp: linear sRGB that may lie outside 0..1, for
+/// the output stage to clamp in its own space.
+fn develop_linear(
     cam: [f32; 3],
     ls: LocalSample,
     gain: f32,
@@ -91,7 +104,7 @@ fn develop_pixel_with_gain(
     if p.grade.on {
         out = apply_grade(out, &p.grade);
     }
-    out.map(|c| c.clamp(0.0, 1.0))
+    out
 }
 
 /// White balance (with the process version's handling of clipped highlights, so they stay
@@ -128,7 +141,16 @@ pub fn render_cpu(frame: &RawFrame, recipe: &EditRecipe) -> Rgb8Image {
 /// [`render_cpu`] of the part of the picture `view.window` covers, at full resolution (one
 /// output pixel per cropped-picture pixel), with the preview's clipping overlay when asked.
 pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions) -> Rgb8Image {
-    let p = DevelopParams::resolve(frame, recipe);
+    render_cpu_params(frame, DevelopParams::resolve(frame, recipe), view)
+}
+
+/// [`render_cpu`] into an export color space `space`.
+pub fn render_cpu_in(frame: &RawFrame, recipe: &EditRecipe, space: OutputSpace) -> Rgb8Image {
+    let p = DevelopParams::resolve(frame, recipe).in_space(space);
+    render_cpu_params(frame, p, &ViewOptions::default())
+}
+
+fn render_cpu_params(frame: &RawFrame, p: DevelopParams, view: &ViewOptions) -> Rgb8Image {
     let cam = demosaic(frame, Demosaic::for_process(p.process));
     let guides = p
         .needs_guides()
@@ -236,15 +258,14 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
                     .as_ref()
                     .map(|g| local::sample_guides(g, guide_uv[0], guide_uv[1]))
                     .unwrap_or_default();
-                let mut out = develop_pixel_with_gain(px, ls, gain, Some(d), &p);
-                if p.effects.on() {
-                    out = apply_effects(out, d, &p.effects).map(|c| c.clamp(0.0, 1.0));
-                }
+                let lin = develop_linear(px, ls, gain, Some(d), &p);
+                let effects = |v: [f32; 3]| apply_effects(v, d, &p.effects);
+                let mut out = p.output.finish(lin, p.effects.on().then_some(&effects as _));
                 if view.show_clipping {
                     out = clip_overlay(out);
                 }
                 for c in 0..3 {
-                    row[i + c] = (color::srgb_encode(out[c]) * 255.0 + 0.5) as u8;
+                    row[i + c] = (p.output.encode(out[c]) * 255.0 + 0.5) as u8;
                 }
             }
         });

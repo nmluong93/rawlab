@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{ExportError, Resize, is_raw_path};
+use super::{ExportError, OutputSpace, Resize, is_raw_path};
 
 /// JPEG export settings, laid out like Lightroom's export dialog.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -18,6 +18,8 @@ pub struct JpegSettings {
     pub dont_enlarge: bool,
     /// Resolution stored in the file, in pixels per inch (Lightroom default 240).
     pub ppi: u16,
+    /// The color space the pixels are written in; its ICC profile is embedded.
+    pub color_space: OutputSpace,
 }
 
 impl Default for JpegSettings {
@@ -28,6 +30,7 @@ impl Default for JpegSettings {
             resize: Resize::None,
             dont_enlarge: true,
             ppi: 240,
+            color_space: OutputSpace::Srgb,
         }
     }
 }

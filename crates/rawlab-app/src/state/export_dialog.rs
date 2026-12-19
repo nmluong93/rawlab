@@ -1,7 +1,7 @@
 //! Export dialog logic: the "Resize to fit" menu, the summary and status lines, and when an
 //! export may start.
 
-use rawlab_core::export::{JpegSettings, Resize, export_size, output_size};
+use rawlab_core::export::{JpegSettings, OutputSpace, Resize, export_size, output_size};
 
 /// The choices in the export dialog's "Resize to fit" menu, in Lightroom's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +88,19 @@ pub fn export_summary(settings: &JpegSettings, full_size: (u32, u32)) -> String 
     } else {
         ""
     };
-    format!("{w} x {h} px, quality {}{limit}{too_large}", settings.quality)
+    let space = space_note(settings);
+    format!(
+        "{w} x {h} px, quality {}{space}{limit}{too_large}",
+        settings.quality
+    )
+}
+
+/// ", Display P3" for a color space other than sRGB, which most files use.
+fn space_note(settings: &JpegSettings) -> String {
+    match settings.color_space {
+        OutputSpace::Srgb => String::new(),
+        other => format!(", {}", other.label()),
+    }
 }
 
 /// One line for the export dialog when several photos (sizes differ) are exported.
@@ -106,7 +118,11 @@ pub fn batch_summary(settings: &JpegSettings, count: usize) -> String {
         .limit_kb
         .map(|kb| format!(", at most {kb} KB"))
         .unwrap_or_default();
-    format!("{count} photos, {size}, quality {}{limit}", settings.quality)
+    let space = space_note(settings);
+    format!(
+        "{count} photos, {size}, quality {}{space}{limit}",
+        settings.quality
+    )
 }
 
 /// Whether the export settings window stays open after Export was pressed. It closes only
@@ -141,5 +157,14 @@ mod tests {
         );
         s.resize = Resize::Percentage(50.0);
         assert_eq!(batch_summary(&s, 2), "2 photos, 50%, quality 80, at most 900 KB");
+        s.color_space = OutputSpace::AdobeRgb;
+        assert_eq!(
+            batch_summary(&s, 2),
+            "2 photos, 50%, quality 80, Adobe RGB (1998), at most 900 KB"
+        );
+        assert_eq!(
+            export_summary(&s, (6000, 4000)),
+            "3000 x 2000 px, quality 80, Adobe RGB (1998), at most 900 KB"
+        );
     }
 }

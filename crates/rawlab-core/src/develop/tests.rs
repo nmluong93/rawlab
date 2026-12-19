@@ -666,3 +666,26 @@ fn spot_heal_removes_a_dot_and_matches_the_surroundings() {
     // Far from the spot nothing changes.
     assert_eq!(pixel_at(&healed, 5, 5), pixel_at(&before, 5, 5));
 }
+
+#[test]
+fn srgb_export_renders_bit_for_bit_like_before_color_spaces() {
+    let f = gradient_frame(48, 32);
+    let r = EditRecipe {
+        exposure: 1.5,
+        effects: crate::recipe::Effects {
+            vignette_amount: -60.0,
+            vignette_highlights: 40.0,
+            grain_amount: 30.0,
+            ..Default::default()
+        },
+        ..EditRecipe::default()
+    };
+    assert_eq!(
+        render_cpu_in(&f, &r, OutputSpace::Srgb).pixels,
+        render_cpu(&f, &r).pixels
+    );
+    assert_ne!(
+        render_cpu_in(&f, &r, OutputSpace::AdobeRgb).pixels,
+        render_cpu(&f, &r).pixels
+    );
+}

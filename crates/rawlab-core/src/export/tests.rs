@@ -300,6 +300,7 @@ fn settings_roundtrip_as_json() {
         resize: Resize::LongEdge(2048),
         dont_enlarge: false,
         ppi: 300,
+        color_space: OutputSpace::AdobeRgb,
     };
     let json = serde_json::to_string(&s).unwrap();
     assert_eq!(serde_json::from_str::<JpegSettings>(&json).unwrap(), s);
@@ -367,7 +368,12 @@ fn read_exif(block: &[u8]) -> [Ifd; 2] {
 
 #[test]
 fn exif_carries_camera_exposure_and_capture_time() {
-    let [ifd0, exif] = read_exif(&exif_block(&sony(), &MetadataOptions::default(), (6000, 4000)));
+    let [ifd0, exif] = read_exif(&exif_block(
+        &sony(),
+        &MetadataOptions::default(),
+        (6000, 4000),
+        OutputSpace::Srgb,
+    ));
     assert_eq!(ascii(&ifd0[&0x010F]), "SONY");
     assert_eq!(ascii(&ifd0[&0x0110]), "ILCE-7M2");
     assert_eq!(ifd0[&0x0112].2, 1u16.to_le_bytes(), "pixels are upright");
@@ -401,12 +407,17 @@ fn typed_creator_and_copyright_replace_the_cameras() {
         copyright: "© 2026 Luong".into(),
         ..Default::default()
     };
-    let [ifd0, _] = read_exif(&exif_block(&sony(), &options, (10, 10)));
+    let [ifd0, _] = read_exif(&exif_block(&sony(), &options, (10, 10), OutputSpace::Srgb));
     assert_eq!(ascii(&ifd0[&0x013B]), "Luong");
     assert_eq!(ascii(&ifd0[&0x8298]), "© 2026 Luong");
     // Nothing typed and nothing from the camera: no field at all.
     let bare = PhotoMetadata::default();
-    let [ifd0, _] = read_exif(&exif_block(&bare, &MetadataOptions::default(), (10, 10)));
+    let [ifd0, _] = read_exif(&exif_block(
+        &bare,
+        &MetadataOptions::default(),
+        (10, 10),
+        OutputSpace::Srgb,
+    ));
     assert!(!ifd0.contains_key(&0x013B) && !ifd0.contains_key(&0x8298));
     assert!(!ifd0.contains_key(&0x010F), "blank make is left out");
 }
@@ -419,7 +430,7 @@ fn include_choice_leaves_out_camera_info_or_everything_but_copyright() {
             include,
             ..Default::default()
         };
-        let [ifd0, exif] = read_exif(&exif_block(&sony(), &options, (10, 10)));
+        let [ifd0, exif] = read_exif(&exif_block(&sony(), &options, (10, 10), OutputSpace::Srgb));
         ifd0.contains_key(&tag) || exif.contains_key(&tag)
     };
     for tag in camera_tags {
@@ -444,7 +455,7 @@ fn very_long_text_is_cut_to_fit_a_jpeg_segment() {
         creator: "x".repeat(100_000),
         ..Default::default()
     };
-    let block = exif_block(&sony(), &options, (10, 10));
+    let block = exif_block(&sony(), &options, (10, 10), OutputSpace::Srgb);
     assert!(block.len() < 65_000);
     let [ifd0, _] = read_exif(&block);
     assert!(
@@ -455,7 +466,7 @@ fn very_long_text_is_cut_to_fit_a_jpeg_segment() {
 
 #[test]
 fn srgb_profile_is_a_valid_icc_v2_matrix_profile() {
-    let p = srgb_profile();
+    let p = icc_profile(OutputSpace::Srgb);
     let u32_at = |i: usize| u32::from_be_bytes(p[i..i + 4].try_into().unwrap());
     assert_eq!(u32_at(0) as usize, p.len());
     assert_eq!(&p[12..24], b"mntrRGB XYZ ");
@@ -512,16 +523,19 @@ fn srgb_profile_is_a_valid_icc_v2_matrix_profile() {
 #[test]
 fn exported_jpeg_carries_the_profile_and_metadata() {
     use image::ImageDecoder;
-    let exif = exif_block(&sony(), &MetadataOptions::default(), (16, 8));
+    let exif = exif_block(&sony(), &MetadataOptions::default(), (16, 8), OutputSpace::Srgb);
     let embedded = Embedded {
-        icc: Some(srgb_profile()),
+        icc: Some(icc_profile(OutputSpace::Srgb)),
         exif: Some(&exif),
     };
     let s = JpegSettings::default();
     let (bytes, _) =
         encode_with_settings(16, 8, &[90u8; 16 * 8 * 3], PixelLayout::Rgb8, &s, embedded).unwrap();
     let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes)).unwrap();
-    assert_eq!(decoder.icc_profile().unwrap().as_deref(), Some(srgb_profile()));
+    assert_eq!(
+        decoder.icc_profile().unwrap().as_deref(),
+        Some(icc_profile(OutputSpace::Srgb))
+    );
     assert_eq!(decoder.exif_metadata().unwrap().as_deref(), Some(exif.as_slice()));
     // Embedding does not change the size limit search: a limit counts the whole file.
     let limited = JpegSettings {
@@ -547,4 +561,71 @@ fn metadata_options_roundtrip_and_default_when_missing() {
         serde_json::from_str::<MetadataOptions>("{}").unwrap(),
         MetadataOptions::default()
     );
+}
+
+#[test]
+fn wide_space_profiles_carry_their_primaries_and_curve() {
+    let tag = |p: &[u8], sig: &[u8; 4]| -> (usize, usize) {
+        let count = u32::from_be_bytes(p[128..132].try_into().unwrap()) as usize;
+        (0..count)
+            .map(|i| 132 + i * 12)
+            .find(|&at| &p[at..at + 4] == sig)
+            .map(|at| {
+                let n = |i: usize| u32::from_be_bytes(p[i..i + 4].try_into().unwrap()) as usize;
+                (n(at + 4), n(at + 8))
+            })
+            .unwrap()
+    };
+    let xyz = |p: &[u8], sig: &[u8; 4]| -> [f64; 3] {
+        let at = tag(p, sig).0;
+        [0, 1, 2].map(|i| {
+            i32::from_be_bytes(p[at + 8 + i * 4..at + 12 + i * 4].try_into().unwrap()) as f64 / 65536.0
+        })
+    };
+    let adobe = icc_profile(OutputSpace::AdobeRgb);
+    let p3 = icc_profile(OutputSpace::DisplayP3);
+    for p in [adobe, p3] {
+        assert_eq!(u32::from_be_bytes(p[0..4].try_into().unwrap()) as usize, p.len());
+        for (i, w) in [0.9642, 1.0, 0.8249].into_iter().enumerate() {
+            let s = xyz(p, b"rXYZ")[i] + xyz(p, b"gXYZ")[i] + xyz(p, b"bXYZ")[i];
+            assert!((s - w).abs() < 2e-3);
+        }
+    }
+    // Adobe RGB (D50-adapted) green is about (0.2052, 0.6257, 0.0609); P3 red (0.5151, 0.2412, -0.0011).
+    let g = xyz(adobe, b"gXYZ");
+    assert!(
+        (g[0] - 0.2052).abs() < 2e-3 && (g[1] - 0.6257).abs() < 2e-3,
+        "{g:?}"
+    );
+    let r = xyz(p3, b"rXYZ");
+    assert!(
+        (r[0] - 0.5151).abs() < 2e-3 && (r[1] - 0.2412).abs() < 2e-3,
+        "{r:?}"
+    );
+    // Adobe RGB's curve is one power, 563/256.
+    let (at, len) = tag(adobe, b"rTRC");
+    assert_eq!(len, 14);
+    assert_eq!(&adobe[at + 8..at + 14], &[0, 0, 0, 1, 0x02, 0x33]);
+    // Display P3 uses the sRGB curve.
+    assert_eq!(tag(p3, b"rTRC").1, 12 + 2 * 1024);
+    assert_ne!(icc_profile(OutputSpace::Srgb), p3);
+}
+
+#[test]
+fn exif_marks_a_wide_space_as_uncalibrated() {
+    let block = exif_block(
+        &sony(),
+        &MetadataOptions::default(),
+        (4, 4),
+        OutputSpace::DisplayP3,
+    );
+    let [_, exif] = read_exif(&block);
+    assert_eq!(exif[&0xA001].2, 0xFFFFu16.to_le_bytes());
+}
+
+#[test]
+fn settings_saved_before_color_spaces_load_as_srgb() {
+    let s: JpegSettings = serde_json::from_str(r#"{"quality":80,"ppi":300}"#).unwrap();
+    assert_eq!(s.color_space, OutputSpace::Srgb);
+    assert_eq!(s.quality, 80);
 }

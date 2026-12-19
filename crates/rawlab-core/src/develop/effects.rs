@@ -1,4 +1,5 @@
-//! Effects: post-crop vignetting and grain, the last steps on display-referred linear sRGB.
+//! Effects: post-crop vignetting and grain, the last steps on display-referred linear output
+//! RGB (sRGB, or an export's wider space).
 //! Both are placed by the pixel's position in the cropped picture, so they follow the crop.
 
 use crate::recipe::{Crop, Effects};
@@ -11,9 +12,10 @@ const GRAIN_CELL_MIN: f32 = 1.0;
 const GRAIN_CELL_RANGE: f32 = 3.0;
 /// Grain amount 100 changes brightness by up to this many stops.
 const GRAIN_STOPS: f32 = 0.5;
-/// Luma (linear sRGB) above which Highlights starts sparing bright areas from a dark vignette.
+/// Luma above which Highlights starts sparing bright areas from a dark vignette.
 const VIGNETTE_HIGHLIGHT_START: f32 = 0.5;
-const SRGB_LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+/// Luminance weights of linear sRGB, the default output.
+pub(crate) const SRGB_LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
 /// Effects resolved for one photo and crop.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,6 +31,9 @@ pub struct EffectsParams {
     pub grain: [f32; 4],
     /// Full-resolution size of the cropped picture, so grain is sized in output pixels.
     pub output_size: [f32; 2],
+    /// Luminance weights of the output space, for Highlights (`SRGB_LUMA` unless an export
+    /// renders in a wider space).
+    pub luma: [f32; 3],
 }
 
 impl EffectsParams {
@@ -56,6 +61,7 @@ impl EffectsParams {
                 0.0,
             ],
             output_size: [w as f32, h as f32],
+            luma: SRGB_LUMA,
         }
     }
 
@@ -92,7 +98,7 @@ pub fn apply_vignette(rgb: [f32; 3], c: [f32; 2], e: &EffectsParams) -> [f32; 3]
     let d = vignette_distance(2.0 * c[0] - 1.0, 2.0 * c[1] - 1.0, roundness, e.vignette_b[1]);
     let t = smoothstep(inner, inner + width, d);
     if amount < 0.0 {
-        let luma = rgb[0] * SRGB_LUMA[0] + rgb[1] * SRGB_LUMA[1] + rgb[2] * SRGB_LUMA[2];
+        let luma = rgb[0] * e.luma[0] + rgb[1] * e.luma[1] + rgb[2] * e.luma[2];
         let spare = 1.0 - e.vignette_b[0] * smoothstep(VIGNETTE_HIGHLIGHT_START, 1.0, luma);
         rgb.map(|v| v * (1.0 + amount * t * spare))
     } else {

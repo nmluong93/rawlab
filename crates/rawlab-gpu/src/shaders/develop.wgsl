@@ -65,7 +65,10 @@ struct DevelopParams {
     // Calibration's shadows tint (Oklab a, b), unused x2
     grade: array<vec4<f32>, 6>,
     // Effects (effects.wgsl): post-crop vignetting and grain
-    effects: array<vec4<f32>, 6>,
+    effects: array<vec4<f32>, 7>,
+    // Output color space: linear sRGB to output rows; [0].w encoding power (0: sRGB curve),
+    // [1].w wide space (1: the matrix runs)
+    output: array<vec4<f32>, 3>,
 };
 
 @group(0) @binding(0) var base: texture_2d<f32>;
@@ -853,12 +856,27 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     if (P.grade[4].z > 0.5) {
         lin = apply_grade(lin);
     }
-    var out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
+    // The output stage, as rawlab_core::develop::OutputParams::finish.
+    var out: vec3<f32>;
+    if (P.output[1].w > 0.5) {
+        out = clamp(mat_mul(P.output, lin), vec3<f32>(0.0), vec3<f32>(1.0));
+    } else {
+        out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
     if (P.effects[1].z > 0.5 || P.effects[1].w > 0.5) {
         out = clamp(apply_effects(out, disp), vec3<f32>(0.0), vec3<f32>(1.0));
     }
     if (P.view.x > 0.5) {
         out = clip_overlay(out);
     }
-    return vec4<f32>(srgb_encode(out.x), srgb_encode(out.y), srgb_encode(out.z), 1.0);
+    return vec4<f32>(output_encode(out.x), output_encode(out.y), output_encode(out.z), 1.0);
+}
+
+// The output space's transfer curve. Must match rawlab_core::develop::OutputParams::encode.
+fn output_encode(x: f32) -> f32 {
+    let g = P.output[0].w;
+    if (g > 0.0) {
+        return pow(clamp(x, 0.0, 1.0), 1.0 / g);
+    }
+    return srgb_encode(x);
 }

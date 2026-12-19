@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::decode::{PhotoMetadata, Ratio};
+use crate::develop::OutputSpace;
 
 /// Which metadata an export keeps, as in Lightroom's Metadata section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -50,9 +51,14 @@ pub struct MetadataOptions {
 const MAX_TEXT: usize = 4096;
 
 /// The EXIF block (a little-endian TIFF structure, without the "Exif" header) for a file of
-/// `size` pixels developed from `photo`. The pixels are already upright, so the orientation is
-/// always "normal".
-pub fn exif_block(photo: &PhotoMetadata, options: &MetadataOptions, size: (u32, u32)) -> Vec<u8> {
+/// `size` pixels in `space` developed from `photo`. The pixels are already upright, so the
+/// orientation is always "normal".
+pub fn exif_block(
+    photo: &PhotoMetadata,
+    options: &MetadataOptions,
+    size: (u32, u32),
+    space: OutputSpace,
+) -> Vec<u8> {
     let camera = options.include == MetadataInclude::All;
     let dated = options.include != MetadataInclude::CopyrightOnly;
     let pick = |typed: &str, camera_value: &Option<String>| {
@@ -108,8 +114,10 @@ pub fn exif_block(photo: &PhotoMetadata, options: &MetadataOptions, size: (u32, 
                 .map(|r| (0x920A, Value::Rational(r.num, r.den))),
         );
     }
-    // Color space 1 is sRGB, the space the pixels are encoded in.
-    exif.push((0xA001, Value::Short(1)));
+    // Color space 1 is sRGB; any other space is "uncalibrated" (0xFFFF), and the embedded ICC
+    // profile says which.
+    let color_space = if space == OutputSpace::Srgb { 1 } else { 0xFFFF };
+    exif.push((0xA001, Value::Short(color_space)));
     exif.push((0xA002, Value::Long(size.0)));
     exif.push((0xA003, Value::Long(size.1)));
     if camera {
