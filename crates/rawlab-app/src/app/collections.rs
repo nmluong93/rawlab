@@ -32,6 +32,7 @@ impl RawlabApp {
                 .unwrap_or_default()
         };
         // The collection's name and id, and the photos that went in or out.
+        let mut added_count = None;
         let done = match &action {
             CollectionAction::Show(_) => unreachable!("handled above"),
             CollectionAction::Create { name, with_selection } => {
@@ -44,9 +45,10 @@ impl RawlabApp {
             CollectionAction::Delete(id) => catalog
                 .delete_collection(*id)
                 .map(|()| (name_of(*id), *id, Vec::new())),
-            CollectionAction::AddSelected(id) => catalog
-                .add_to_collection(*id, &targets)
-                .map(|()| (name_of(*id), *id, targets)),
+            CollectionAction::AddSelected(id) => catalog.add_to_collection(*id, &targets).map(|added| {
+                added_count = Some(added);
+                (name_of(*id), *id, targets)
+            }),
             CollectionAction::RemoveSelected(id) => catalog
                 .remove_from_collection(*id, &targets)
                 .map(|()| (name_of(*id), *id, targets)),
@@ -61,13 +63,13 @@ impl RawlabApp {
         };
         match &action {
             CollectionAction::Create { .. } => {
-                self.collection_draft.creating = None;
+                self.library.collection_draft_mut().creating = None;
                 self.refresh_collections();
                 self.library.set_in_collection(id, &ids, true);
                 self.library.set_source(Some(id));
             }
             CollectionAction::Rename(..) => {
-                self.collection_draft.renaming = None;
+                self.library.collection_draft_mut().renaming = None;
                 self.refresh_collections();
             }
             CollectionAction::Delete(_) => {
@@ -78,6 +80,7 @@ impl RawlabApp {
             CollectionAction::RemoveSelected(_) => self.library.set_in_collection(id, &ids, false),
             CollectionAction::Show(_) => {}
         }
-        self.status = collection_status(&action, &name, ids.len());
+        // Photos already in the collection are not counted as added.
+        self.status = collection_status(&action, &name, added_count.unwrap_or(ids.len()));
     }
 }

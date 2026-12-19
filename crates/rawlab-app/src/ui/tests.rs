@@ -895,3 +895,83 @@ fn collections_are_shown_created_and_renamed_in_the_panel() {
         Some(&CollectionAction::Rename(alps.id, "Alps 2024".into()))
     );
 }
+
+#[test]
+fn a_collection_menu_adds_removes_and_deletes_after_asking() {
+    use rawlab_core::catalog::{Collection, CollectionId};
+
+    use crate::state::{CollectionAction, CollectionDraft};
+    struct Panel {
+        list: Vec<(Collection, usize)>,
+        selected: usize,
+        draft: CollectionDraft,
+        actions: Vec<CollectionAction>,
+    }
+    let alps = Collection {
+        id: CollectionId(3),
+        name: "Alps".into(),
+    };
+    let id = alps.id;
+    let mut h = Harness::builder().with_size([300.0, 500.0]).build_ui_state(
+        |ui, s: &mut Panel| {
+            if let Some(a) =
+                super::collections_panel(ui, &s.list, Some(CollectionId(3)), 10, s.selected, &mut s.draft)
+            {
+                s.actions.push(a);
+            }
+        },
+        Panel {
+            list: vec![(alps, 4)],
+            selected: 2,
+            draft: CollectionDraft::default(),
+            actions: Vec::new(),
+        },
+    );
+    h.run();
+    for (item, want) in [
+        ("Add 2 selected photos", CollectionAction::AddSelected(id)),
+        ("Remove 2 selected photos", CollectionAction::RemoveSelected(id)),
+    ] {
+        h.get_by_label("Alps (4)").click_secondary();
+        h.run();
+        h.get_by_label(item).click();
+        h.run();
+        assert_eq!(h.state().actions.last(), Some(&want), "{item}");
+    }
+    h.get_by_label("Remove from collection").click();
+    h.run();
+    assert_eq!(
+        h.state().actions.last(),
+        Some(&CollectionAction::RemoveSelected(id))
+    );
+
+    h.get_by_label("Alps (4)").click_secondary();
+    h.run();
+    h.get_by_label("Delete...").click();
+    h.run();
+    let before = h.state().actions.len();
+    assert_eq!(h.state().draft.deleting, Some(id), "it asks first");
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(
+        (h.state().actions.len(), h.state().draft.deleting),
+        (before, None)
+    );
+    h.state_mut().draft.start_delete(id);
+    h.run();
+    h.get_by_label("Delete").click();
+    h.run();
+    assert_eq!(h.state().actions.last(), Some(&CollectionAction::Delete(id)));
+
+    // Nothing selected: the selection controls are off.
+    h.state_mut().selected = 0;
+    h.run();
+    let before = h.state().actions.len();
+    h.get_by_label("Remove from collection").click();
+    h.run();
+    h.get_by_label("Alps (4)").click_secondary();
+    h.run();
+    h.get_by_label("Add 0 selected photos").click();
+    h.run();
+    assert_eq!(h.state().actions.len(), before);
+}

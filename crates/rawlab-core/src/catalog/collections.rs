@@ -31,7 +31,7 @@ pub(super) fn split_collections(joined: Option<String>) -> Vec<CollectionId> {
 
 /// `raw` cleaned as a name (like a keyword: no control characters, trimmed, cut short).
 fn clean_name(raw: &str) -> Result<String, CatalogError> {
-    clean_keyword(raw).ok_or(CatalogError::EmptyName)
+    clean_keyword(raw).ok_or(CatalogError::EmptyCollectionName)
 }
 
 /// A unique-key clash on `name` becomes [`CatalogError::CollectionExists`].
@@ -99,8 +99,8 @@ impl Catalog {
     }
 
     /// Put the photos `ids` in a collection (those already in it, or no longer in the
-    /// catalog, are skipped), in one transaction.
-    pub fn add_to_collection(&mut self, id: CollectionId, ids: &[PhotoId]) -> Result<(), CatalogError> {
+    /// catalog, are skipped), in one transaction. Returns how many went in.
+    pub fn add_to_collection(&mut self, id: CollectionId, ids: &[PhotoId]) -> Result<usize, CatalogError> {
         let tx = self.conn.savepoint()?;
         let exists: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM collections WHERE id = ?1)",
@@ -110,9 +110,9 @@ impl Catalog {
         if !exists {
             return Err(CatalogError::CollectionNotFound);
         }
-        link(&tx, id, ids)?;
+        let added = link(&tx, id, ids)?;
         tx.commit()?;
-        Ok(())
+        Ok(added)
     }
 
     /// Take the photos `ids` out of a collection (they stay in the catalog).
@@ -131,20 +131,21 @@ impl Catalog {
 }
 
 /// Link photos to a collection that exists, skipping ones already in it or removed meanwhile
-/// (their foreign key fails).
-fn link(conn: &rusqlite::Connection, id: CollectionId, ids: &[PhotoId]) -> Result<(), CatalogError> {
+/// (their foreign key fails). Returns how many were linked.
+fn link(conn: &rusqlite::Connection, id: CollectionId, ids: &[PhotoId]) -> Result<usize, CatalogError> {
     let mut add = conn.prepare(
         "INSERT INTO collection_photos (collection_id, photo_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
     )?;
+    let mut added = 0;
     for p in ids {
         match add.execute(params![id.0, p.0]) {
-            Ok(_) => {}
+            Ok(n) => added += n,
             Err(rusqlite::Error::SqliteFailure(e, _))
                 if e.code == rusqlite::ErrorCode::ConstraintViolation => {}
             Err(e) => return Err(e.into()),
         }
     }
-    Ok(())
+    Ok(added)
 }
 
 #[cfg(test)]
@@ -179,7 +180,11 @@ mod tests {
         let a = c.create_collection("  Portfolio ", &ids[..2]).unwrap();
         assert_eq!(a.name, "Portfolio");
         let b = c.create_collection("Alps", &[ids[1], PhotoId(999)]).unwrap();
-        c.add_to_collection(a.id, &ids[1..]).unwrap();
+        assert_eq!(
+            c.add_to_collection(a.id, &ids[1..]).unwrap(),
+            1,
+            "one was in already"
+        );
         assert_eq!(members(&c), [vec![a.id], vec![a.id, b.id], vec![a.id]]);
         assert_eq!(c.collections().unwrap(), [b.clone(), a.clone()], "sorted by name");
         c.remove_from_collection(a.id, &ids[..2]).unwrap();
@@ -197,7 +202,7 @@ mod tests {
         ));
         assert!(matches!(
             c.create_collection(" \u{7} ", &[]),
-            Err(CatalogError::EmptyName)
+            Err(CatalogError::EmptyCollectionName)
         ));
         let b = c.create_collection("Beach", &[]).unwrap();
         assert!(matches!(

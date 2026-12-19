@@ -89,14 +89,14 @@ crates/
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; toolbar: toolbar and status bar;
                   develop: open photo, preview; view: zoom, Before/After; export: batch
-                  export queue; library: grid and loupe; compare: two photos side by side;
+                  export queue; library: grid; loupe: the loupe; collections: the Collections panel; compare: two photos side by side;
                   marks: ratings, flags, color labels, auto-advance; library_folder: open,
                   create, close a library, its lock; lightroom_catalog: Import Lightroom
                   catalog on a worker; profiles: the library's DCP camera
                   profiles; card_import: the import window and copy; settings: Copy/Paste,
                   Sync, presets; history; masks; spots: the Spot Removal tool; crop;
                   white_balance; histogram; thumbnails; save: autosave), jobs (background
-                  work), state/ (testable logic: slider, editor, auto, history, view,
+                  work), state/ (testable logic: slider, autosave, editor, auto, history, view,
                   crop_edit, mask_edit, mask_refine, spot_edit, curve_edit, export_dialog, batch_export,
                   files, library, library_filter, collections, loupe, compare, settings_copy, shortcuts,
                   white_balance, pending_saves, prefetch, preset_import, lightroom_catalog, keywords, thumb_cache, settings, gate,

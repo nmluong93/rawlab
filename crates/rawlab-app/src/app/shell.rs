@@ -15,8 +15,8 @@ use super::library_folder::{computer_name, unix_now};
 use super::view::PreviewKey;
 use crate::jobs::{Job, Jobs};
 use crate::state::{
-    CollectionDraft, CopiedSettings, Gate, GroupChoice, HistogramRequests, KeywordInput, LibraryState,
-    Module, Settings, SettingsDialog, THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open,
+    CopiedSettings, Gate, GroupChoice, HistogramRequests, KeywordInput, LibraryState, Module, Settings,
+    SettingsDialog, THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open,
 };
 use crate::ui::{
     LibraryChoice, PanelPhoto, PanelResponse, PanelState, develop_panel, filmstrip, histogram_view,
@@ -72,8 +72,6 @@ pub struct RawlabApp {
     pub(super) importing: Option<String>,
     /// The keywords being typed in the Library info panel.
     pub(super) keyword_input: KeywordInput,
-    /// The collection names being typed in the Library's Collections panel.
-    pub(super) collection_draft: CollectionDraft,
     /// An Auto request is running; further requests wait until it reports back.
     pub(super) auto_running: bool,
     pub(super) status: String,
@@ -170,7 +168,6 @@ impl RawlabApp {
             exporting: None,
             importing: None,
             keyword_input: KeywordInput::default(),
-            collection_draft: CollectionDraft::default(),
             auto_running: false,
             status: String::new(),
             export_options: ExportOptions::default(),

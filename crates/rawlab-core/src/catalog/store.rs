@@ -32,7 +32,7 @@ pub enum CatalogError {
     #[error("{0} is not a rawlab library (it has no rawlab-catalog.db)")]
     NotALibrary(String),
     #[error("a collection needs a name")]
-    EmptyName,
+    EmptyCollectionName,
     #[error("there is already a collection named \"{0}\"")]
     CollectionExists(String),
     #[error("that collection is no longer in the catalog")]

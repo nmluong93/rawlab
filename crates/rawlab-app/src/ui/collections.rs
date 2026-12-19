@@ -40,9 +40,37 @@ pub fn collections_panel(
     if let Some(a) = shown_collection_buttons(ui, list, shown, selected) {
         action = Some(a);
     }
+    if let Some(a) = confirm_delete(ui, list, draft) {
+        action = Some(a);
+    }
     if let Some(a) = name_editor(ui, selected, draft) {
         action = Some(a);
     }
+    action
+}
+
+/// The question before a collection is deleted (there is no undo for it).
+fn confirm_delete(
+    ui: &mut egui::Ui,
+    list: &[(Collection, usize)],
+    draft: &mut CollectionDraft,
+) -> Option<CollectionAction> {
+    let id = draft.deleting?;
+    let name = list
+        .iter()
+        .find(|(c, _)| c.id == id)
+        .map(|(c, _)| c.name.as_str())?;
+    ui.label(format!("Delete \"{name}\"? Its photos stay in the catalog."));
+    let mut action = None;
+    ui.horizontal(|ui| {
+        if ui.button("Delete").clicked() {
+            action = Some(CollectionAction::Delete(id));
+            draft.deleting = None;
+        }
+        if ui.button("Cancel").clicked() {
+            draft.deleting = None;
+        }
+    });
     action
 }
 
@@ -76,11 +104,12 @@ fn collection_menu(
         ui.close();
     }
     if ui
-        .button("Delete")
+        .button("Delete...")
         .on_hover_text("Delete the collection; its photos stay in the catalog")
         .clicked()
     {
-        return Some(CollectionAction::Delete(c.id));
+        draft.start_delete(c.id);
+        ui.close();
     }
     None
 }

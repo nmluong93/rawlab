@@ -8,7 +8,7 @@ use rawlab_core::catalog::ImportReport;
 use rawlab_core::catalog::{Collection, CollectionId};
 use rawlab_core::{CatalogPhoto, PhotoId};
 
-use super::collections::{collection_counts, set_membership};
+use super::collections::{CollectionDraft, collection_counts, set_membership};
 use super::keywords::{KeywordEdit, keyword_counts};
 use super::library_filter::{LibraryFilter, Mark};
 
@@ -40,6 +40,8 @@ pub struct LibraryState {
     collections: Vec<(Collection, usize)>,
     /// The collection the grid shows (`None`: every photo); the filter applies within it.
     source: Option<CollectionId>,
+    /// Collection names being typed; kept here so a new library starts without them.
+    collection_draft: CollectionDraft,
 }
 
 impl LibraryState {
@@ -113,12 +115,23 @@ impl LibraryState {
     /// the grid shows every photo again.
     pub fn set_collections(&mut self, list: Vec<Collection>) {
         self.collections = collection_counts(list, &self.all);
+        self.collection_draft.keep_known(&self.collections);
         if self.source.is_some_and(|id| self.collection(id).is_none()) {
             self.set_source(None);
         }
     }
 
+    /// The collections with the names being typed, for the Collections panel.
+    pub fn collections_and_draft(&mut self) -> (&[(Collection, usize)], &mut CollectionDraft) {
+        (&self.collections, &mut self.collection_draft)
+    }
+
+    pub fn collection_draft_mut(&mut self) -> &mut CollectionDraft {
+        &mut self.collection_draft
+    }
+
     /// Every collection with how many photos it holds, sorted by name.
+    #[cfg(test)]
     pub fn collections(&self) -> &[(Collection, usize)] {
         &self.collections
     }
@@ -158,6 +171,15 @@ impl LibraryState {
     fn recount_collections(&mut self) {
         let list = self.collections.drain(..).map(|(c, _)| c).collect();
         self.collections = collection_counts(list, &self.all);
+    }
+
+    /// How many photos a mark applies to (see [`Self::mark_targets`]), without a copy.
+    pub fn target_count(&self) -> usize {
+        if self.selection.is_empty() {
+            usize::from(self.selected.is_some())
+        } else {
+            self.selection.len()
+        }
     }
 
     /// The photos a mark applies to: the selection, or the active photo alone.

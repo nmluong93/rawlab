@@ -32,20 +32,40 @@ pub struct CollectionDraft {
     pub with_selection: bool,
     /// The collection being renamed, with the name typed so far.
     pub renaming: Option<(CollectionId, String)>,
+    /// The collection whose deletion waits for a yes.
+    pub deleting: Option<CollectionId>,
 }
 
 impl CollectionDraft {
     /// Start typing a new collection's name; it takes the selection when there is one.
     pub fn start_create(&mut self, selected: usize) {
-        self.renaming = None;
+        *self = Self::default();
         self.creating = Some(String::new());
         self.with_selection = selected > 0;
     }
 
     /// Start renaming `c`, beginning from its name.
     pub fn start_rename(&mut self, c: &Collection) {
-        self.creating = None;
+        *self = Self::default();
         self.renaming = Some((c.id, c.name.clone()));
+    }
+
+    /// Ask before deleting `id`.
+    pub fn start_delete(&mut self, id: CollectionId) {
+        *self = Self::default();
+        self.deleting = Some(id);
+    }
+
+    /// Drop a rename or delete of a collection not in `list` (deleted, or from another
+    /// library), so it can never reach a collection the user did not pick.
+    pub fn keep_known(&mut self, list: &[(Collection, usize)]) {
+        let known = |id: CollectionId| list.iter().any(|(c, _)| c.id == id);
+        if self.renaming.as_ref().is_some_and(|(id, _)| !known(*id)) {
+            self.renaming = None;
+        }
+        if self.deleting.is_some_and(|id| !known(id)) {
+            self.deleting = None;
+        }
     }
 }
 
@@ -153,6 +173,21 @@ mod tests {
         assert_eq!(d.renaming, Some((CollectionId(4), "Alps".into())));
         d.start_create(0);
         assert!(!d.with_selection && d.renaming.is_none());
+        d.start_delete(CollectionId(4));
+        assert_eq!((d.creating.as_ref(), d.deleting), (None, Some(CollectionId(4))));
+    }
+
+    #[test]
+    fn drafts_for_unknown_collections_are_dropped() {
+        let mut d = CollectionDraft::default();
+        d.start_rename(&collection(4, "Alps"));
+        d.keep_known(&[(collection(4, "Alps"), 0)]);
+        assert!(d.renaming.is_some());
+        d.keep_known(&[(collection(5, "Beach"), 0)]);
+        assert_eq!(d.renaming, None);
+        d.start_delete(CollectionId(4));
+        d.keep_known(&[]);
+        assert_eq!(d.deleting, None);
     }
 
     #[test]

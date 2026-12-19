@@ -204,7 +204,7 @@ impl RawlabApp {
     pub(super) fn library_module(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let selected = self.library.selected().and_then(|id| self.library.photo(id));
         let missing = selected.is_some_and(|p| self.library.is_missing(p.id));
-        let targets = self.library.mark_targets().len();
+        let targets = self.library.target_count();
         let info = egui::Panel::right("info")
             .resizable(true)
             .default_size(260.0)
@@ -221,19 +221,15 @@ impl RawlabApp {
             None => {}
         }
         if self.library.total() > 0 {
-            let selected = self.library.mark_targets().len();
+            let selected = self.library.target_count();
+            let shown = self.library.source();
+            let total = self.library.total();
             let collections = egui::Panel::left("collections")
                 .resizable(true)
                 .default_size(200.0)
                 .show(ui, |ui| {
-                    collections_panel(
-                        ui,
-                        self.library.collections(),
-                        self.library.source(),
-                        self.library.total(),
-                        selected,
-                        &mut self.collection_draft,
-                    )
+                    let (list, draft) = self.library.collections_and_draft();
+                    collections_panel(ui, list, shown, total, selected, draft)
                 })
                 .inner;
             if let Some(action) = collections {
