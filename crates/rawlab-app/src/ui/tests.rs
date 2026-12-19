@@ -827,6 +827,48 @@ fn the_keyword_filter_lists_the_catalog_keywords() {
 }
 
 #[test]
+fn the_sort_bar_sets_fields_and_directions_in_turn() {
+    use crate::state::{LibrarySort, SortField, SortKey};
+    let mut h = Harness::builder().with_size([900.0, 200.0]).build_ui_state(
+        |ui, s: &mut LibrarySort| {
+            if let Some(new) = super::sort_bar(ui, s) {
+                *s = new;
+            }
+        },
+        LibrarySort::default(),
+    );
+    h.run();
+    assert!(
+        h.query_by_label("Sort field 3").is_none(),
+        "one key, so one more is offered"
+    );
+    h.get_by_label("Sort field 1").click();
+    h.run();
+    h.get_by_label("Rating").click();
+    h.run();
+    h.get_by_label("Sort direction 1").click();
+    h.run();
+    h.get_by_label("descending").click();
+    h.run();
+    h.get_by_label("Sort field 2").click();
+    h.run();
+    h.get_by_label("Capture time").click();
+    h.run();
+    assert_eq!(
+        h.state().keys,
+        [
+            SortKey::new(SortField::Rating, true),
+            SortKey::new(SortField::CaptureTime, false)
+        ]
+    );
+    h.get_by_label("Sort field 2").click();
+    h.run();
+    h.get_by_label("None").click();
+    h.run();
+    assert_eq!(h.state().keys, [SortKey::new(SortField::Rating, true)]);
+}
+
+#[test]
 fn collections_are_shown_created_and_renamed_in_the_panel() {
     use rawlab_core::catalog::{Collection, CollectionId};
 

@@ -98,7 +98,7 @@ crates/
                   white_balance; histogram; thumbnails; save: autosave), jobs (background
                   work), state/ (testable logic: slider, autosave, editor, auto, history, view,
                   crop_edit, mask_edit, mask_refine, spot_edit, curve_edit, export_dialog, batch_export,
-                  files, library, library_filter, collections, smart_rules, loupe, compare, settings_copy, shortcuts,
+                  files, library, library_filter, library_sort, grid, collections, smart_rules, loupe, compare, settings_copy, shortcuts,
                   white_balance, pending_saves, prefetch, preset_import, lightroom_catalog, keywords, thumb_cache, settings, gate,
                   card_import),
                   ui/ (panels and widgets)

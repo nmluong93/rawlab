@@ -1435,6 +1435,33 @@ mod selection {
     }
 
     #[test]
+    fn the_grid_follows_its_sort_order_and_marks_move_photos() {
+        let mut l = library(3);
+        l.select(Some(PhotoId(2)));
+        l.set_sort(LibrarySort {
+            keys: vec![SortKey::new(SortField::Rating, true)],
+        });
+        l.set_mark(&[PhotoId(3)], Mark::Rating(5));
+        let order = |l: &LibraryState| l.photos().iter().map(|p| p.id.0).collect::<Vec<_>>();
+        assert_eq!(order(&l), [3, 1, 2], "the five-star photo moves to the front");
+        assert_eq!(l.selected(), Some(PhotoId(2)), "the selection stays");
+        assert_eq!(
+            l.neighbor(Some(PhotoId(3)), 1),
+            Some(PhotoId(1)),
+            "keys walk the new order"
+        );
+        l.set_sort(LibrarySort::default());
+        assert_eq!(order(&l), [1, 2, 3]);
+        // A refresh from the catalog keeps the order.
+        l.set_sort(LibrarySort {
+            keys: vec![SortKey::new(SortField::FileName, true)],
+        });
+        let again: Vec<_> = l.photos().to_vec();
+        l.set_photos(again, |_| true);
+        assert_eq!(order(&l), [3, 2, 1]);
+    }
+
+    #[test]
     fn an_unchanged_save_leaves_the_grid_alone() {
         let mut l = library(3);
         l.set_filter(LibraryFilter {
@@ -1565,10 +1592,18 @@ mod libraries {
     fn settings_survive_a_round_trip_and_bad_files_start_fresh() {
         let mut s = Settings::default();
         s.remember(&p("/Volumes/SSD/rawlab Library"), Some("abc".into()));
+        s.library_sort = LibrarySort {
+            keys: vec![SortKey::new(SortField::Rating, true)],
+        };
         assert_eq!(Settings::from_json(&s.to_json()), s);
         assert_eq!(Settings::from_json("not json"), Settings::default());
         // Settings written by a build with fewer fields still load.
         assert_eq!(Settings::from_json("{}"), Settings::default());
+        // A sort field from a newer build resets only the sort.
+        let newer = s.to_json().replace("\"rating\"", "\"faces\"");
+        let read = Settings::from_json(&newer);
+        assert_eq!(read.library_sort, LibrarySort::default());
+        assert_eq!(read.recent, s.recent);
     }
 
     #[test]

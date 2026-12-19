@@ -1,10 +1,9 @@
-//! Library logic: which module is showing, the photo list and selection, the collection
-//! shown, grid layout, and import messages.
+//! Library logic: which module is showing, the photo list, its order and selection, and the
+//! collection shown.
 
 use std::collections::HashSet;
 use std::path::Path;
 
-use rawlab_core::catalog::ImportReport;
 use rawlab_core::catalog::{Collection, CollectionId};
 use rawlab_core::{CatalogPhoto, PhotoId};
 
@@ -13,6 +12,7 @@ use super::collections::{
 };
 use super::keywords::{KeywordEdit, keyword_counts};
 use super::library_filter::{LibraryFilter, Mark};
+use super::library_sort::LibrarySort;
 
 /// The two modules, as in Lightroom: browse the catalog, or edit one photo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -44,6 +44,8 @@ pub struct LibraryState {
     source: Option<CollectionId>,
     /// Collection names being typed; kept here so a new library starts without them.
     collection_draft: CollectionDraft,
+    /// The grid's order; `all` is kept in it.
+    sort: LibrarySort,
 }
 
 impl LibraryState {
@@ -54,6 +56,7 @@ impl LibraryState {
         self.missing = photos.iter().filter(|p| !exists(&p.path)).map(|p| p.id).collect();
         self.keywords = keyword_counts(&photos);
         self.all = photos;
+        self.sort.sort(&mut self.all);
         self.recount_collections();
         if self.selected.is_some_and(|id| self.photo(id).is_none()) {
             self.selected = None;
@@ -76,6 +79,20 @@ impl LibraryState {
         self.all.iter().find(|p| p.id == id)
     }
 
+    pub fn sort(&self) -> &LibrarySort {
+        &self.sort
+    }
+
+    /// Order the grid another way; the selection stays.
+    pub fn set_sort(&mut self, sort: LibrarySort) {
+        let sort = sort.cleaned();
+        if sort != self.sort {
+            self.sort = sort;
+            self.sort.sort(&mut self.all);
+            self.refilter();
+        }
+    }
+
     pub fn filter(&self) -> &LibraryFilter {
         &self.filter
     }
@@ -94,6 +111,9 @@ impl LibraryState {
     pub fn set_mark(&mut self, ids: &[PhotoId], mark: Mark) {
         for p in self.all.iter_mut().filter(|p| ids.contains(&p.id)) {
             mark.apply(p);
+        }
+        if self.sort.follows_marks() {
+            self.sort.sort(&mut self.all);
         }
         recount(&mut self.collections, &self.all, is_smart);
         self.refilter();
@@ -347,36 +367,4 @@ impl LibraryState {
             p.has_thumbnail = true;
         }
     }
-}
-
-/// Grid cell size in points, thumbnail plus the file name below it.
-pub const GRID_CELL: (f32, f32) = (176.0, 196.0);
-
-/// How many grid columns fit in `width` points (at least one).
-pub fn grid_columns(width: f32, cell_width: f32) -> usize {
-    if !(width.is_finite() && cell_width > 0.0) {
-        return 1;
-    }
-    ((width / cell_width).floor() as usize).max(1)
-}
-
-/// Status line after an import.
-pub fn import_status(report: &ImportReport) -> String {
-    let existing = report.photos.len() - report.added;
-    let mut parts = vec![format!(
-        "Imported {} photo{}",
-        report.added,
-        if report.added == 1 { "" } else { "s" }
-    )];
-    if existing > 0 {
-        parts.push(format!("{existing} already in the catalog"));
-    }
-    if let Some((path, why)) = report.failed.first() {
-        let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-        parts.push(match report.failed.len() {
-            1 => format!("could not import {name}: {why}"),
-            n => format!("{n} could not be imported (first: {name}: {why})"),
-        });
-    }
-    parts.join(" · ")
 }
