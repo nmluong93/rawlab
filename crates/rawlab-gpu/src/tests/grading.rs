@@ -1,4 +1,4 @@
-//! GPU tests for Color Grading against the CPU reference pipeline.
+//! GPU tests for Color Grading and Calibration against the CPU reference pipeline.
 
 use rawlab_core::recipe::{ColorGrading, GradeWheel};
 use rawlab_core::synthetic::gradient_frame;
@@ -65,4 +65,35 @@ fn color_grading_tints_the_gpu_render() {
         blue(&px) > plain_blue,
         "a blue global wheel makes the render bluer"
     );
+}
+
+#[test]
+fn calibration_matches_cpu() {
+    let frame = gradient_frame(64, 48);
+    let r = EditRecipe {
+        calibration: rawlab_core::recipe::Calibration {
+            shadows_tint: 60.0,
+            red_hue: 70.0,
+            red_saturation: -40.0,
+            green_hue: -50.0,
+            green_saturation: 80.0,
+            blue_hue: 30.0,
+            blue_saturation: -100.0,
+        },
+        ..EditRecipe::default()
+    };
+    assert_matches_cpu(&frame, &r);
+    // The shadows tint together with grading wheels.
+    let r = EditRecipe {
+        calibration: rawlab_core::recipe::Calibration {
+            shadows_tint: -100.0,
+            ..Default::default()
+        },
+        color_grading: ColorGrading {
+            shadows: wheel(120.0, 50.0, 20.0),
+            ..ColorGrading::default()
+        },
+        ..EditRecipe::default()
+    };
+    assert_matches_cpu(&frame, &r);
 }

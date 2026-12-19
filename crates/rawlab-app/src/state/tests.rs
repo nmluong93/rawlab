@@ -1,7 +1,7 @@
 //! Unit tests for the editor state and UI logic.
 
 use super::files::preview_size;
-use super::slider::{CurveParam, LensParam};
+use super::slider::{CalibrationParam, CurveParam, LensParam};
 use super::*;
 use rawlab_core::export::{JpegSettings, Resize};
 use rawlab_core::history::MAX_HISTORY;
@@ -239,7 +239,7 @@ fn open_dialog_offers_decodable_formats_in_both_cases() {
 #[test]
 fn slider_lists_cover_every_control_once() {
     let all = Slider::every();
-    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 12 + 2 + 2 + 3 + 4 + 6);
+    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 12 + 2 + 7 + 2 + 3 + 4 + 6);
     for (i, a) in all.iter().enumerate() {
         assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
     }
@@ -325,6 +325,31 @@ fn color_grading_sliders_edit_their_wheel_and_reset() {
     assert!(s.recipe().color_grading.is_neutral());
     s.undo();
     assert_eq!(s.recipe().color_grading.highlights.hue, 45.0);
+}
+
+#[test]
+fn calibration_sliders_edit_the_panel_and_reset() {
+    let mut s = state();
+    s.set(Slider::Calibration(CalibrationParam::ShadowsTint), -12.0, true);
+    s.set(Slider::Calibration(CalibrationParam::GreenHue), 30.0, true);
+    s.set(Slider::Calibration(CalibrationParam::BlueSaturation), -40.0, true);
+    let c = s.recipe().calibration;
+    assert_eq!(
+        (c.shadows_tint, c.green_hue, c.blue_saturation),
+        (-12.0, 30.0, -40.0)
+    );
+    assert_eq!(c.red_hue, 0.0);
+    assert_eq!(
+        Slider::Calibration(CalibrationParam::GreenHue).history_label(),
+        "Calibration Green Primary Hue"
+    );
+    s.reset_calibration();
+    assert_eq!(
+        s.recipe().calibration,
+        rawlab_core::recipe::Calibration::default()
+    );
+    s.undo();
+    assert_eq!(s.recipe().calibration.green_hue, 30.0);
 }
 
 fn pts(v: &[(f32, f32)]) -> Vec<CurvePoint> {

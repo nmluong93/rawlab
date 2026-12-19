@@ -1,13 +1,14 @@
 //! The Develop panel's controls: which sliders exist, their labels, ranges and defaults, and
-//! which recipe field each one edits.
+//! which recipe field each one edits (`fields`, the single mapping table).
 
 mod channels;
 mod controls;
+mod fields;
 
 pub use channels::{CurveChannel, GradeRange, HslChannel};
 pub use controls::Slider;
 #[cfg(test)]
-pub(super) use controls::{CurveParam, DetailParam, LensParam};
+pub(super) use controls::{CalibrationParam, CurveParam, DetailParam, LensParam};
 
 /// True when a slider widget reporting `shown` only snapped `current` to its `step` or into
 /// its `range` while drawing, without the user moving it. egui's slider rounds a value that is

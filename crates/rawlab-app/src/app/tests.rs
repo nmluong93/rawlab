@@ -58,8 +58,13 @@ fn gpu_renderer() -> Option<WgpuTestRenderer> {
 fn app(catalog: &TempCatalog) -> Option<Harness<'static, RawlabApp>> {
     let renderer = gpu_renderer()?;
     let path = catalog.0.clone();
+    // An edit schedules an autosave half a second later (two steps at kittest's quarter-second
+    // step), and the save's job wakes the UI again from another thread whenever it finishes.
+    // kittest's default of 4 steps (1 s) is too tight for that chain and fails at random, so
+    // allow 3 s.
     let mut h = HarnessBuilder::default()
         .with_size([1200.0, 800.0])
+        .with_max_steps(12)
         .renderer(renderer)
         .build_eframe(move |cc| RawlabApp::with_library(cc, None, Some(path)).expect("app starts"));
     h.run();

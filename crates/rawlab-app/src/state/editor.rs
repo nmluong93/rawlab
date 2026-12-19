@@ -202,6 +202,13 @@ impl EditorState {
         self.apply(next, true);
     }
 
+    /// Reset the Calibration panel.
+    pub fn reset_calibration(&mut self) {
+        let mut next = self.recipe().clone();
+        next.calibration = EditRecipe::default().calibration;
+        self.apply(next, true);
+    }
+
     /// Enable Profile Corrections on or off.
     pub fn set_lens_profile(&mut self, on: bool) {
         let mut next = self.recipe().clone();
