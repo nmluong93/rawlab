@@ -6,6 +6,8 @@
 //! - `schema`: the table layout and its migrations.
 //! - `copy`: copy import from a card into the library's dated folders, verified.
 //! - `sources`: camera cards among the mounted drives.
+//! - `photo`: the photo row types and the query that reads them.
+//! - `collections`: collections, sets of photos gathered by hand.
 //! - `history`: each photo's edit history and snapshots.
 //! - `keywords`: keywords and the photos that carry them.
 //! - `marks`: star ratings, pick/reject flags and color labels.
@@ -15,6 +17,7 @@
 //! - `lock`: the lock file that keeps two computers from opening one library at once.
 //! - `thumbnail`: making, encoding and decoding the stored thumbnails.
 
+mod collections;
 mod copy;
 mod history;
 mod import;
@@ -23,11 +26,13 @@ mod library;
 mod lock;
 mod marks;
 mod paths;
+mod photo;
 mod schema;
 mod sources;
 mod store;
 mod thumbnail;
 
+pub use collections::{Collection, CollectionId};
 pub use copy::{
     CardPhoto, CopyProgress, CopyReport, CopyTarget, copy_photos, copy_verified, date_folder, day_of,
     free_name, scan_card,
@@ -45,8 +50,9 @@ pub use lock::{
     LOCK_REFRESH_SECS, LOCK_RETRY_SECS, LOCK_STALE_SECS, LibraryLock, LockError, LockOwner, LockRefresher,
 };
 pub use marks::{ColorLabel, Flag, MAX_RATING};
+pub use photo::{CatalogPhoto, NewPhoto, PhotoId};
 pub use sources::{CAMERA_FOLDER, card_volumes, is_card};
-pub use store::{Catalog, CatalogError, CatalogPhoto, NewPhoto, PhotoId};
+pub use store::{Catalog, CatalogError};
 pub use thumbnail::{
     THUMBNAIL_SIDE, Thumbnail, decode_thumbnail, encode_thumbnail, preview_thumbnail, thumbnail_size,
 };

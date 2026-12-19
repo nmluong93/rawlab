@@ -10,8 +10,8 @@ use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
 use crate::state::{Module, import_status, open_dialog_extensions};
 use crate::ui::{
-    GridOutput, InfoAction, LibraryAction, confirm_remove, filmstrip, filter_bar, library_grid, loupe_bar,
-    loupe_keys, photo_info,
+    GridOutput, InfoAction, LibraryAction, collections_panel, confirm_remove, filmstrip, filter_bar,
+    library_grid, photo_info,
 };
 
 impl RawlabApp {
@@ -21,6 +21,7 @@ impl RawlabApp {
             Ok(photos) => self.library.set_photos(photos, Path::exists),
             Err(e) => self.status = format!("Could not read the catalog: {e}"),
         }
+        self.refresh_collections();
     }
 
     /// Cmd+O: import one file and open it, as opening a file in Lightroom imports it.
@@ -149,7 +150,7 @@ impl RawlabApp {
 
     /// Decode a catalog photo with its saved edits; it opens in Develop, or in the loupe when
     /// the loupe asked for it.
-    fn load_photo(&mut self, id: PhotoId, ctx: &egui::Context) {
+    pub(super) fn load_photo(&mut self, id: PhotoId, ctx: &egui::Context) {
         let (Some(catalog), Some(photo)) = (&self.catalog, self.library.photo(id)) else {
             return;
         };
@@ -200,46 +201,6 @@ impl RawlabApp {
         self.close_compare();
     }
 
-    /// E: the loupe of the selected photo (or the photo open in Develop), or back to the grid
-    /// when the loupe is up.
-    pub(super) fn toggle_loupe(&mut self, ctx: &egui::Context) {
-        if self.module == Module::Library && self.loupe.open {
-            self.loupe.open = false;
-            return;
-        }
-        self.show_library(ctx);
-        self.loupe.open = self.library.selected().is_some();
-    }
-
-    /// The loupe: the selected photo large, opened like a Develop photo so its edits show,
-    /// it zooms to 1:1 and its neighbours are decoded ahead.
-    fn loupe_view(&mut self, ui: &mut egui::Ui) -> Option<LibraryAction> {
-        let selected = self.library.selected();
-        let open = self.photo.as_ref().and_then(|p| p.id);
-        if let Some(id) = self.loupe.photo_to_open(selected, open, self.opening_id) {
-            let ctx = ui.ctx().clone();
-            self.load_photo(id, &ctx);
-        }
-        let photo = selected.and_then(|id| self.library.photo(id)).cloned();
-        let mut action = loupe_bar(ui, &mut self.loupe, photo.as_ref());
-        ui.separator();
-        let keys = self.confirm_remove.is_none();
-        if keys && let Some(a) = loupe_keys(ui, &self.library) {
-            action = Some(a);
-        }
-        let showing = selected.is_some() && (selected == open || selected == self.opening_id);
-        if showing {
-            self.photo_view(ui);
-        } else {
-            let text = match selected {
-                None => "Select a photo to see it here.",
-                Some(_) => "This photo cannot be shown. The status bar says why.",
-            };
-            ui.centered_and_justified(|ui| ui.label(text));
-        }
-        action
-    }
-
     pub(super) fn library_module(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let selected = self.library.selected().and_then(|id| self.library.photo(id));
         let missing = selected.is_some_and(|p| self.library.is_missing(p.id));
@@ -260,6 +221,24 @@ impl RawlabApp {
             None => {}
         }
         if self.library.total() > 0 {
+            let selected = self.library.mark_targets().len();
+            let collections = egui::Panel::left("collections")
+                .resizable(true)
+                .default_size(200.0)
+                .show(ui, |ui| {
+                    collections_panel(
+                        ui,
+                        self.library.collections(),
+                        self.library.source(),
+                        self.library.total(),
+                        selected,
+                        &mut self.collection_draft,
+                    )
+                })
+                .inner;
+            if let Some(action) = collections {
+                self.collection_action(action);
+            }
             let changed = egui::Panel::top("library filter")
                 .show(ui, |ui| {
                     filter_bar(ui, self.library.filter(), self.library.keywords())
@@ -305,6 +284,9 @@ impl RawlabApp {
                 if self.library.photos().is_empty() {
                     let text = if self.library.total() == 0 {
                         "The catalog is empty. Import photos or a folder to start (Cmd+Shift+I)."
+                    } else if self.library.source().is_some() && !self.library.filter().is_active() {
+                        "This collection is empty. Select photos in All photographs, then \
+                         right-click the collection to add them."
                     } else {
                         "No photos match the filter."
                     };

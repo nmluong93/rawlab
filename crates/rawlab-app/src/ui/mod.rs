@@ -5,6 +5,7 @@
 //! label, clicks and drags them, and checks the recipe that comes out.
 
 mod calibration_panel;
+mod collections;
 mod compare;
 mod crop_panel;
 mod curve_editor;
@@ -28,6 +29,7 @@ mod slider_row;
 mod spots_panel;
 mod view_bar;
 
+pub use collections::collections_panel;
 pub use compare::{CompareAction, PaneImage, compare_bar, compare_keys, compare_pane};
 pub use develop_panel::{PanelPhoto, PanelResponse, PanelState, develop_panel};
 pub use export_dialog::{ExportDialogAction, ExportDialogInfo, export_dialog};

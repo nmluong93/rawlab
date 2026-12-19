@@ -573,7 +573,7 @@ fn a_catalog_from_before_libraries_gets_an_id() {
     // Turn it back into a schema 1 catalog, as PR 14 wrote them.
     let conn = rusqlite::Connection::open(&file).unwrap();
     conn.execute_batch(
-        "DROP TABLE photo_keywords; DROP TABLE keywords; \
+        "DROP TABLE collection_photos; DROP TABLE collections; DROP TABLE photo_keywords; DROP TABLE keywords; \
          ALTER TABLE photos DROP COLUMN label; DROP TABLE snapshots; DROP TABLE history; \
          ALTER TABLE photos DROP COLUMN flag; \
          ALTER TABLE photos DROP COLUMN rating; DROP INDEX photos_same; \

@@ -7,8 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::recipe::{EditRecipe, RecipeError};
 
-use super::keywords::{KEYWORDS_COLUMN, split_keywords};
-use super::marks::{ColorLabel, Flag};
+use super::photo::{CatalogPhoto, NewPhoto, PHOTO_SELECT, PhotoId, photo_from_row};
 use super::schema::{check_version, migrate};
 
 /// Why a catalog operation failed.
@@ -32,45 +31,12 @@ pub enum CatalogError {
     LibraryExists(String),
     #[error("{0} is not a rawlab library (it has no rawlab-catalog.db)")]
     NotALibrary(String),
-}
-
-/// A photo's row id in the catalog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PhotoId(pub i64);
-
-/// One photo as the library lists it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CatalogPhoto {
-    pub id: PhotoId,
-    /// Absolute path of the original. A photo inside the library folder is stored relative to
-    /// it, so this follows the library to wherever its drive is mounted.
-    pub path: PathBuf,
-    pub file_name: String,
-    pub camera: Option<String>,
-    pub lens: Option<String>,
-    /// Capture time as the camera wrote it (`YYYY:MM:DD HH:MM:SS`).
-    pub captured: Option<String>,
-    /// True when the photo has edits saved (a recipe other than the default).
-    pub edited: bool,
-    pub has_thumbnail: bool,
-    /// Star rating, 0 (none) to [`super::MAX_RATING`].
-    pub rating: u8,
-    pub flag: Flag,
-    pub label: ColorLabel,
-    /// The photo's keywords, sorted ignoring case.
-    pub keywords: Vec<String>,
-}
-
-/// What import knows about a photo it adds.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct NewPhoto {
-    /// Absolute path of the original; [`super::import_files`] passes it canonicalized, so the
-    /// same file is never added twice under two spellings.
-    pub path: PathBuf,
-    pub file_size: u64,
-    pub camera: Option<String>,
-    pub lens: Option<String>,
-    pub captured: Option<String>,
+    #[error("a collection needs a name")]
+    EmptyName,
+    #[error("there is already a collection named \"{0}\"")]
+    CollectionExists(String),
+    #[error("that collection is no longer in the catalog")]
+    CollectionNotFound,
 }
 
 /// An open catalog. Each thread opens its own (SQLite connections are not shared); the file is
@@ -80,10 +46,6 @@ pub struct Catalog {
     /// The folder holding the catalog file (the library folder); `None` in memory.
     pub(super) root: Option<PathBuf>,
 }
-
-const PHOTO_COLUMNS: &str = "p.id, p.path, p.file_name, p.camera, p.lens, p.captured_at, \
-     p.recipe IS NOT NULL, EXISTS (SELECT 1 FROM thumbnails t WHERE t.photo_id = p.id), \
-     p.rating, p.flag, p.label";
 
 /// Switch the catalog to WAL, which lets readers and one writer work at once (the UI reads
 /// while an import writes). The switch needs the file to itself, and SQLite reports a clash
@@ -183,7 +145,7 @@ impl Catalog {
     /// Every photo, oldest capture first (photos without a capture time last), then by name.
     pub fn photos(&self) -> Result<Vec<CatalogPhoto>, CatalogError> {
         let sql = format!(
-            "SELECT {PHOTO_COLUMNS}, {KEYWORDS_COLUMN} FROM photos p \
+            "{PHOTO_SELECT} \
              ORDER BY p.captured_at IS NULL, p.captured_at, p.file_name, p.id"
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -193,7 +155,7 @@ impl Catalog {
 
     /// One photo.
     pub fn photo(&self, id: PhotoId) -> Result<CatalogPhoto, CatalogError> {
-        let sql = format!("SELECT {PHOTO_COLUMNS}, {KEYWORDS_COLUMN} FROM photos p WHERE p.id = ?1");
+        let sql = format!("{PHOTO_SELECT} WHERE p.id = ?1");
         self.conn
             .query_row(&sql, [id.0], |r| self.photo_from_row(r))
             .optional()?
@@ -369,23 +331,6 @@ impl Catalog {
         self.conn.execute("DELETE FROM photos WHERE id = ?1", [id.0])?;
         Ok(())
     }
-}
-
-fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPhoto> {
-    Ok(CatalogPhoto {
-        id: PhotoId(r.get(0)?),
-        path: PathBuf::from(r.get::<_, String>(1)?),
-        file_name: r.get(2)?,
-        camera: r.get(3)?,
-        lens: r.get(4)?,
-        captured: r.get(5)?,
-        edited: r.get(6)?,
-        has_thumbnail: r.get(7)?,
-        rating: r.get::<_, i64>(8)?.clamp(0, super::MAX_RATING as i64) as u8,
-        flag: Flag::from_db(r.get(9)?),
-        label: ColorLabel::from_db(r.get(10)?),
-        keywords: split_keywords(r.get::<_, Option<String>>(11)?),
-    })
 }
 
 pub(super) fn path_text(path: &Path) -> Result<&str, CatalogError> {

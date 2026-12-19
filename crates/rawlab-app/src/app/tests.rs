@@ -552,6 +552,7 @@ fn listed_photos(n: i64) -> Vec<rawlab_core::CatalogPhoto> {
             flag: rawlab_core::Flag::Unflagged,
             label: rawlab_core::ColorLabel::None,
             keywords: Vec::new(),
+            collections: Vec::new(),
         })
         .collect()
 }

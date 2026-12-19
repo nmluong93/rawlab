@@ -111,6 +111,7 @@ mod tests {
             flag: Flag::Unflagged,
             label: ColorLabel::None,
             keywords: keywords.iter().map(|k| k.to_string()).collect(),
+            collections: Vec::new(),
         }
     }
 

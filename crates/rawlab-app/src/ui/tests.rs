@@ -462,6 +462,7 @@ fn library_photo() -> rawlab_core::CatalogPhoto {
         flag: rawlab_core::Flag::Unflagged,
         label: rawlab_core::ColorLabel::None,
         keywords: Vec::new(),
+        collections: Vec::new(),
     }
 }
 
@@ -823,4 +824,74 @@ fn the_keyword_filter_lists_the_catalog_keywords() {
     h.get_by_label("Beach (3)").click();
     h.run();
     assert_eq!(h.state().keyword.as_deref(), Some("Beach"));
+}
+
+#[test]
+fn collections_are_shown_created_and_renamed_in_the_panel() {
+    use rawlab_core::catalog::{Collection, CollectionId};
+
+    use crate::state::{CollectionAction, CollectionDraft};
+    struct Panel {
+        list: Vec<(Collection, usize)>,
+        draft: CollectionDraft,
+        actions: Vec<CollectionAction>,
+    }
+    let alps = Collection {
+        id: CollectionId(3),
+        name: "Alps".into(),
+    };
+    let mut h = Harness::builder().with_size([260.0, 500.0]).build_ui_state(
+        |ui, s: &mut Panel| {
+            if let Some(a) = super::collections_panel(ui, &s.list, None, 10, 2, &mut s.draft) {
+                s.actions.push(a);
+            }
+        },
+        Panel {
+            list: vec![(alps.clone(), 4)],
+            draft: CollectionDraft::default(),
+            actions: Vec::new(),
+        },
+    );
+    h.run();
+    h.get_by_label("Alps (4)").click();
+    h.run();
+    assert_eq!(h.state().actions, [CollectionAction::Show(Some(alps.id))]);
+    h.get_by_label("All photographs (10)").click();
+    h.run();
+    h.get_by_label("New collection...").click();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Collection name")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Collection name")
+        .type_text("Portfolio");
+    h.run();
+    assert!(h.state().draft.with_selection, "the selection goes in by default");
+    h.get_by_label("Include the 2 selected photos").click();
+    h.run();
+    h.get_by_label("Create").click();
+    h.run();
+    assert_eq!(
+        h.state().actions[1..],
+        [
+            CollectionAction::Show(None),
+            CollectionAction::Create {
+                name: "Portfolio".into(),
+                with_selection: false
+            }
+        ]
+    );
+    h.state_mut().draft.start_rename(&alps);
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "New name").focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "New name")
+        .type_text(" 2024");
+    h.run();
+    h.get_by_label("Rename").click();
+    h.run();
+    assert_eq!(
+        h.state().actions.last(),
+        Some(&CollectionAction::Rename(alps.id, "Alps 2024".into()))
+    );
 }

@@ -10,14 +10,10 @@ use super::{Catalog, CatalogError, PhotoId};
 /// Longest keyword kept, in characters.
 pub const MAX_KEYWORD_LEN: usize = 100;
 
-/// Separator between names in [`KEYWORDS_COLUMN`]'s `group_concat` (never part of a name,
-/// since [`clean_keyword`] drops control characters).
+/// Separator between names in the photo query's `group_concat` (`char(31)` in
+/// `photo::PHOTO_SELECT`; a test checks the two agree). Never part of a name, since
+/// [`clean_keyword`] drops control characters.
 const NAME_SEPARATOR: char = '\u{1f}';
-
-/// The photo query column listing a photo's keyword names, joined by [`NAME_SEPARATOR`]
-/// (`char(31)`; a test checks the two agree).
-pub(super) const KEYWORDS_COLUMN: &str = "(SELECT group_concat(k.name, char(31)) \
-     FROM photo_keywords pk JOIN keywords k ON k.id = pk.keyword_id WHERE pk.photo_id = p.id)";
 
 /// The form two keyword names are compared in: equal keys are the same keyword. The one
 /// definition of "ignoring case", used by the catalog and the app alike.
@@ -173,7 +169,7 @@ mod tests {
 
     #[test]
     fn the_sql_separator_is_the_rust_one() {
-        assert!(KEYWORDS_COLUMN.contains(&format!("char({})", NAME_SEPARATOR as u32)));
+        assert!(super::super::photo::PHOTO_SELECT.contains(&format!("char({})", NAME_SEPARATOR as u32)));
     }
 
     #[test]

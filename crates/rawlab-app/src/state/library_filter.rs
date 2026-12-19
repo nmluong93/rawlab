@@ -222,6 +222,7 @@ mod tests {
             flag,
             label: ColorLabel::None,
             keywords: Vec::new(),
+            collections: Vec::new(),
         }
     }
 

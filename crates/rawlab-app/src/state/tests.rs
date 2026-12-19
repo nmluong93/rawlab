@@ -864,6 +864,7 @@ mod library {
             flag: rawlab_core::Flag::Unflagged,
             label: rawlab_core::ColorLabel::None,
             keywords: Vec::new(),
+            collections: Vec::new(),
         }
     }
 
@@ -1183,6 +1184,7 @@ mod selection {
                 flag: rawlab_core::Flag::Unflagged,
                 label: rawlab_core::ColorLabel::None,
                 keywords: Vec::new(),
+                collections: Vec::new(),
             })
             .collect();
         let mut l = LibraryState::default();
@@ -1328,6 +1330,50 @@ mod selection {
         l.edit_keywords(&[PhotoId(3)], &KeywordEdit::Remove("Beach".into()));
         assert!(l.keywords().is_empty(), "the last use drops it");
         assert!(l.photos().is_empty(), "hidden under the keyword filter");
+    }
+
+    #[test]
+    fn a_collection_shows_its_photos_and_follows_changes() {
+        use rawlab_core::catalog::{Collection, CollectionId};
+        let id = CollectionId(7);
+        let alps = Collection {
+            id,
+            name: "Alps".into(),
+        };
+        let mut l = library(4);
+        l.set_source(Some(id));
+        assert_eq!(l.source(), None, "an unknown collection shows every photo");
+        l.set_collections(vec![alps.clone()]);
+        l.set_in_collection(id, &[PhotoId(2), PhotoId(4)], true);
+        assert_eq!(l.collections(), &[(alps.clone(), 2)]);
+        l.set_source(Some(id));
+        let shown: Vec<PhotoId> = l.photos().iter().map(|p| p.id).collect();
+        assert_eq!(shown, vec![PhotoId(2), PhotoId(4)]);
+        assert_eq!(l.total(), 4);
+
+        // The filter applies within the collection.
+        l.set_mark(&[PhotoId(4)], Mark::Rating(3));
+        l.set_filter(LibraryFilter {
+            min_rating: 1,
+            ..LibraryFilter::default()
+        });
+        assert_eq!(l.photos().len(), 1);
+        l.set_filter(LibraryFilter::default());
+
+        l.select(Some(PhotoId(2)));
+        l.set_in_collection(id, &[PhotoId(2)], false);
+        assert_eq!(l.collections(), &[(alps.clone(), 1)]);
+        assert_eq!(
+            l.selected(),
+            Some(PhotoId(4)),
+            "the photo taken out leaves the grid"
+        );
+
+        l.forget_collection(id);
+        l.set_collections(Vec::new());
+        assert_eq!(l.source(), None, "a deleted collection shows every photo");
+        assert_eq!(l.photos().len(), 4);
+        assert!(l.photos().iter().all(|p| p.collections.is_empty()));
     }
 }
 
