@@ -61,6 +61,10 @@ crates/
                   tests; src/local.rs builds their guide images
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
                   data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
+    src/export/   export files: size (Resize to fit), jpeg (quality, size limit, writing), icc
+                  (the embedded color profile), exif (camera, exposure, creator and copyright
+                  written into the file; never location). The facts come from
+                  `RawDecoder::read_metadata` (`decode/metadata.rs`)
     src/auto/     Auto: analysis proxy built at decode, histogram tone solve (same tone
                   function as the pipeline), vibrance/saturation, auto white balance
     src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),

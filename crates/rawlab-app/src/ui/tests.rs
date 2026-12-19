@@ -390,6 +390,27 @@ fn export_quality_and_resize_edit_the_settings() {
 }
 
 #[test]
+fn export_metadata_section_sets_copyright_and_include() {
+    let mut h = export(false);
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Copyright:").focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Copyright:")
+        .type_text("© 2026 Luong");
+    h.run();
+    assert_eq!(h.state().options.metadata.copyright, "© 2026 Luong");
+
+    h.get_by_label("Include:").click();
+    h.run();
+    h.get_by_label("All except camera info").click();
+    h.run();
+    assert_eq!(
+        h.state().options.metadata.include,
+        rawlab_core::export::MetadataInclude::AllExceptCameraInfo
+    );
+}
+
+#[test]
 fn every_symbol_the_ui_draws_has_a_glyph() {
     // egui panics (and a release build draws a box) for a character no bundled font has.
     // Keep this list in step with the symbols used in `ui/`.

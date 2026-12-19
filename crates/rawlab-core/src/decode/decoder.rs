@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{PhotoSummary, RawFrame, RawlerDecoder};
+use super::{PhotoMetadata, PhotoSummary, RawFrame, RawlerDecoder};
 
 /// Errors raised while turning a RAW file into a [`RawFrame`].
 #[derive(Debug, thiserror::Error)]
@@ -40,6 +40,18 @@ pub trait RawDecoder: Send + Sync {
     /// Camera, lens, capture time and embedded preview, without decoding the sensor data.
     /// Used at import, so it must be much cheaper than [`RawDecoder::decode_file`].
     fn read_summary(&self, path: &Path) -> Result<PhotoSummary, DecodeError>;
+    /// How the photo was taken, for the exported file's EXIF data. Without the sensor data or
+    /// the preview. A backend that reads no more than the summary can keep this default.
+    fn read_metadata(&self, path: &Path) -> Result<PhotoMetadata, DecodeError> {
+        let s = self.read_summary(path)?;
+        Ok(PhotoMetadata {
+            make: s.make,
+            model: s.model,
+            lens: s.lens,
+            captured: s.captured,
+            ..Default::default()
+        })
+    }
 }
 
 /// The default decoder for this build.

@@ -241,3 +241,74 @@ fn reads_sony_summary_without_decoding() {
     assert!(p.width >= 640 && p.rgb.len() == (p.width * p.height * 3) as usize);
     assert!(p.width.max(p.height) <= 1024);
 }
+
+#[test]
+fn metadata_of_a_missing_or_garbage_file_is_an_error_not_a_panic() {
+    let d = default_decoder();
+    assert!(matches!(
+        d.read_metadata(std::path::Path::new("/definitely/not/here.ARW")),
+        Err(DecodeError::Io(_))
+    ));
+    let path = std::env::temp_dir().join(format!(
+        "rawlab-garbage-meta-{}-{:?}.ARW",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::write(&path, [b"II*\0\x08\0\0\0".to_vec(), vec![0xAB; 512]].concat()).unwrap();
+    assert!(d.read_metadata(&path).is_err());
+    let _ = std::fs::remove_file(path);
+}
+
+/// A backend with only a summary: its metadata is what the summary knows.
+struct SummaryOnly;
+
+impl RawDecoder for SummaryOnly {
+    fn name(&self) -> &'static str {
+        "summary only"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn decode_file(&self, _: &std::path::Path) -> Result<RawFrame, DecodeError> {
+        Err(DecodeError::Unsupported("test".into()))
+    }
+    fn read_summary(&self, _: &std::path::Path) -> Result<PhotoSummary, DecodeError> {
+        Ok(PhotoSummary {
+            make: "SONY".into(),
+            model: "ILCE-7M2".into(),
+            lens: Some("FE 50mm".into()),
+            captured: Some("2024:01:02 03:04:05".into()),
+            ..Default::default()
+        })
+    }
+}
+
+#[test]
+fn default_metadata_comes_from_the_summary() {
+    let m = SummaryOnly.read_metadata(std::path::Path::new("x.ARW")).unwrap();
+    assert_eq!(
+        m,
+        PhotoMetadata {
+            make: "SONY".into(),
+            model: "ILCE-7M2".into(),
+            lens: Some("FE 50mm".into()),
+            captured: Some("2024:01:02 03:04:05".into()),
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+#[ignore = "needs a RAW file in test-images/"]
+fn reads_sony_exposure_metadata() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-images");
+    let file = std::fs::read_dir(&dir)
+        .expect("test-images/ exists")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("arw")))
+        .expect("an .ARW file in test-images/");
+    let m = default_decoder().read_metadata(&file).expect("reads");
+    println!("{m:?}");
+    assert!(m.make.eq_ignore_ascii_case("sony"));
+    assert!(m.exposure_time.is_some() && m.iso.is_some() && m.captured.is_some());
+}

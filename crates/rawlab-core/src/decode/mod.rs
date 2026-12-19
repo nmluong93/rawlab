@@ -5,18 +5,21 @@
 //!
 //! - `decoder`: [`RawDecoder`], [`DecodeError`], RAW extensions, the default backend.
 //! - `frame`: [`RawFrame`] and [`Orientation`].
+//! - `metadata`: [`PhotoMetadata`], how a photo was taken, copied into exported files.
 //! - `summary`: [`PhotoSummary`], the cheap read used at import (metadata and embedded preview).
 //! - `sensor`: the backend-neutral step from sensor data to a [`RawFrame`].
 //! - `rawler_backend`: the `rawler` backend.
 
 mod decoder;
 mod frame;
+mod metadata;
 mod rawler_backend;
 mod sensor;
 mod summary;
 
 pub use decoder::{DecodeError, RAW_EXTENSIONS, RawDecoder, decode_file, default_decoder, is_raw_path};
 pub use frame::{Orientation, RawFrame};
+pub use metadata::{PhotoMetadata, Ratio};
 pub use rawler_backend::RawlerDecoder;
 pub(crate) use sensor::{Samples, SensorImage, build_frame};
 pub use summary::{PhotoSummary, PreviewImage};
