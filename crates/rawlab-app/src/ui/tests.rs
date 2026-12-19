@@ -639,3 +639,52 @@ fn the_spot_removal_section_edits_the_selected_spot() {
     assert!(editor(&h).recipe().spots.is_empty());
     h.get_by_label("No spots");
 }
+
+#[test]
+fn the_masks_section_sets_amount_and_range() {
+    use crate::state::{linear_from_drag, new_mask};
+    use rawlab_core::recipe::MaskRange;
+    let mut h = photo();
+    h.run();
+    h.get_by_label("Masks").click();
+    h.run();
+    let st = h.state_mut().editor.as_mut().expect("a photo is open");
+    st.set_masks(
+        vec![new_mask(linear_from_drag([0.5, 0.0], [0.5, 0.5]), &[])],
+        true,
+    );
+    h.state_mut().panel.masks.selected = Some(0);
+    h.run();
+    set_slider(&mut h, "Amount", 40.0);
+    assert_eq!(editor(&h).recipe().masks[0].refine.amount, 40.0);
+    h.get_by_label("Luminance range").click();
+    h.run();
+    assert_eq!(editor(&h).recipe().masks[0].refine.range, MaskRange::LUMINANCE);
+    set_slider(&mut h, "Dark limit", 25.0);
+    assert!(matches!(
+        editor(&h).recipe().masks[0].refine.range,
+        MaskRange::Luminance {
+            low: 25.0,
+            high: 100.0,
+            ..
+        }
+    ));
+    h.get_by_label("Color range").click();
+    h.run();
+    set_slider(&mut h, "Hue", 210.0);
+    assert_eq!(
+        editor(&h).recipe().masks[0].refine.range,
+        MaskRange::Color {
+            hue: 210.0,
+            width: 30.0
+        }
+    );
+    assert!(
+        h.query_by_label("Dark limit").is_none(),
+        "only the color range's sliders"
+    );
+    h.get_by_label("Whole mask").click();
+    h.run();
+    assert_eq!(editor(&h).recipe().masks[0].refine.range, MaskRange::None);
+    assert_eq!(editor(&h).recipe().masks[0].refine.amount, 40.0, "amount kept");
+}

@@ -48,7 +48,8 @@ crates/
                   (white balance and clipped-highlight reconstruction), detail
                   (sharpening, noise reduction), lens (distortion, CA and vignetting tables),
                   local_tone (local Highlights and Shadows, process version 5),
-                  local_adjust (texture, clarity, dehaze), masks (linear, radial, brush),
+                  local_adjust (texture, clarity, dehaze), masks (linear, radial, brush; mask
+                  Amount and Luminance/Color range),
                   spots (heal and clone spot removal),
                   profile (camera profile: HSV lookup table in ProPhoto, base tone curve),
                   tone, color_adjust, color_grade (Color Grading wheels in Oklab, and the
@@ -86,7 +87,7 @@ crates/
                   Sync, presets; history; masks; spots: the Spot Removal tool; crop;
                   white_balance; histogram; thumbnails; save: autosave), jobs (background
                   work), state/ (testable logic: slider, editor, auto, history, view,
-                  crop_edit, mask_edit, spot_edit, curve_edit, export_dialog, batch_export,
+                  crop_edit, mask_edit, mask_refine, spot_edit, curve_edit, export_dialog, batch_export,
                   files, library, library_filter, loupe, compare, settings_copy, shortcuts,
                   white_balance, pending_saves, prefetch, thumb_cache, settings, gate,
                   card_import),

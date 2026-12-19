@@ -153,6 +153,7 @@ pub fn new_mask(shape: MaskShape, masks: &[Mask]) -> Mask {
     let kind = shape.kind_label();
     let same = masks.iter().filter(|m| m.shape.kind_label() == kind).count();
     Mask {
+        refine: Default::default(),
         name: if same == 0 {
             kind.to_string()
         } else {

@@ -19,7 +19,7 @@ use super::highlights;
 use super::lens::{lens_map, sample_bilinear};
 use super::local_adjust::apply_local;
 use super::local_tone::apply_local_tone;
-use super::masks::{MaskSum, apply_masks};
+use super::masks::apply_masks;
 use super::params::DevelopParams;
 use super::profile::{apply_base_curve, apply_profile_look, apply_profile_table};
 use super::tone::{TONE_GAMMA, tone};
@@ -34,17 +34,18 @@ pub fn develop_pixel(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
 /// [`develop_pixel`] with the guide values for this pixel, used when Texture, Clarity or
 /// Dehaze is set (or, from process version 5, Highlights or Shadows).
 pub fn develop_pixel_local(cam: [f32; 3], ls: LocalSample, p: &DevelopParams) -> [f32; 3] {
-    develop_pixel_with_gain(cam, ls, 1.0, &MaskSum::default(), p)
+    develop_pixel_with_gain(cam, ls, 1.0, None, p)
 }
 
-/// [`develop_pixel_local`] with a brightness `gain` from lens vignetting correction and the
-/// summed mask settings at this pixel. The gain scales like exposure, after the white balance
+/// [`develop_pixel_local`] with a brightness `gain` from lens vignetting correction, and the
+/// point `disp` of the upright photo where the masks are summed (`None`: no masks). The masks'
+/// ranges look at the pixel as it reaches them. The gain scales like exposure, after the white balance
 /// clip, so clipped highlights stay neutral.
 fn develop_pixel_with_gain(
     cam: [f32; 3],
     ls: LocalSample,
     gain: f32,
-    masks: &MaskSum,
+    disp: Option<[f32; 2]>,
     p: &DevelopParams,
 ) -> [f32; 3] {
     let exposed = apply_profile_table(working_rgb(cam, p), &p.profile).map(|c| c * p.exposure_gain * gain);
@@ -55,8 +56,8 @@ fn develop_pixel_with_gain(
         }
         rgb = apply_local(rgb, cam, ls, p);
     }
-    if p.masks.on() {
-        rgb = apply_masks(rgb, masks);
+    if let (true, Some(d)) = (p.masks.on(), disp) {
+        rgb = apply_masks(rgb, &p.masks.sum_at(d, rgb, &p.rgb_to_out));
     }
 
     let l = luma(rgb);
@@ -220,12 +221,7 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
                     .as_ref()
                     .map(|g| local::sample_guides(g, guide_uv[0], guide_uv[1]))
                     .unwrap_or_default();
-                let masks = if p.masks.on() {
-                    p.masks.sum_at(d)
-                } else {
-                    MaskSum::default()
-                };
-                let mut out = develop_pixel_with_gain(px, ls, gain, &masks, &p);
+                let mut out = develop_pixel_with_gain(px, ls, gain, Some(d), &p);
                 if p.effects.on() {
                     out = apply_effects(out, d, &p.effects).map(|c| c.clamp(0.0, 1.0));
                 }

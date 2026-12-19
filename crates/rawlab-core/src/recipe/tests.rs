@@ -294,6 +294,7 @@ fn masks_default_to_none_and_round_trip() {
     assert!(old.masks.is_empty());
     let r = EditRecipe {
         masks: vec![Mask {
+            refine: Default::default(),
             name: "Sky".into(),
             shape: MaskShape::Radial {
                 centre: [0.4, 0.3],

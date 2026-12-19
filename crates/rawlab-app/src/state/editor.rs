@@ -7,7 +7,7 @@ use rawlab_core::{
     Crop, CurvePoint, EditHistory, EditRecipe, LensCorrection, ProfileLens, ToneCurve, WhiteBalance,
 };
 
-use rawlab_core::recipe::Mask;
+use rawlab_core::recipe::{Mask, MaskRefine};
 
 use super::history::{OPENED, describe_change, resume_history};
 use super::mask_edit::MaskParam;
@@ -299,6 +299,14 @@ impl EditorState {
         let Some(m) = masks.get_mut(i) else { return };
         let (lo, hi) = param.range();
         *param.field(&mut m.amounts) = v.clamp(lo, hi);
+        self.set_masks(masks, begin_edit);
+    }
+
+    /// Set mask `i`'s Amount and range. Clamped; a missing mask changes nothing.
+    pub fn set_mask_refine(&mut self, i: usize, refine: MaskRefine, begin_edit: bool) {
+        let mut masks = self.recipe().masks.clone();
+        let Some(m) = masks.get_mut(i) else { return };
+        m.refine = refine.clamped();
         self.set_masks(masks, begin_edit);
     }
 

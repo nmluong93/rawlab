@@ -22,6 +22,91 @@ pub mod mask_limits {
     pub const FRACTION: (f32, f32) = (0.0, 1.0);
     /// Radial and brush radii, in photo heights.
     pub const RADIUS: (f32, f32) = (0.002, 2.0);
+    /// Mask amount and the range sliders, in percent.
+    pub const PERCENT: (f32, f32) = (0.0, 100.0);
+    /// Color range hue, in degrees.
+    pub const HUE: (f32, f32) = (0.0, 360.0);
+}
+
+/// Narrows a mask to part of the picture's tones or colors, like Lightroom's Luminance Range
+/// and Color Range masks intersected with the shape.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MaskRange {
+    /// The whole shape.
+    #[default]
+    None,
+    /// Only tones between `low` and `high` (0..100, perceptual brightness), fading over
+    /// `smoothness` (0..100) on both sides.
+    Luminance { low: f32, high: f32, smoothness: f32 },
+    /// Only colors near `hue` (Oklab degrees, 0..360); `width` (0..100) says how near. Grays
+    /// are left out.
+    Color { hue: f32, width: f32 },
+}
+
+impl MaskRange {
+    pub fn clamped(&self) -> Self {
+        let p = |v: f32, n: f32| clamp_or(v, mask_limits::PERCENT, n);
+        match *self {
+            MaskRange::None => MaskRange::None,
+            MaskRange::Luminance {
+                low,
+                high,
+                smoothness,
+            } => {
+                let (low, high) = (p(low, 0.0), p(high, 100.0));
+                MaskRange::Luminance {
+                    low: low.min(high),
+                    high: high.max(low),
+                    smoothness: p(smoothness, 20.0),
+                }
+            }
+            MaskRange::Color { hue, width } => MaskRange::Color {
+                hue: clamp_or(hue, mask_limits::HUE, 0.0),
+                width: p(width, 30.0),
+            },
+        }
+    }
+
+    /// A new luminance range: everything, with soft edges.
+    pub const LUMINANCE: MaskRange = MaskRange::Luminance {
+        low: 0.0,
+        high: 100.0,
+        smoothness: 20.0,
+    };
+
+    /// A new color range: reds, a medium width.
+    pub const COLOR: MaskRange = MaskRange::Color {
+        hue: 30.0,
+        width: 30.0,
+    };
+}
+
+/// How strongly a mask applies, and what part of the picture it is narrowed to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaskRefine {
+    /// How much of the mask's settings apply, 0..100 (Lightroom's mask Amount).
+    pub amount: f32,
+    pub range: MaskRange,
+}
+
+impl Default for MaskRefine {
+    fn default() -> Self {
+        Self {
+            amount: 100.0,
+            range: MaskRange::None,
+        }
+    }
+}
+
+impl MaskRefine {
+    pub fn clamped(&self) -> Self {
+        Self {
+            amount: clamp_or(self.amount, mask_limits::PERCENT, 100.0),
+            range: self.range.clamped(),
+        }
+    }
 }
 
 /// What a mask changes where it covers the photo. All zero changes nothing.
@@ -79,6 +164,9 @@ pub struct Mask {
     pub shape: MaskShape,
     #[serde(default)]
     pub amounts: LocalAmounts,
+    /// Amount and range. A mask saved before these existed applies fully, to every tone.
+    #[serde(default)]
+    pub refine: MaskRefine,
 }
 
 impl LocalAmounts {
@@ -167,6 +255,7 @@ pub fn clamp_masks(masks: &[Mask]) -> Vec<Mask> {
             name: m.name.clone(),
             shape: m.shape.clamped(&mut dabs_left),
             amounts: m.amounts.clamped(),
+            refine: m.refine.clamped(),
         })
         .collect()
 }
@@ -184,6 +273,7 @@ mod tests {
             erase: false,
         };
         Mask {
+            refine: Default::default(),
             name: "Brush".into(),
             shape: MaskShape::Brush { dabs: vec![dab; n] },
             amounts: LocalAmounts::default(),
@@ -229,8 +319,49 @@ mod tests {
     }
 
     #[test]
+    fn refine_defaults_to_the_whole_mask_and_is_clamped() {
+        let old: Mask = serde_json::from_str(r#"{"name":"A","shape":{"type":"brush","dabs":[]}}"#).unwrap();
+        assert_eq!(old.refine, MaskRefine::default());
+        assert_eq!(old.refine.amount, 100.0);
+        let r = MaskRefine {
+            amount: 150.0,
+            range: MaskRange::Luminance {
+                low: 80.0,
+                high: 20.0,
+                smoothness: f32::NAN,
+            },
+        }
+        .clamped();
+        assert_eq!(r.amount, 100.0);
+        assert_eq!(
+            r.range,
+            MaskRange::Luminance {
+                low: 20.0,
+                high: 80.0,
+                smoothness: 20.0
+            },
+            "low and high swap into order"
+        );
+        let c = MaskRange::Color {
+            hue: 400.0,
+            width: -1.0,
+        }
+        .clamped();
+        assert_eq!(
+            c,
+            MaskRange::Color {
+                hue: 360.0,
+                width: 0.0
+            }
+        );
+        let json = serde_json::to_string(&MaskRange::COLOR).unwrap();
+        assert!(json.contains("\"type\":\"color\""));
+    }
+
+    #[test]
     fn masks_round_trip_through_json() {
         let m = Mask {
+            refine: Default::default(),
             name: "Sky".into(),
             shape: MaskShape::Linear {
                 start: [0.5, 0.0],

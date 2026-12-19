@@ -2,7 +2,7 @@
 //! field for field (std140-style 16-byte rows).
 
 use rawlab_core::develop::geometry::Affine;
-use rawlab_core::develop::{LENS_TABLE, PROFILE_MAX_ENTRIES, ProfileParams};
+use rawlab_core::develop::{LENS_TABLE, MASK_ROWS, PROFILE_MAX_ENTRIES, ProfileParams};
 use rawlab_core::develop::{SHADOW_CLIP_LEVEL, highlight_clip_level};
 use rawlab_core::recipe::MAX_MASKS;
 use rawlab_core::{DevelopParams, Orientation};
@@ -41,7 +41,7 @@ pub(crate) struct DevelopUniform {
     lens_vignette: [[f32; 4]; LENS_TABLE / 4],
     curve: [[f32; 4]; rawlab_core::curve::LUT_SIZE],
     mask_info: [f32; 4],
-    masks: [[[f32; 4]; 4]; MAX_MASKS],
+    masks: [[[f32; 4]; MASK_ROWS]; MAX_MASKS],
     profile_in: [[f32; 4]; 3],
     profile_out: [[f32; 4]; 3],
     profile_info: [f32; 4],
@@ -52,7 +52,7 @@ pub(crate) struct DevelopUniform {
 
 /// Size of `struct DevelopParams` in `shaders/develop.wgsl`, in 16-byte rows: wb 1, cam_to_rgb 3,
 /// rgb_to_out 3, orient 2, geom 2, detail 3, view 1, tone_a 1, tone_b 1, color 1, local 1, hsl 8, lens_info 1, lens_remap
-/// LENS_TABLE, lens_vignette LENS_TABLE / 4, curve LUT_SIZE, mask_info 1, masks 4 per mask, profile_in 3,
+/// LENS_TABLE, lens_vignette LENS_TABLE / 4, curve LUT_SIZE, mask_info 1, masks MASK_ROWS per mask, profile_in 3,
 /// profile_out 3, profile_info 1, look_info 1, grade 6, effects 6. Change this together with both
 /// structs; a mismatch otherwise shows up only as wrong colors.
 const DEVELOP_UNIFORM_ROWS: usize = 1
@@ -72,7 +72,7 @@ const DEVELOP_UNIFORM_ROWS: usize = 1
     + LENS_TABLE / 4
     + rawlab_core::curve::LUT_SIZE
     + 1
-    + 4 * MAX_MASKS
+    + MASK_ROWS * MAX_MASKS
     + 3
     + 3
     + 1
@@ -81,6 +81,8 @@ const DEVELOP_UNIFORM_ROWS: usize = 1
     + 6;
 /// The shader's mask array holds this many masks.
 const _: () = assert!(MAX_MASKS == 8);
+/// The shader reads this many rows per mask.
+const _: () = assert!(MASK_ROWS == 6);
 /// The shader indexes the lens tables with these sizes.
 const _: () = assert!(LENS_TABLE == 64);
 const _: () = assert!(std::mem::size_of::<DevelopUniform>() == 16 * DEVELOP_UNIFORM_ROWS);
