@@ -3,7 +3,7 @@
 use super::files::preview_size;
 use super::slider::{CalibrationParam, CurveParam, EffectParam, LensParam};
 use super::*;
-use rawlab_core::export::{JpegSettings, Resize};
+use rawlab_core::export::{FileSettings, Resize};
 use rawlab_core::history::MAX_HISTORY;
 use rawlab_core::recipe::{ProcessVersion, limits};
 use rawlab_core::{CurvePoint, EditRecipe, ToneCurve, WhiteBalance};
@@ -505,7 +505,7 @@ fn resize_menu_keeps_values_until_the_choice_changes() {
 
 #[test]
 fn export_summary_shows_size_quality_and_limit() {
-    let mut s = JpegSettings {
+    let mut s = FileSettings {
         quality: 80,
         resize: Resize::LongEdge(2048),
         ..Default::default()
@@ -521,7 +521,7 @@ fn export_summary_shows_size_quality_and_limit() {
     s.limit_kb = None;
     assert_eq!(
         export_summary(&s, (20000, 10000)),
-        "80000 x 40000 px, quality 80 (too large for JPEG, max 65535 px)"
+        "80000 x 40000 px, quality 80 (image is too large for JPEG (80000x40000, max 65535))"
     );
 }
 

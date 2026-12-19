@@ -1032,7 +1032,9 @@ fn unfinished_readback_is_retried_then_reported() {
     let unfinished = vec![0u8; 8];
     assert!(readback_is_complete(&good));
     assert!(!readback_is_complete(&unfinished));
-    assert!(!readback_is_complete(&[1, 2, 3, 255, 1, 2, 3, 254]));
+    assert!(!readback_is_complete(&[1u8, 2, 3, 255, 1, 2, 3, 254]));
+    assert!(readback_is_complete(&[1u16, 2, 3, u16::MAX]));
+    assert!(!readback_is_complete(&[1u16, 2, 3, 255]));
 
     let mut calls = 0;
     let r = retry_incomplete(|| {
@@ -1062,7 +1064,7 @@ fn unfinished_readback_is_retried_then_reported() {
     assert_eq!(calls, EXPORT_ATTEMPTS);
 
     let mut calls = 0;
-    let r = retry_incomplete(|| {
+    let r = retry_incomplete::<u8>(|| {
         calls += 1;
         Err(GpuError::Readback("lost".into()))
     });

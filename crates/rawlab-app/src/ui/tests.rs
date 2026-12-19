@@ -420,6 +420,26 @@ fn export_color_space_and_metadata_edit_the_options() {
 }
 
 #[test]
+fn choosing_tiff_shows_bit_depth_instead_of_quality() {
+    use rawlab_core::export::{BitDepth, FileFormat};
+    let mut h = export(false);
+    h.run();
+    assert!(h.query_by_label("Bit Depth:").is_none());
+    h.get_by_label("Image Format:").click();
+    h.run();
+    h.get_by_label("TIFF").click();
+    h.run();
+    assert_eq!(h.state().options.settings.format, FileFormat::Tiff);
+    assert!(h.query_by_label("Quality:").is_none(), "a TIFF has no quality");
+    assert!(h.query_by_label("Limit File Size To:").is_none());
+    h.get_by_label("Bit Depth:").click();
+    h.run();
+    h.get_by_label("8 bits/component").click();
+    h.run();
+    assert_eq!(h.state().options.settings.bit_depth, BitDepth::Eight);
+}
+
+#[test]
 fn every_symbol_the_ui_draws_has_a_glyph() {
     // egui panics (and a release build draws a box) for a character no bundled font has.
     // Keep this list in step with the symbols used in `ui/`.

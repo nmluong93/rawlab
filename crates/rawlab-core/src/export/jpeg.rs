@@ -1,39 +1,9 @@
-//! JPEG files: the settings, Lightroom's quality levels, the file size limit and writing the
+//! JPEG files: Lightroom's quality levels, the file size limit and writing the
 //! file without ever replacing a RAW original.
 
 use std::path::Path;
 
-use super::{ExportError, OutputSpace, Resize, is_raw_path};
-
-/// JPEG export settings, laid out like Lightroom's export dialog.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct JpegSettings {
-    /// Lightroom's 0..100 quality slider. See [`lightroom_quality_to_encoder`].
-    pub quality: u8,
-    /// "Limit file size to" this many kilobytes (1 KB = 1024 bytes), when set.
-    pub limit_kb: Option<u32>,
-    pub resize: Resize,
-    /// "Don't enlarge": never make the image larger than the full size.
-    pub dont_enlarge: bool,
-    /// Resolution stored in the file, in pixels per inch (Lightroom default 240).
-    pub ppi: u16,
-    /// The color space the pixels are written in; its ICC profile is embedded.
-    pub color_space: OutputSpace,
-}
-
-impl Default for JpegSettings {
-    fn default() -> Self {
-        Self {
-            quality: 100,
-            limit_kb: None,
-            resize: Resize::None,
-            dont_enlarge: true,
-            ppi: 240,
-            color_space: OutputSpace::Srgb,
-        }
-    }
-}
+use super::{ExportError, FileSettings, is_raw_path};
 
 /// Lightroom groups its 0..100 quality slider into 13 levels (0-7, 8-15, ..., 93-100): moving
 /// the slider within a group does not change the file. This returns the level, 0..=12.
@@ -111,7 +81,7 @@ pub fn encode_with_settings(
     height: u32,
     pixels: &[u8],
     layout: PixelLayout,
-    settings: &JpegSettings,
+    settings: &FileSettings,
     embedded: Embedded,
 ) -> Result<(Vec<u8>, u8), ExportError> {
     let top = lightroom_quality_to_encoder(settings.quality);
@@ -154,7 +124,7 @@ pub fn write_jpeg_with_settings(
     height: u32,
     pixels: &[u8],
     layout: PixelLayout,
-    settings: &JpegSettings,
+    settings: &FileSettings,
     embedded: Embedded,
 ) -> Result<u8, ExportError> {
     if is_raw_path(path) {

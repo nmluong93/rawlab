@@ -1,7 +1,7 @@
 //! Export dialog logic: the "Resize to fit" menu, the summary and status lines, and when an
 //! export may start.
 
-use rawlab_core::export::{JpegSettings, OutputSpace, Resize, export_size, output_size};
+use rawlab_core::export::{FileFormat, FileSettings, OutputSpace, Resize, export_size, output_size};
 
 /// The choices in the export dialog's "Resize to fit" menu, in Lightroom's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,26 +77,32 @@ pub fn set_resize(current: Resize, kind: Option<ResizeKind>) -> Resize {
 }
 
 /// One line for the export dialog: what the file will look like.
-pub fn export_summary(settings: &JpegSettings, full_size: (u32, u32)) -> String {
+pub fn export_summary(settings: &FileSettings, full_size: (u32, u32)) -> String {
     let (w, h) = output_size(full_size, settings.resize, settings.dont_enlarge);
-    let limit = settings
-        .limit_kb
-        .map(|kb| format!(", at most {kb} KB"))
-        .unwrap_or_default();
-    let too_large = if export_size(full_size, settings).is_err() {
-        " (too large for JPEG, max 65535 px)"
-    } else {
-        ""
+    let too_large = match export_size(full_size, settings) {
+        Err(e) => format!(" ({e})"),
+        Ok(_) => String::new(),
     };
+    format!("{w} x {h} px, {}{too_large}", file_note(settings))
+}
+
+/// "quality 80, Display P3, at most 500 KB" for a JPEG, "TIFF 16 bits/component" for a TIFF.
+fn file_note(settings: &FileSettings) -> String {
     let space = space_note(settings);
-    format!(
-        "{w} x {h} px, quality {}{space}{limit}{too_large}",
-        settings.quality
-    )
+    match settings.format {
+        FileFormat::Jpeg => {
+            let limit = settings
+                .size_limit_kb()
+                .map(|kb| format!(", at most {kb} KB"))
+                .unwrap_or_default();
+            format!("quality {}{space}{limit}", settings.quality)
+        }
+        FileFormat::Tiff => format!("TIFF {}{space}", settings.bit_depth.label()),
+    }
 }
 
 /// ", Display P3" for a color space other than sRGB, which most files use.
-fn space_note(settings: &JpegSettings) -> String {
+fn space_note(settings: &FileSettings) -> String {
     match settings.color_space {
         OutputSpace::Srgb => String::new(),
         other => format!(", {}", other.label()),
@@ -104,7 +110,7 @@ fn space_note(settings: &JpegSettings) -> String {
 }
 
 /// One line for the export dialog when several photos (sizes differ) are exported.
-pub fn batch_summary(settings: &JpegSettings, count: usize) -> String {
+pub fn batch_summary(settings: &FileSettings, count: usize) -> String {
     let size = match settings.resize {
         Resize::None => "full size".to_string(),
         Resize::WidthHeight { width, height } => format!("fit in {width} x {height} px"),
@@ -114,15 +120,7 @@ pub fn batch_summary(settings: &JpegSettings, count: usize) -> String {
         Resize::Megapixels(mp) => format!("{mp} MP"),
         Resize::Percentage(p) => format!("{p}%"),
     };
-    let limit = settings
-        .limit_kb
-        .map(|kb| format!(", at most {kb} KB"))
-        .unwrap_or_default();
-    let space = space_note(settings);
-    format!(
-        "{count} photos, {size}, quality {}{space}{limit}",
-        settings.quality
-    )
+    format!("{count} photos, {size}, {}", file_note(settings))
 }
 
 /// Whether the export settings window stays open after Export was pressed. It closes only
@@ -144,9 +142,9 @@ mod tests {
 
     #[test]
     fn batch_summary_describes_the_resize() {
-        let mut s = JpegSettings {
+        let mut s = FileSettings {
             quality: 80,
-            ..JpegSettings::default()
+            ..FileSettings::default()
         };
         assert_eq!(batch_summary(&s, 3), "3 photos, full size, quality 80");
         s.resize = Resize::LongEdge(2048);
@@ -165,6 +163,17 @@ mod tests {
         assert_eq!(
             export_summary(&s, (6000, 4000)),
             "3000 x 2000 px, quality 80, Adobe RGB (1998), at most 900 KB"
+        );
+        s.format = FileFormat::Tiff;
+        assert_eq!(
+            batch_summary(&s, 2),
+            "2 photos, 50%, TIFF 16 bits/component, Adobe RGB (1998)"
+        );
+        s.resize = Resize::None;
+        s.color_space = OutputSpace::Srgb;
+        assert_eq!(
+            export_summary(&s, (40_000, 40_000)),
+            "40000 x 40000 px, TIFF 16 bits/component (image is too large for a TIFF file (40000x40000, at most 4 GB))"
         );
     }
 }

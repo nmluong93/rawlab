@@ -22,6 +22,16 @@ fn fullscreen_pipeline(
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
+    fullscreen_pipeline_at(device, label, module, "fs_main", format)
+}
+
+fn fullscreen_pipeline_at(
+    device: &wgpu::Device,
+    label: &str,
+    module: &wgpu::ShaderModule,
+    entry_point: &str,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: None,
@@ -36,7 +46,7 @@ fn fullscreen_pipeline(
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module,
-            entry_point: Some("fs_main"),
+            entry_point: Some(entry_point),
             compilation_options: Default::default(),
             targets: &[Some(format.into())],
         }),
@@ -75,6 +85,9 @@ pub(crate) struct Pipelines {
     pub(crate) demosaic: wgpu::RenderPipeline,
     pub(crate) downsample: wgpu::RenderPipeline,
     pub(crate) develop: wgpu::RenderPipeline,
+    /// The develop pass writing 16 bits per channel (packed in [`OUTPUT16_FORMAT`]), for
+    /// 16-bit TIFF export.
+    pub(crate) develop16: wgpu::RenderPipeline,
     pub(crate) linear_sampler: wgpu::Sampler,
     pub(crate) trilinear_sampler: wgpu::Sampler,
     pub(crate) extract_clarity: wgpu::RenderPipeline,
@@ -140,6 +153,13 @@ impl Pipelines {
             demosaic: fullscreen_pipeline(device, "demosaic", &demosaic, BASE_FORMAT),
             downsample: fullscreen_pipeline(device, "downsample", &downsample, BASE_FORMAT),
             develop: fullscreen_pipeline(device, "develop", &develop, OUTPUT_FORMAT),
+            develop16: fullscreen_pipeline_at(
+                device,
+                "develop 16-bit",
+                &develop,
+                "fs_main16",
+                OUTPUT16_FORMAT,
+            ),
             linear_sampler: sampler("linear", wgpu::MipmapFilterMode::Nearest),
             trilinear_sampler: sampler("trilinear", wgpu::MipmapFilterMode::Linear),
             extract_clarity: fullscreen_pipeline(device, "extract clarity", &extract, CLARITY_GUIDE_FORMAT),
@@ -236,6 +256,8 @@ impl Pipelines {
         DevelopUniform::new(params, image.orientation, lod, &to_display, view.show_clipping)
     }
 
+    /// Encode the develop pass into `target` with `binding`. The pipeline follows the target's
+    /// format: [`OUTPUT_FORMAT`] or [`OUTPUT16_FORMAT`].
     pub(crate) fn encode_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -243,12 +265,40 @@ impl Pipelines {
         target: &wgpu::Texture,
     ) {
         let view = target.create_view(&Default::default());
-        run_pass(encoder, "develop", &view, &self.develop, &binding.bind);
+        run_pass(
+            encoder,
+            "develop",
+            &view,
+            self.develop_for(target.format()),
+            &binding.bind,
+        );
+    }
+
+    /// The develop pipeline that renders into `format`.
+    pub(crate) fn develop_for(&self, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
+        if format == OUTPUT16_FORMAT {
+            &self.develop16
+        } else {
+            &self.develop
+        }
     }
 }
 
+/// The 16-bit export target: two 16-bit channels in each 32-bit component (`fs_main16`).
+pub(crate) const OUTPUT16_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
+
 /// Create a texture that [`Pipelines::render`] can draw into and the UI can display.
 pub(crate) fn create_output_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+    create_target(device, width, height, OUTPUT_FORMAT)
+}
+
+/// A develop render target of `format` ([`OUTPUT_FORMAT`] or [`OUTPUT16_FORMAT`]).
+pub(crate) fn create_target(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("develop output"),
         size: wgpu::Extent3d {
@@ -259,7 +309,7 @@ pub(crate) fn create_output_texture(device: &wgpu::Device, width: u32, height: u
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: OUTPUT_FORMAT,
+        format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC,

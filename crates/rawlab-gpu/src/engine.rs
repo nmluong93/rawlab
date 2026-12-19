@@ -93,6 +93,18 @@ impl Engine {
             .render_rgba(&self.device, &self.queue, image, params, size)
     }
 
+    /// Render at `size` and return tightly packed RGBA pixels at 16 bits per channel, for a
+    /// 16-bit TIFF. Blocks like [`Self::render_rgba`].
+    pub fn render_rgba16(
+        &self,
+        image: &GpuImage,
+        params: &DevelopParams,
+        size: (u32, u32),
+    ) -> Result<(u32, u32, Vec<u16>), GpuError> {
+        self.pipelines
+            .render_rgba16(&self.device, &self.queue, image, params, size)
+    }
+
     /// Build `image`'s Texture, Clarity and Dehaze guides now if they are not built yet, without
     /// waiting for the GPU. The app calls this when the pointer reaches one of those sliders.
     pub fn prepare_guides(&self, image: &GpuImage) {

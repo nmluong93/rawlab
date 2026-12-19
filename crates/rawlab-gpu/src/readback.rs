@@ -1,8 +1,9 @@
-//! Full-resolution render for export, read back to the CPU.
+//! Full-resolution render for export, read back to the CPU at 8 or 16 bits per channel.
 
 use crate::GpuError;
+use crate::OUTPUT_FORMAT;
 use crate::image::{DevelopBinding, GpuImage};
-use crate::pipelines::{Pipelines, create_output_texture};
+use crate::pipelines::{OUTPUT16_FORMAT, Pipelines, create_target};
 use crate::uniforms::{profile_rows, storage_rows};
 use rawlab_core::{DevelopParams, ViewOptions};
 
@@ -33,6 +34,29 @@ impl Pipelines {
         retry_incomplete(|| self.render_rgba_once(device, queue, image, params, size))
     }
 
+    /// [`Self::render_rgba`] reading back 16 bits per channel (RGBA), for a 16-bit TIFF.
+    pub(crate) fn render_rgba16(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &GpuImage,
+        params: &DevelopParams,
+        size: (u32, u32),
+    ) -> Result<(u32, u32, Vec<u16>), GpuError> {
+        retry_incomplete(|| {
+            let (w, h, bytes) = self.render_once(device, queue, image, params, size, OUTPUT16_FORMAT)?;
+            // Each pixel is red | green << 16, blue | alpha << 16 as little-endian u32s,
+            // which is RGBA as little-endian u16s.
+            let px = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u16::from_le_bytes(*b))
+                .collect();
+            Ok((w, h, px))
+        })
+    }
+
     fn render_rgba_once(
         &self,
         device: &wgpu::Device,
@@ -41,14 +65,28 @@ impl Pipelines {
         params: &DevelopParams,
         size: (u32, u32),
     ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        self.render_once(device, queue, image, params, size, OUTPUT_FORMAT)
+    }
+
+    /// Render once into a target of `format` and read back its tightly packed bytes.
+    fn render_once(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &GpuImage,
+        params: &DevelopParams,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
         let (w, h) = (size.0.max(1), size.1.max(1));
         let max = device.limits().max_texture_dimension_2d;
         if w > max || h > max {
             return Err(GpuError::TooLarge(w, h, max));
         }
-        let target = create_output_texture(device, w, h);
+        let target = create_target(device, w, h, format);
+        let pixel = format.block_copy_size(None).expect("a color format");
         let padded_row =
-            (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            (w * pixel).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("export readback"),
             size: padded_row as u64 * h as u64,
@@ -69,6 +107,7 @@ impl Pipelines {
         let binding = DevelopBinding::with_contents(
             device,
             self,
+            self.develop_for(format),
             &image.base,
             guides,
             &uniform,
@@ -108,9 +147,9 @@ impl Pipelines {
         let data = slice
             .get_mapped_range()
             .map_err(|e| GpuError::Readback(e.to_string()))?;
-        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        let mut out = Vec::with_capacity((w * h * pixel) as usize);
         for row in data.chunks_exact(padded_row as usize) {
-            out.extend_from_slice(&row[..(w * 4) as usize]);
+            out.extend_from_slice(&row[..(w * pixel) as usize]);
         }
         drop(data);
         readback.unmap();
@@ -127,14 +166,28 @@ pub(crate) const EXPORT_ATTEMPTS: usize = 3;
 /// thread kept submitting previews now and then read back all zeros, as if the readback had
 /// been mapped before the GPU wrote it. The cause is outside rawlab (not proven which layer);
 /// this check makes sure such a result is never written to a file. Tracked in issue 8.
-pub(crate) fn readback_is_complete(rgba: &[u8]) -> bool {
-    rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
+pub(crate) fn readback_is_complete<T: Channel>(rgba: &[T]) -> bool {
+    rgba.as_chunks::<4>().0.iter().all(|p| p[3] == T::OPAQUE)
+}
+
+/// A channel type of a readback: 8 or 16 bits.
+pub(crate) trait Channel: Copy + PartialEq {
+    /// The alpha the develop shader writes.
+    const OPAQUE: Self;
+}
+
+impl Channel for u8 {
+    const OPAQUE: Self = 255;
+}
+
+impl Channel for u16 {
+    const OPAQUE: Self = u16::MAX;
 }
 
 /// Run `render` until it returns a complete image, at most [`EXPORT_ATTEMPTS`] times.
-pub(crate) fn retry_incomplete(
-    mut render: impl FnMut() -> Result<(u32, u32, Vec<u8>), GpuError>,
-) -> Result<(u32, u32, Vec<u8>), GpuError> {
+pub(crate) fn retry_incomplete<T: Channel>(
+    mut render: impl FnMut() -> Result<(u32, u32, Vec<T>), GpuError>,
+) -> Result<(u32, u32, Vec<T>), GpuError> {
     for attempt in 1..=EXPORT_ATTEMPTS {
         let (w, h, px) = render()?;
         if readback_is_complete(&px) {

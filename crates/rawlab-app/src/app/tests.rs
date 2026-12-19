@@ -1035,3 +1035,33 @@ fn an_exported_jpeg_carries_its_color_space_profile_and_typed_copyright() {
     assert!(has("© 2026 Test".as_bytes()), "copyright written");
     assert!(has(b"rawlab\0"), "software written");
 }
+
+#[test]
+fn a_16_bit_tiff_export_writes_a_tif_file() {
+    use rawlab_core::export::FileFormat;
+    use rawlab_core::presets::ExportFolder;
+
+    let catalog = TempCatalog::new("export-tiff");
+    let Some(mut h) = app(&catalog) else {
+        eprintln!("skipped: no GPU");
+        return;
+    };
+    open_gray_photo(&mut h);
+    let out = catalog.0.join("exports");
+    std::fs::create_dir_all(&out).unwrap();
+    h.state_mut().export_options.folder = ExportFolder::Folder(out.clone());
+    h.state_mut().export_options.settings.format = FileFormat::Tiff;
+    let ctx = h.ctx.clone();
+    assert!(h.state_mut().start_export(&ctx));
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(60)));
+    h.run();
+    let status = h.state().status.clone();
+    let bytes = std::fs::read(out.join("synthetic.tif")).unwrap_or_else(|e| panic!("{e}: {status}"));
+    assert_eq!(&bytes[..4], b"II*\0");
+    // 240 x 160 pixels, 3 channels of 2 bytes, after the tags.
+    assert!(bytes.len() > 240 * 160 * 6, "{} bytes", bytes.len());
+    // Mid gray in 16 bits: the last pixel's red, little-endian, is well inside 0..65535.
+    let n = bytes.len();
+    let red = u16::from_le_bytes([bytes[n - 6], bytes[n - 5]]);
+    assert!((10_000..55_000).contains(&red), "{red}");
+}
