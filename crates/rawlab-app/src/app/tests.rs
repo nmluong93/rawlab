@@ -34,7 +34,14 @@ impl Drop for TempCatalog {
 
 /// A GPU renderer of its own for one test, or `None` (test skipped) without an adapter.
 fn gpu_renderer() -> Option<WgpuTestRenderer> {
-    let setup = default_wgpu_setup();
+    let mut setup = default_wgpu_setup();
+    // No Vulkan debug names. Debug builds turn them on, and the Vulkan loader on Linux CI
+    // (1.3.275) crashes in vkSetDebugUtilsObjectNameEXT while another test's instance is
+    // created or destroyed: plain `cargo test` runs these tests in one process, each with an
+    // instance of its own, and crashed in about half the runs.
+    if let egui_wgpu::WgpuSetup::CreateNew(new) = &mut setup {
+        new.instance_descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+    }
     let instance = pollster::block_on(setup.new_instance());
     let state = pollster::block_on(egui_wgpu::RenderState::create(
         &egui_wgpu::WgpuConfiguration {

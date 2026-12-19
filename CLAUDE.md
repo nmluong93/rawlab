@@ -262,6 +262,11 @@ Follow these in every change. A PR that breaks one says why in its description.
   the tests passed. For the same reason a whole-app test waits for the app's background jobs
   before it ends (`AppHarness` in `app/tests.rs`, `Jobs::wait_idle`), since a job may still
   hold the GPU.
+- **Test GPU instances skip Vulkan debug names** (`InstanceFlags::DEBUG` removed in
+  `gpu_renderer()`, `app/tests.rs`). The Vulkan loader on Linux CI crashes in
+  `vkSetDebugUtilsObjectNameEXT` while another test creates or destroys its instance, which
+  plain `cargo test` does (one process, many tests). CI runs the whole-app tests that way five
+  times to catch it.
 
 ## Workflow
 
