@@ -766,3 +766,51 @@ fn spot_removal_places_resizes_and_deletes_spots_on_the_photo() {
     h.run();
     assert!(!h.state().panel.spots.active);
 }
+
+#[test]
+fn imported_lightroom_presets_are_saved_and_apply_only_their_sliders() {
+    let catalog = TempCatalog::new("import-lr-presets");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    let src_dir = catalog.0.join("lightroom");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    let xmp = src_dir.join("Bright.xmp");
+    let xmp_text = r#"<x:xmpmeta><rdf:RDF><rdf:Description crs:PresetType="Normal"
+        crs:Exposure2012="+1.00" crs:ConvertToGrayscale="True"/></rdf:RDF></x:xmpmeta>"#;
+    std::fs::write(&xmp, xmp_text).unwrap();
+    let template = src_dir.join("Bright.lrtemplate");
+    std::fs::write(
+        &template,
+        r#"s = { title = "Bright", type = "Develop", value = { settings = { Clarity2012 = 20 } } }"#,
+    )
+    .unwrap();
+    let broken = src_dir.join("broken.xmp");
+    std::fs::write(&broken, "<rdf:RDF>").unwrap();
+    let app = h.state_mut();
+    app.import_lightroom_presets(&[xmp.clone(), template, broken]);
+    let names: Vec<&str> = app.presets.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Bright", "Bright (2)"]);
+    assert!(
+        app.status.contains("Imported 2 Lightroom presets"),
+        "{}",
+        app.status
+    );
+    assert!(app.status.contains("ConvertToGrayscale"), "{}", app.status);
+    assert!(app.status.contains("broken.xmp"), "{}", app.status);
+    assert_eq!(
+        std::fs::read_to_string(&xmp).unwrap(),
+        xmp_text,
+        "the original is untouched"
+    );
+    let photo = app.photo.as_mut().unwrap();
+    photo.state.apply_recipe(
+        EditRecipe {
+            contrast: 30.0,
+            ..EditRecipe::default()
+        },
+        "Contrast",
+    );
+    app.preset_action(crate::ui::PresetAction::Apply(0));
+    let r = app.photo.as_ref().unwrap().state.recipe();
+    assert_eq!((r.exposure, r.contrast), (1.0, 30.0));
+}

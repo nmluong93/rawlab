@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::store::{NamedPreset, PresetError};
+use crate::lightroom::{LrSettings, map_settings};
 use crate::recipe::{EditRecipe, ProcessVersion, SettingGroup, copy_settings};
 
 /// Folder name beside the catalog.
@@ -16,12 +17,20 @@ pub struct Preset {
     /// The groups the preset sets; other settings of a photo are left alone.
     pub groups: Vec<SettingGroup>,
     pub settings: EditRecipe,
+    /// For a preset imported from Lightroom, the settings it was made from. Applying it then
+    /// changes only the sliders those settings name, as in Lightroom, not whole groups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lightroom: Option<LrSettings>,
 }
 
 impl Preset {
-    /// Apply to `recipe`: only the preset's groups change.
+    /// Apply to `recipe`: only the preset's groups change (for an imported preset, only the
+    /// sliders it names).
     pub fn apply(&self, recipe: &EditRecipe) -> EditRecipe {
-        copy_settings(&self.settings, recipe, &self.groups)
+        match &self.lightroom {
+            Some(lr) => map_settings(lr, recipe).recipe,
+            None => copy_settings(&self.settings, recipe, &self.groups),
+        }
     }
 }
 
@@ -65,6 +74,7 @@ mod tests {
                 exposure: 2.0,
                 ..Default::default()
             },
+            lightroom: None,
         }
     }
 
@@ -97,6 +107,30 @@ mod tests {
         let r = preset("x").apply(&onto);
         assert_eq!(r.clarity, 25.0);
         assert_eq!(r.exposure, -1.0);
+    }
+
+    #[test]
+    fn an_imported_preset_survives_saving_and_still_applies_key_by_key() {
+        let dir = temp_dir("imported");
+        let src = r#"<rdf:RDF><rdf:Description crs:Exposure2012="+1.00"/></rdf:RDF>"#;
+        let mut imported = crate::lightroom::read_preset_text(src, "xmp", "Bright")
+            .unwrap()
+            .preset;
+        save_preset(&dir, &imported).unwrap();
+        let loaded = load_presets::<Preset>(&dir).0.remove(0);
+        assert_eq!(loaded, imported);
+        let onto = EditRecipe {
+            contrast: 20.0,
+            ..Default::default()
+        };
+        let r = loaded.apply(&onto);
+        assert_eq!((r.exposure, r.contrast), (1.0, 20.0));
+        // A preset saved before imports existed has no Lightroom settings and reads as before.
+        imported.lightroom = None;
+        let json = serde_json::to_string(&imported).unwrap();
+        assert!(!json.contains("lightroom"));
+        assert_eq!(serde_json::from_str::<Preset>(&json).unwrap(), imported);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

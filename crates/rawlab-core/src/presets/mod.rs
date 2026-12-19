@@ -10,4 +10,4 @@ mod store;
 
 pub use develop::{PRESETS_DIR, Preset};
 pub use export::{EXPORT_PRESETS_DIR, ExportFolder, ExportOptions, ExportPreset};
-pub use store::{NamedPreset, PresetError, delete_preset, load_presets, save_preset};
+pub use store::{NamedPreset, PresetError, delete_preset, load_presets, preset_file_name, save_preset};

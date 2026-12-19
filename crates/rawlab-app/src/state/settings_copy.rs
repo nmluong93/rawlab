@@ -81,6 +81,7 @@ pub fn new_preset(name: &str, groups: &GroupChoice, recipe: &EditRecipe) -> Resu
         name: name.into(),
         groups: groups.0.clone(),
         settings: recipe.clone(),
+        lightroom: None,
     })
 }
 

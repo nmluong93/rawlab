@@ -727,3 +727,31 @@ fn the_masks_section_sets_tone_and_detail() {
     );
     assert_eq!(h.state().0.recipe().clarity, 0.0, "global slider untouched");
 }
+
+#[test]
+fn the_presets_section_offers_lightroom_import_and_applies_presets() {
+    use rawlab_core::presets::Preset;
+    let presets = vec![Preset {
+        name: "Warm".into(),
+        groups: vec![rawlab_core::SettingGroup::WhiteBalance],
+        settings: rawlab_core::EditRecipe::default(),
+        lightroom: None,
+    }];
+    let mut h = Harness::builder().with_size([360.0, 400.0]).build_ui_state(
+        |ui, (presets, action): &mut (Vec<Preset>, Option<super::PresetAction>)| {
+            if let Some(a) = super::presets_section(ui, presets) {
+                *action = Some(a);
+            }
+        },
+        (presets, None),
+    );
+    h.run();
+    h.get_by_label("Presets").click();
+    h.run();
+    h.get_by_label("Import Lightroom presets...").click();
+    h.run();
+    assert_eq!(h.state().1, Some(super::PresetAction::ImportLightroom));
+    h.get_by_label("Warm").click();
+    h.run();
+    assert_eq!(h.state().1, Some(super::PresetAction::Apply(0)));
+}
