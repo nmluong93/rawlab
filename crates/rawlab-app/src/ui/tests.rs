@@ -799,7 +799,7 @@ fn keywords_are_added_and_removed_in_the_info_panel() {
     );
     assert!(h.state().input.is_empty(), "the field clears after adding");
     assert_eq!(h.state().photo.keywords, ["Beach", "family trip", "sunset"]);
-    h.get_by_label("Beach ✖").click();
+    h.get_by_label("Remove Beach").click();
     h.run();
     assert_eq!(h.state().edits.last(), Some(&KeywordEdit::Remove("Beach".into())));
     assert_eq!(h.state().photo.keywords, ["family trip", "sunset"]);

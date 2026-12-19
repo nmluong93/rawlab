@@ -273,7 +273,6 @@ fn cell(
     action
 }
 
-/// Facts about the selected photo, with its rating and flag; returns a mark the user clicked.
 /// The info panel for the active photo. Marks and keyword changes apply to the `targets`
 /// selected photos; `keyword_input` holds the keywords being typed.
 pub fn photo_info(
@@ -341,8 +340,10 @@ fn keyword_section(
             ui.weak("None");
         }
         for k in keywords {
-            if ui
-                .button(format!("{k} ✖"))
+            let button = ui.button(format!("{k} ✖"));
+            // Read out as words, not as the ✖ symbol.
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {k}")));
+            if button
                 .on_hover_text(format!("Remove \"{k}\" from {photos}"))
                 .clicked()
             {

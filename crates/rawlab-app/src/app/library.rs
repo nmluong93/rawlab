@@ -248,7 +248,8 @@ impl RawlabApp {
             .resizable(true)
             .default_size(260.0)
             .show(ui, |ui| {
-                photo_info(ui, selected, missing, &mut self.keyword_input, targets)
+                let input = self.keyword_input.for_photo(selected.map(|p| p.id));
+                photo_info(ui, selected, missing, input, targets)
             })
             .inner;
         match info {

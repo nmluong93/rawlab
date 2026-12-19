@@ -163,7 +163,8 @@ fn read_copy(copy: &Path) -> Result<LrCatalog, LightroomError> {
     Ok(out)
 }
 
-/// Every image's keywords, by image id. A catalog without keyword tables has none.
+/// Every image's keywords, by image id, cleaned for storing. A catalog without keyword tables
+/// has none.
 fn read_keywords(conn: &Connection) -> HashMap<i64, Vec<String>> {
     let mut out: HashMap<i64, Vec<String>> = HashMap::new();
     let Ok(mut stmt) = conn.prepare(
@@ -178,7 +179,10 @@ fn read_keywords(conn: &Connection) -> HashMap<i64, Vec<String>> {
         return out;
     };
     for (image, name) in rows.flatten() {
-        out.entry(image).or_default().push(name);
+        // Cleaned as a typed keyword is (no separator or other control characters).
+        if let Some(name) = crate::catalog::clean_keyword(&name) {
+            out.entry(image).or_default().push(name);
+        }
     }
     out
 }
@@ -305,7 +309,11 @@ mod tests {
             ],
         )
         .unwrap();
-        crate::synthetic::lightroom_keywords(&lrcat, &[(1, "Beach"), (1, "Family"), (2, "Zoo")]).unwrap();
+        crate::synthetic::lightroom_keywords(
+            &lrcat,
+            &[(1, "Beach"), (1, "Family"), (1, "   "), (2, " Zo\u{1f}o ")],
+        )
+        .unwrap();
         let before = std::fs::read(&lrcat).unwrap();
         let scratch = dir.join("scratch");
         let cat = read_catalog(&lrcat, &scratch).unwrap();

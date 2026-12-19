@@ -1306,6 +1306,29 @@ mod selection {
         l.set_has_thumbnail(PhotoId(2));
         assert!(l.photos()[0].has_thumbnail);
     }
+
+    #[test]
+    fn keyword_edits_update_counts_and_the_keyword_filter() {
+        let mut l = library(3);
+        l.edit_keywords(&[PhotoId(1), PhotoId(2)], &KeywordEdit::Add(vec!["Beach".into()]));
+        l.set_filter(LibraryFilter {
+            keyword: Some("beach".into()),
+            ..LibraryFilter::default()
+        });
+        assert_eq!(l.keywords(), &[("Beach".to_string(), 2)]);
+        let shown: Vec<PhotoId> = l.photos().iter().map(|p| p.id).collect();
+        assert_eq!(shown, vec![PhotoId(1), PhotoId(2)]);
+
+        l.edit_keywords(&[PhotoId(3)], &KeywordEdit::Add(vec!["BEACH".into()]));
+        assert_eq!(l.keywords(), &[("Beach".to_string(), 3)], "the known spelling");
+        assert_eq!(l.photos().len(), 3);
+
+        l.edit_keywords(&[PhotoId(1), PhotoId(2)], &KeywordEdit::Remove("beach".into()));
+        assert_eq!(l.photos().len(), 1);
+        l.edit_keywords(&[PhotoId(3)], &KeywordEdit::Remove("Beach".into()));
+        assert!(l.keywords().is_empty(), "the last use drops it");
+        assert!(l.photos().is_empty(), "hidden under the keyword filter");
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Culling: the marks a key sets (stars, pick, reject, color labels) and the Library filter
 //! that hides photos by those marks, by edits or by file name.
 
+use rawlab_core::catalog::keyword_key;
 use rawlab_core::{CatalogPhoto, ColorLabel, Flag, MAX_RATING};
 
 /// A mark set from the keyboard or a menu.
@@ -156,12 +157,10 @@ impl LibraryFilter {
             && self.flag.matches(photo.flag)
             && self.label.is_none_or(|l| photo.label == l)
             && (!self.edited_only || photo.edited)
-            && self.keyword.as_ref().is_none_or(|k| {
-                photo
-                    .keywords
-                    .iter()
-                    .any(|pk| pk.to_lowercase() == k.to_lowercase())
-            })
+            && self
+                .keyword
+                .as_ref()
+                .is_none_or(|k| photo.keywords.iter().any(|pk| keyword_key(pk) == keyword_key(k)))
             && (text.is_empty() || {
                 let text = text.to_lowercase();
                 photo.file_name.to_lowercase().contains(&text)

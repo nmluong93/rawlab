@@ -87,7 +87,7 @@ pub use files::open_dialog_extensions;
 pub use gate::{Gate, gate_text, taken_over_status};
 pub use histogram::{HistogramKey, HistogramRequests};
 pub use history::snapshot_name;
-pub use keywords::KeywordEdit;
+pub use keywords::{KeywordEdit, KeywordInput};
 pub use launch::{LaunchArgs, smoke_test_done};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{

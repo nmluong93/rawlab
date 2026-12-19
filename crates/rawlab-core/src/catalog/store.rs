@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::recipe::{EditRecipe, RecipeError};
 
+use super::keywords::{KEYWORDS_COLUMN, split_keywords};
 use super::marks::{ColorLabel, Flag};
 use super::schema::{check_version, migrate};
 
@@ -82,9 +83,7 @@ pub struct Catalog {
 
 const PHOTO_COLUMNS: &str = "p.id, p.path, p.file_name, p.camera, p.lens, p.captured_at, \
      p.recipe IS NOT NULL, EXISTS (SELECT 1 FROM thumbnails t WHERE t.photo_id = p.id), \
-     p.rating, p.flag, p.label, \
-     (SELECT group_concat(k.name, char(31)) FROM photo_keywords pk \
-      JOIN keywords k ON k.id = pk.keyword_id WHERE pk.photo_id = p.id)";
+     p.rating, p.flag, p.label";
 
 /// Switch the catalog to WAL, which lets readers and one writer work at once (the UI reads
 /// while an import writes). The switch needs the file to itself, and SQLite reports a clash
@@ -184,7 +183,7 @@ impl Catalog {
     /// Every photo, oldest capture first (photos without a capture time last), then by name.
     pub fn photos(&self) -> Result<Vec<CatalogPhoto>, CatalogError> {
         let sql = format!(
-            "SELECT {PHOTO_COLUMNS} FROM photos p \
+            "SELECT {PHOTO_COLUMNS}, {KEYWORDS_COLUMN} FROM photos p \
              ORDER BY p.captured_at IS NULL, p.captured_at, p.file_name, p.id"
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -194,7 +193,7 @@ impl Catalog {
 
     /// One photo.
     pub fn photo(&self, id: PhotoId) -> Result<CatalogPhoto, CatalogError> {
-        let sql = format!("SELECT {PHOTO_COLUMNS} FROM photos p WHERE p.id = ?1");
+        let sql = format!("SELECT {PHOTO_COLUMNS}, {KEYWORDS_COLUMN} FROM photos p WHERE p.id = ?1");
         self.conn
             .query_row(&sql, [id.0], |r| self.photo_from_row(r))
             .optional()?
@@ -385,7 +384,7 @@ fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPhoto> {
         rating: r.get::<_, i64>(8)?.clamp(0, super::MAX_RATING as i64) as u8,
         flag: Flag::from_db(r.get(9)?),
         label: ColorLabel::from_db(r.get(10)?),
-        keywords: super::keywords::split_keywords(r.get::<_, Option<String>>(11)?),
+        keywords: split_keywords(r.get::<_, Option<String>>(11)?),
     })
 }
 

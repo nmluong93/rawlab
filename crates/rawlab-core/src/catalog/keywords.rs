@@ -1,6 +1,7 @@
 //! Keywords: words a photographer tags photos with to find them again. A keyword is stored
-//! once by name (case does not matter: "Beach" and "beach" are one keyword) and linked to the
-//! photos that carry it; one no photo carries any more is deleted.
+//! once by name (case does not matter: "Beach" and "beach" are one keyword, compared through
+//! [`keyword_key`]) and linked to the photos that carry it; one no photo carries any more is
+//! deleted (a trigger in the schema, and [`Catalog::add_keywords`] for one never linked).
 
 use rusqlite::params;
 
@@ -9,19 +10,36 @@ use super::{Catalog, CatalogError, PhotoId};
 /// Longest keyword kept, in characters.
 pub const MAX_KEYWORD_LEN: usize = 100;
 
-/// Separator between names in the photo query's `group_concat` (never part of a name).
+/// Separator between names in [`KEYWORDS_COLUMN`]'s `group_concat` (never part of a name,
+/// since [`clean_keyword`] drops control characters).
 const NAME_SEPARATOR: char = '\u{1f}';
 
-/// The keywords typed in `text`, separated by commas or semicolons: trimmed, without control
-/// characters, cut to [`MAX_KEYWORD_LEN`], without empty ones or repeats (ignoring case), in
-/// the order typed.
+/// The photo query column listing a photo's keyword names, joined by [`NAME_SEPARATOR`]
+/// (`char(31)`; a test checks the two agree).
+pub(super) const KEYWORDS_COLUMN: &str = "(SELECT group_concat(k.name, char(31)) \
+     FROM photo_keywords pk JOIN keywords k ON k.id = pk.keyword_id WHERE pk.photo_id = p.id)";
+
+/// The form two keyword names are compared in: equal keys are the same keyword. The one
+/// definition of "ignoring case", used by the catalog and the app alike.
+pub fn keyword_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
+/// One keyword name cleaned for storing: without control characters, trimmed and cut to
+/// [`MAX_KEYWORD_LEN`]; `None` when nothing is left.
+pub(crate) fn clean_keyword(raw: &str) -> Option<String> {
+    let clean: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let name: String = clean.trim().chars().take(MAX_KEYWORD_LEN).collect();
+    let name = name.trim_end();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The keywords typed in `text`, separated by commas or semicolons: cleaned (see
+/// [`clean_keyword`]), without repeats (ignoring case), in the order typed.
 pub fn parse_keywords(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for part in text.split([',', ';']) {
-        let clean: String = part.chars().filter(|c| !c.is_control()).collect();
-        let name: String = clean.trim().chars().take(MAX_KEYWORD_LEN).collect();
-        let name = name.trim_end().to_string();
-        if !name.is_empty() && !out.iter().any(|k| k.to_lowercase() == name.to_lowercase()) {
+    for name in text.split([',', ';']).filter_map(clean_keyword) {
+        if !out.iter().any(|k| keyword_key(k) == keyword_key(&name)) {
             out.push(name);
         }
     }
@@ -33,71 +51,64 @@ pub(super) fn split_keywords(joined: Option<String>) -> Vec<String> {
     let mut names: Vec<String> = joined
         .map(|j| j.split(NAME_SEPARATOR).map(str::to_string).collect())
         .unwrap_or_default();
-    names.sort_by_key(|n| n.to_lowercase());
+    names.sort_by_key(|n| keyword_key(n));
     names
 }
 
 impl Catalog {
     /// Give every photo in `ids` the keywords `names` (see [`parse_keywords`]), in one
     /// transaction. A keyword that exists under another case keeps its first spelling.
+    /// Photos no longer in the catalog are skipped.
     pub fn add_keywords(&mut self, ids: &[PhotoId], names: &[String]) -> Result<(), CatalogError> {
         let tx = self.conn.savepoint()?;
         {
             let mut add_name =
-                tx.prepare("INSERT INTO keywords (name) VALUES (?1) ON CONFLICT DO NOTHING")?;
+                tx.prepare("INSERT INTO keywords (name, key) VALUES (?1, ?2) ON CONFLICT (key) DO NOTHING")?;
             let mut link = tx.prepare(
                 "INSERT INTO photo_keywords (photo_id, keyword_id)
-                 SELECT ?1, id FROM keywords WHERE name = ?2
+                 SELECT ?1, id FROM keywords WHERE key = ?2
                  ON CONFLICT DO NOTHING",
             )?;
+            let mut drop_unused = tx.prepare(
+                "DELETE FROM keywords WHERE key = ?1
+                 AND NOT EXISTS (SELECT 1 FROM photo_keywords pk WHERE pk.keyword_id = keywords.id)",
+            )?;
             for name in names {
-                add_name.execute([name])?;
+                let key = keyword_key(name);
+                add_name.execute(params![name, key])?;
                 for id in ids {
                     // A photo removed meanwhile fails its foreign key; skip it.
-                    match link.execute(params![id.0, name]) {
+                    match link.execute(params![id.0, key]) {
                         Ok(_) => {}
                         Err(rusqlite::Error::SqliteFailure(e, _))
                             if e.code == rusqlite::ErrorCode::ConstraintViolation => {}
                         Err(e) => return Err(e.into()),
                     }
                 }
+                // No photo took it (none given, or all gone): do not keep it.
+                drop_unused.execute([&key])?;
             }
         }
         tx.commit()?;
         Ok(())
     }
 
-    /// Take the keyword `name` off every photo in `ids`, in one transaction; the keyword is
-    /// deleted once no photo carries it.
+    /// Take the keyword `name` (any case) off every photo in `ids`, in one transaction; the
+    /// schema's trigger deletes it once no photo carries it.
     pub fn remove_keyword(&mut self, ids: &[PhotoId], name: &str) -> Result<(), CatalogError> {
         let tx = self.conn.savepoint()?;
         {
             let mut unlink = tx.prepare(
                 "DELETE FROM photo_keywords
-                 WHERE photo_id = ?1 AND keyword_id = (SELECT id FROM keywords WHERE name = ?2)",
+                 WHERE photo_id = ?1 AND keyword_id = (SELECT id FROM keywords WHERE key = ?2)",
             )?;
+            let key = keyword_key(name);
             for id in ids {
-                unlink.execute(params![id.0, name])?;
+                unlink.execute(params![id.0, key])?;
             }
         }
-        tx.execute(
-            "DELETE FROM keywords WHERE name = ?1
-             AND NOT EXISTS (SELECT 1 FROM photo_keywords pk WHERE pk.keyword_id = keywords.id)",
-            [name],
-        )?;
         tx.commit()?;
         Ok(())
-    }
-
-    /// Every keyword in use, with how many photos carry it, sorted by name ignoring case.
-    pub fn keywords(&self) -> Result<Vec<(String, usize)>, CatalogError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT k.name, COUNT(pk.photo_id) FROM keywords k
-             JOIN photo_keywords pk ON pk.keyword_id = k.id
-             GROUP BY k.id ORDER BY k.name COLLATE NOCASE",
-        )?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?;
-        Ok(rows.collect::<Result<_, _>>()?)
     }
 }
 
@@ -127,6 +138,27 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    /// Every row of the keywords table (orphans included), with how many photos carry it,
+    /// sorted by key.
+    fn stored(c: &Catalog) -> Vec<(String, i64)> {
+        let mut stmt = c
+            .conn
+            .prepare(
+                "SELECT k.name, COUNT(pk.photo_id) FROM keywords k
+                 LEFT JOIN photo_keywords pk ON pk.keyword_id = k.id
+                 GROUP BY k.id ORDER BY k.key",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    fn row(name: &str, n: i64) -> (String, i64) {
+        (name.to_string(), n)
+    }
+
     #[test]
     fn typed_keywords_are_split_cleaned_and_deduplicated() {
         assert_eq!(
@@ -137,6 +169,11 @@ mod tests {
         let long = "x".repeat(150);
         assert_eq!(parse_keywords(&long)[0].chars().count(), MAX_KEYWORD_LEN);
         assert!(!parse_keywords("a\u{1f}b")[0].contains(NAME_SEPARATOR));
+    }
+
+    #[test]
+    fn the_sql_separator_is_the_rust_one() {
+        assert!(KEYWORDS_COLUMN.contains(&format!("char({})", NAME_SEPARATOR as u32)));
     }
 
     #[test]
@@ -152,14 +189,19 @@ mod tests {
             "one Beach, sorted"
         );
         assert_eq!(photos[2].keywords, ["Beach", "Zebra"]);
-        assert_eq!(
-            c.keywords().unwrap(),
-            [
-                ("Beach".to_string(), 3),
-                ("sunset".to_string(), 2),
-                ("Zebra".to_string(), 2)
-            ]
-        );
+        assert_eq!(stored(&c), [row("Beach", 3), row("sunset", 2), row("Zebra", 2)]);
+    }
+
+    #[test]
+    fn case_is_ignored_beyond_ascii() {
+        let (mut c, ids) = catalog_with(1);
+        c.add_keywords(&ids, &names(&["Élan"])).unwrap();
+        c.add_keywords(&ids, &names(&["élan", "ÄRGER"])).unwrap();
+        assert_eq!(c.photos().unwrap()[0].keywords, ["ÄRGER", "Élan"]);
+        c.remove_keyword(&ids, "élan").unwrap();
+        c.remove_keyword(&ids, "ärger").unwrap();
+        assert!(c.photos().unwrap()[0].keywords.is_empty());
+        assert!(stored(&c).is_empty());
     }
 
     #[test]
@@ -167,14 +209,9 @@ mod tests {
         let (mut c, ids) = catalog_with(2);
         c.add_keywords(&ids, &names(&["Beach"])).unwrap();
         c.remove_keyword(&ids[..1], "BEACH").unwrap();
-        assert_eq!(c.keywords().unwrap(), [("Beach".to_string(), 1)]);
+        assert_eq!(stored(&c), [row("Beach", 1)]);
         c.remove_keyword(&ids[1..], "beach").unwrap();
-        assert!(c.keywords().unwrap().is_empty());
-        let left: i64 = c
-            .conn
-            .query_row("SELECT COUNT(*) FROM keywords", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(left, 0);
+        assert!(stored(&c).is_empty());
     }
 
     #[test]
@@ -184,6 +221,17 @@ mod tests {
             .unwrap();
         c.remove(ids[0]).unwrap();
         assert_eq!(c.photos().unwrap()[0].keywords, Vec::<String>::new());
-        assert!(c.keywords().unwrap().is_empty(), "no photo carries it any more");
+        assert!(stored(&c).is_empty(), "no photo carries it any more");
+    }
+
+    #[test]
+    fn a_keyword_no_photo_takes_is_not_kept() {
+        let (mut c, ids) = catalog_with(1);
+        c.add_keywords(&[], &names(&["Beach"])).unwrap();
+        c.add_keywords(&[PhotoId(999)], &names(&["Alps"])).unwrap();
+        assert!(stored(&c).is_empty());
+        // A later spelling is then the one stored.
+        c.add_keywords(&ids, &names(&["beach"])).unwrap();
+        assert_eq!(stored(&c), [row("beach", 1)]);
     }
 }

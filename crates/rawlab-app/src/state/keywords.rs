@@ -1,7 +1,8 @@
 //! Keywords in the Library: adding and removing them on the selected photos (mirroring what
 //! the catalog stored), the keyword list for the filter, and the status line.
 
-use rawlab_core::CatalogPhoto;
+use rawlab_core::catalog::keyword_key;
+use rawlab_core::{CatalogPhoto, PhotoId};
 
 /// A change to the keywords of some photos.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +18,7 @@ impl KeywordEdit {
     /// known (`known`, every keyword in the catalog) keeps its spelling, and the list stays
     /// sorted ignoring case.
     pub fn apply(&self, photo: &mut CatalogPhoto, known: &[(String, usize)]) {
-        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        let same = |a: &str, b: &str| keyword_key(a) == keyword_key(b);
         match self {
             KeywordEdit::Add(names) => {
                 for name in names {
@@ -27,7 +28,7 @@ impl KeywordEdit {
                     let spelled = known.iter().find(|(k, _)| same(k, name)).map_or(name, |(k, _)| k);
                     photo.keywords.push(spelled.clone());
                 }
-                photo.keywords.sort_by_key(|k| k.to_lowercase());
+                photo.keywords.sort_by_key(|k| keyword_key(k));
             }
             KeywordEdit::Remove(name) => photo.keywords.retain(|k| !same(k, name)),
         }
@@ -50,13 +51,32 @@ impl KeywordEdit {
     }
 }
 
+/// The keywords being typed in the info panel, kept for one active photo: text half typed
+/// for one photo is dropped when another becomes active, so Enter cannot add it there.
+#[derive(Debug, Default)]
+pub struct KeywordInput {
+    text: String,
+    photo: Option<PhotoId>,
+}
+
+impl KeywordInput {
+    /// The text to edit while `photo` is active (cleared if the active photo changed).
+    pub fn for_photo(&mut self, photo: Option<PhotoId>) -> &mut String {
+        if self.photo != photo {
+            self.photo = photo;
+            self.text.clear();
+        }
+        &mut self.text
+    }
+}
+
 /// Every keyword the photos carry, with how many carry it, sorted by name ignoring case.
 /// Spellings that differ only in case count as one, under the first spelling met.
 pub fn keyword_counts(photos: &[CatalogPhoto]) -> Vec<(String, usize)> {
     let mut counts: Vec<(String, usize)> = Vec::new();
     let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for k in photos.iter().flat_map(|p| &p.keywords) {
-        let key = k.to_lowercase();
+        let key = keyword_key(k);
         match index.get(&key) {
             Some(&i) => counts[i].1 += 1,
             None => {
@@ -65,7 +85,7 @@ pub fn keyword_counts(photos: &[CatalogPhoto]) -> Vec<(String, usize)> {
             }
         }
     }
-    counts.sort_by_key(|(k, _)| k.to_lowercase());
+    counts.sort_by_key(|(k, _)| keyword_key(k));
     counts
 }
 
@@ -73,7 +93,7 @@ pub fn keyword_counts(photos: &[CatalogPhoto]) -> Vec<(String, usize)> {
 mod tests {
     use std::path::PathBuf;
 
-    use rawlab_core::{ColorLabel, Flag, PhotoId};
+    use rawlab_core::{ColorLabel, Flag};
 
     use super::*;
 
@@ -131,5 +151,19 @@ mod tests {
             KeywordEdit::Remove("Beach".into()).status(2),
             "Removed the keyword \"Beach\" from 2 photos."
         );
+    }
+
+    #[test]
+    fn typed_text_stays_with_its_photo() {
+        let mut input = KeywordInput::default();
+        input.for_photo(Some(PhotoId(1))).push_str("Bea");
+        assert_eq!(input.for_photo(Some(PhotoId(1))), "Bea");
+        assert_eq!(
+            input.for_photo(Some(PhotoId(2))),
+            "",
+            "another photo starts empty"
+        );
+        input.for_photo(Some(PhotoId(2))).push_str("xy");
+        assert_eq!(input.for_photo(None), "");
     }
 }
