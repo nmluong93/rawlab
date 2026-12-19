@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -79,12 +80,29 @@ pub type CardScan = (Vec<CardPhoto>, Vec<(PathBuf, String)>);
 pub struct Jobs {
     tx: Sender<Job>,
     rx: Receiver<Job>,
+    /// How many [`Jobs::spawn`] threads are still running. Tests wait for it to reach zero
+    /// before they end ([`Jobs::wait_idle`]): a job that still holds the GPU when the test
+    /// process exits can crash Mesa's software driver (see CLAUDE.md, Testing).
+    running: Arc<AtomicUsize>,
+}
+
+/// Counts a running job down when its thread ends, also when the job panics.
+struct RunningGuard(Arc<AtomicUsize>);
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Jobs {
     pub fn new() -> Self {
         let (tx, rx) = channel();
-        Self { tx, rx }
+        Self {
+            tx,
+            rx,
+            running: Arc::new(AtomicUsize::new(0)),
+        }
     }
 
     /// Run `work` on a new thread. Its result is queued for [`Jobs::finished`] and the UI is
@@ -92,10 +110,27 @@ impl Jobs {
     pub fn spawn(&self, ctx: &egui::Context, work: impl FnOnce() -> Job + Send + 'static) {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        self.running.fetch_add(1, Ordering::SeqCst);
+        let guard = RunningGuard(self.running.clone());
         std::thread::spawn(move || {
+            let _guard = guard;
             let _ = tx.send(work());
             ctx.request_repaint();
         });
+    }
+
+    /// Wait until every [`Jobs::spawn`] job has ended, at most `timeout`. True when they all
+    /// did. Reporting jobs (the lock heartbeat) are not counted: they run until told to stop.
+    #[cfg(test)]
+    pub fn wait_idle(&self, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        while self.running.load(Ordering::SeqCst) > 0 {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
     }
 
     /// Results of jobs that have finished since the last call, without waiting.
@@ -121,6 +156,25 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_idle_waits_for_running_jobs_even_one_that_panics() {
+        let jobs = Jobs::new();
+        let ctx = egui::Context::default();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        jobs.spawn(&ctx, move || {
+            let _ = wait.recv();
+            Job::Straightened(1, None)
+        });
+        jobs.spawn(&ctx, || panic!("a job that fails"));
+        assert!(
+            !jobs.wait_idle(Duration::from_millis(50)),
+            "one job is still waiting"
+        );
+        go.send(()).unwrap();
+        assert!(jobs.wait_idle(Duration::from_secs(5)));
+        assert!(jobs.finished().any(|j| matches!(j, Job::Straightened(1, None))));
+    }
 
     #[test]
     fn a_reporting_job_can_report_many_times() {

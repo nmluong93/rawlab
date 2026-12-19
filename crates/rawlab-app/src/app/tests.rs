@@ -34,7 +34,14 @@ impl Drop for TempCatalog {
 
 /// A GPU renderer of its own for one test, or `None` (test skipped) without an adapter.
 fn gpu_renderer() -> Option<WgpuTestRenderer> {
-    let setup = default_wgpu_setup();
+    let mut setup = default_wgpu_setup();
+    // No Vulkan debug names. Debug builds turn them on, and the Vulkan loader on Linux CI
+    // (1.3.275) crashes in vkSetDebugUtilsObjectNameEXT while another test's instance is
+    // created or destroyed: plain `cargo test` runs these tests in one process, each with an
+    // instance of its own, and crashed in about half the runs.
+    if let egui_wgpu::WgpuSetup::CreateNew(new) = &mut setup {
+        new.instance_descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+    }
     let instance = pollster::block_on(setup.new_instance());
     let state = pollster::block_on(egui_wgpu::RenderState::create(
         &egui_wgpu::WgpuConfiguration {
@@ -54,8 +61,35 @@ fn gpu_renderer() -> Option<WgpuTestRenderer> {
     }
 }
 
+/// The app harness of one test. When the test ends it waits for the app's background jobs
+/// before the app (and its GPU device) goes: a job still rendering when the test process exits
+/// can crash Mesa's software driver after every test passed.
+struct AppHarness(Harness<'static, RawlabApp>);
+
+impl std::ops::Deref for AppHarness {
+    type Target = Harness<'static, RawlabApp>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for AppHarness {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for AppHarness {
+    fn drop(&mut self) {
+        let idle = self.0.state().jobs.wait_idle(Duration::from_secs(60));
+        if !idle && !std::thread::panicking() {
+            panic!("background jobs still running a minute after the test ended");
+        }
+    }
+}
+
 /// The whole app in a 1200x800 window, or `None` without a GPU.
-fn app(catalog: &TempCatalog) -> Option<Harness<'static, RawlabApp>> {
+fn app(catalog: &TempCatalog) -> Option<AppHarness> {
     let renderer = gpu_renderer()?;
     let path = catalog.0.clone();
     // An edit schedules an autosave half a second later (two steps at kittest's quarter-second
@@ -68,7 +102,7 @@ fn app(catalog: &TempCatalog) -> Option<Harness<'static, RawlabApp>> {
         .renderer(renderer)
         .build_eframe(move |cc| RawlabApp::with_library(cc, None, Some(path)).expect("app starts"));
     h.run();
-    Some(h)
+    Some(AppHarness(h))
 }
 
 /// Hand the app a decoded synthetic photo, as the decode job does after File > Open.

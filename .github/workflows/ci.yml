@@ -56,6 +56,12 @@ jobs:
       # state by accident, which plain `cargo test` threads can hide.
       - name: Tests (parallel)
         run: cargo nextest run --workspace --no-fail-fast
+      # Plain `cargo test` runs all whole-app tests of rawlab-app in one process, each with a
+      # GPU device of its own, which nextest never does. That once crashed Mesa's Vulkan stack
+      # in about half the runs, so run it a few times to catch such a crash coming back.
+      - name: Whole-app tests in one process (Linux)
+        if: runner.os == 'Linux'
+        run: for i in 1 2 3 4 5; do cargo test -q -p rawlab-app --bin rawlab; done
       # Starts the real app in a real window, draws a few frames and quits. Catches a window,
       # GPU or startup failure that the headless UI tests cannot see. macOS only: it is the
       # target, and the Linux runner has no display. Reuses the debug build from the tests.
