@@ -70,6 +70,8 @@ pub struct RawlabApp {
     pub(super) opening: Option<String>,
     pub(super) exporting: Option<String>,
     pub(super) importing: Option<String>,
+    /// The keywords being typed in the Library info panel.
+    pub(super) keyword_input: String,
     /// An Auto request is running; further requests wait until it reports back.
     pub(super) auto_running: bool,
     pub(super) status: String,
@@ -165,6 +167,7 @@ impl RawlabApp {
             reloading: None,
             exporting: None,
             importing: None,
+            keyword_input: String::new(),
             auto_running: false,
             status: String::new(),
             export_options: ExportOptions::default(),

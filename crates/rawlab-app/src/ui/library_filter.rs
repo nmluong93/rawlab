@@ -5,7 +5,12 @@ use rawlab_core::{ColorLabel, Flag, MAX_RATING};
 use crate::state::{FlagFilter, LibraryFilter, Mark};
 
 /// The filter bar above the grid. Returns the new filter when the user changed it.
-pub fn filter_bar(ui: &mut egui::Ui, current: &LibraryFilter) -> Option<LibraryFilter> {
+/// `keywords` lists the catalog's keywords (with photo counts) for the keyword filter.
+pub fn filter_bar(
+    ui: &mut egui::Ui,
+    current: &LibraryFilter,
+    keywords: &[(String, usize)],
+) -> Option<LibraryFilter> {
     let mut f = current.clone();
     ui.horizontal(|ui| {
         ui.label("Filter:");
@@ -37,12 +42,25 @@ pub fn filter_bar(ui: &mut egui::Ui, current: &LibraryFilter) -> Option<LibraryF
             })
             .response
             .accessible_name("Label filter");
+        if !keywords.is_empty() || f.keyword.is_some() {
+            let _ = egui::ComboBox::from_id_salt("filter-keyword")
+                .selected_text(f.keyword.as_deref().unwrap_or("Any keyword"))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut f.keyword, None, "Any keyword");
+                    for (k, n) in keywords {
+                        ui.selectable_value(&mut f.keyword, Some(k.clone()), format!("{k} ({n})"));
+                    }
+                })
+                .response
+                .accessible_name("Keyword filter");
+        }
         ui.checkbox(&mut f.edited_only, "Edited");
-        ui.add(
+        let search = ui.add(
             egui::TextEdit::singleline(&mut f.text)
-                .hint_text("File name")
-                .desired_width(140.0),
+                .hint_text("File name or keyword")
+                .desired_width(160.0),
         );
+        let _ = search.accessible_name("Search");
         if ui
             .add_enabled(f.is_active(), egui::Button::new("Clear"))
             .on_hover_text("Show every photo")

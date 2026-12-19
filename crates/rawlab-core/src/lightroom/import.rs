@@ -146,6 +146,9 @@ fn add_photo(
         if photo.label != ColorLabel::None {
             catalog.set_label(&[id], photo.label)?;
         }
+        if !photo.keywords.is_empty() {
+            catalog.add_keywords(&[id], &photo.keywords)?;
+        }
         if let Some((recipe, _)) = &recipe
             && *recipe != EditRecipe::default()
         {
@@ -259,6 +262,7 @@ mod tests {
             ],
         )
         .unwrap();
+        crate::synthetic::lightroom_keywords(&lrcat, &[(1, "Beach"), (4, "Kept out")]).unwrap();
         let lr = read_catalog(&lrcat, &dir.join("scratch")).unwrap();
         let mut catalog = Catalog::open_in_memory().unwrap();
         // C was already imported and edited in rawlab.
@@ -292,6 +296,7 @@ mod tests {
         let by_name = |n: &str| all.iter().find(|p| p.path.ends_with(n)).unwrap();
         let a = by_name("A.ARW");
         assert_eq!((a.rating, a.flag, a.label), (3, Flag::Pick, ColorLabel::Green));
+        assert_eq!(a.keywords, ["Beach"]);
         let ra = catalog.recipe(a.id).unwrap();
         assert_eq!((ra.exposure, ra.clarity), (0.7, 15.0));
         let want = Crop {
@@ -307,6 +312,7 @@ mod tests {
         assert_eq!(catalog.recipe(b.id).unwrap(), EditRecipe::default());
         assert_eq!(catalog.recipe(c_id).unwrap(), mine, "rawlab edits are kept");
         assert_eq!(by_name("C.ARW").rating, 0, "rawlab marks are kept");
+        assert!(by_name("C.ARW").keywords.is_empty(), "and its keywords");
 
         let again = import_catalog(&mut catalog, &lr, lrcat.parent().unwrap(), &FakeDecoder, || true);
         assert_eq!((again.added, again.already), (0, 3));

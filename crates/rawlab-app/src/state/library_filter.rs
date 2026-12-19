@@ -143,7 +143,9 @@ pub struct LibraryFilter {
     /// Show only photos with this color label (`Some(ColorLabel::None)`: unlabeled ones).
     pub label: Option<ColorLabel>,
     pub edited_only: bool,
-    /// Part of the file name, any case.
+    /// Only photos with this keyword (ignoring case).
+    pub keyword: Option<String>,
+    /// Part of the file name or of a keyword, any case.
     pub text: String,
 }
 
@@ -154,7 +156,17 @@ impl LibraryFilter {
             && self.flag.matches(photo.flag)
             && self.label.is_none_or(|l| photo.label == l)
             && (!self.edited_only || photo.edited)
-            && (text.is_empty() || photo.file_name.to_lowercase().contains(&text.to_lowercase()))
+            && self.keyword.as_ref().is_none_or(|k| {
+                photo
+                    .keywords
+                    .iter()
+                    .any(|pk| pk.to_lowercase() == k.to_lowercase())
+            })
+            && (text.is_empty() || {
+                let text = text.to_lowercase();
+                photo.file_name.to_lowercase().contains(&text)
+                    || photo.keywords.iter().any(|k| k.to_lowercase().contains(&text))
+            })
     }
 
     /// True when the filter hides anything.
@@ -163,6 +175,7 @@ impl LibraryFilter {
             || self.flag != FlagFilter::All
             || self.label.is_some()
             || self.edited_only
+            || self.keyword.is_some()
             || !self.text.trim().is_empty()
     }
 }
@@ -209,6 +222,7 @@ mod tests {
             rating,
             flag,
             label: ColorLabel::None,
+            keywords: Vec::new(),
         }
     }
 
@@ -339,6 +353,27 @@ mod tests {
         assert!(f.is_active());
         assert!(f.matches(&photo("DSC01234.ARW", 0, Flag::Unflagged, false)));
         assert!(!f.matches(&photo("DSC09999.ARW", 0, Flag::Unflagged, false)));
+    }
+
+    #[test]
+    fn keywords_filter_and_are_searched() {
+        let mut beach = photo("DSC01.ARW", 0, Flag::Unflagged, false);
+        beach.keywords = vec!["Beach".into(), "Family trip".into()];
+        let plain = photo("DSC02.ARW", 0, Flag::Unflagged, false);
+        let f = LibraryFilter {
+            keyword: Some("beach".into()),
+            ..LibraryFilter::default()
+        };
+        assert!(f.is_active());
+        assert!(f.matches(&beach) && !f.matches(&plain));
+        let f = LibraryFilter {
+            text: "trip".into(),
+            ..LibraryFilter::default()
+        };
+        assert!(
+            f.matches(&beach) && !f.matches(&plain),
+            "search reads keywords too"
+        );
     }
 
     #[test]

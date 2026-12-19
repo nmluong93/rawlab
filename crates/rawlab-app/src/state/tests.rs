@@ -863,6 +863,7 @@ mod library {
             rating: 0,
             flag: rawlab_core::Flag::Unflagged,
             label: rawlab_core::ColorLabel::None,
+            keywords: Vec::new(),
         }
     }
 
@@ -1181,6 +1182,7 @@ mod selection {
                 rating: 0,
                 flag: rawlab_core::Flag::Unflagged,
                 label: rawlab_core::ColorLabel::None,
+                keywords: Vec::new(),
             })
             .collect();
         let mut l = LibraryState::default();

@@ -3,6 +3,7 @@
 //! - `auto`: Auto requests, running them and applying the result.
 //! - `card_import`: the import window: source, ticked photos, copy or add, destination.
 //! - `settings_copy`: Copy / Paste, Sync and preset dialogs.
+//! - `keywords`: adding and removing keywords in the Library, and the filter's list.
 //! - `preset_import`: Import Lightroom presets: names and the status line.
 //! - `lightroom_catalog`: Import Lightroom catalog: the status line.
 //! - `shortcuts`: the list of keyboard shortcuts.
@@ -45,6 +46,7 @@ mod files;
 mod gate;
 mod histogram;
 mod history;
+mod keywords;
 mod launch;
 mod lens;
 mod library;
@@ -85,6 +87,7 @@ pub use files::open_dialog_extensions;
 pub use gate::{Gate, gate_text, taken_over_status};
 pub use histogram::{HistogramKey, HistogramRequests};
 pub use history::snapshot_name;
+pub use keywords::KeywordEdit;
 pub use launch::{LaunchArgs, smoke_test_done};
 pub use lens::{lens_summary, picker_maker};
 pub use library::{

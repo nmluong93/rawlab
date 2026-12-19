@@ -56,6 +56,8 @@ pub struct CatalogPhoto {
     pub rating: u8,
     pub flag: Flag,
     pub label: ColorLabel,
+    /// The photo's keywords, sorted ignoring case.
+    pub keywords: Vec<String>,
 }
 
 /// What import knows about a photo it adds.
@@ -80,7 +82,9 @@ pub struct Catalog {
 
 const PHOTO_COLUMNS: &str = "p.id, p.path, p.file_name, p.camera, p.lens, p.captured_at, \
      p.recipe IS NOT NULL, EXISTS (SELECT 1 FROM thumbnails t WHERE t.photo_id = p.id), \
-     p.rating, p.flag, p.label";
+     p.rating, p.flag, p.label, \
+     (SELECT group_concat(k.name, char(31)) FROM photo_keywords pk \
+      JOIN keywords k ON k.id = pk.keyword_id WHERE pk.photo_id = p.id)";
 
 /// Switch the catalog to WAL, which lets readers and one writer work at once (the UI reads
 /// while an import writes). The switch needs the file to itself, and SQLite reports a clash
@@ -381,6 +385,7 @@ fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPhoto> {
         rating: r.get::<_, i64>(8)?.clamp(0, super::MAX_RATING as i64) as u8,
         flag: Flag::from_db(r.get(9)?),
         label: ColorLabel::from_db(r.get(10)?),
+        keywords: super::keywords::split_keywords(r.get::<_, Option<String>>(11)?),
     })
 }
 

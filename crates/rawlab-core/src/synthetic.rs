@@ -146,6 +146,43 @@ pub fn lightroom_catalog(
     Ok(())
 }
 
+/// Add Lightroom's keyword tables to a catalog written by [`lightroom_catalog`], tagging
+/// photo number `n` (from 1, in the order given there) with each `(n, keyword)`. Also adds
+/// the unnamed root keyword Lightroom keeps.
+pub fn lightroom_keywords(path: &Path, tags: &[(i64, &str)]) -> rusqlite::Result<()> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "CREATE TABLE AgLibraryKeyword (id_local INTEGER PRIMARY KEY, name TEXT, parent INTEGER);
+         CREATE TABLE AgLibraryKeywordImage (id_local INTEGER PRIMARY KEY, image INTEGER,
+             tag INTEGER);
+         INSERT INTO AgLibraryKeyword VALUES (1, NULL, NULL);",
+    )?;
+    for (image, name) in tags {
+        let id: Option<i64> = conn
+            .query_row(
+                "SELECT id_local FROM AgLibraryKeyword WHERE name = ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .ok();
+        let id = match id {
+            Some(id) => id,
+            None => {
+                conn.execute(
+                    "INSERT INTO AgLibraryKeyword (name, parent) VALUES (?1, 1)",
+                    [name],
+                )?;
+                conn.last_insert_rowid()
+            }
+        };
+        conn.execute(
+            "INSERT INTO AgLibraryKeywordImage (image, tag) VALUES (?1, ?2)",
+            params![image, id],
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -461,6 +461,7 @@ fn library_photo() -> rawlab_core::CatalogPhoto {
         rating: 0,
         flag: rawlab_core::Flag::Unflagged,
         label: rawlab_core::ColorLabel::None,
+        keywords: Vec::new(),
     }
 }
 
@@ -473,7 +474,10 @@ fn clicking_a_color_label_in_the_info_panel_sets_it_and_again_clears_it() {
     }
     let mut h = Harness::builder().with_size([320.0, 500.0]).build_ui_state(
         |ui, s: &mut Info| {
-            if let Some(m) = super::photo_info(ui, Some(&s.photo), false) {
+            let mut input = String::new();
+            if let Some(super::InfoAction::Mark(m)) =
+                super::photo_info(ui, Some(&s.photo), false, &mut input, 1)
+            {
                 m.apply(&mut s.photo);
                 s.mark = Some(m);
             }
@@ -499,7 +503,7 @@ fn the_label_filter_shows_one_color_or_unlabeled_photos() {
     use rawlab_core::ColorLabel;
     let mut h = Harness::builder().with_size([800.0, 400.0]).build_ui_state(
         |ui, f: &mut LibraryFilter| {
-            if let Some(new) = super::filter_bar(ui, f) {
+            if let Some(new) = super::filter_bar(ui, f, &[]) {
                 *f = new;
             }
         },
@@ -754,4 +758,69 @@ fn the_presets_section_offers_lightroom_import_and_applies_presets() {
     h.get_by_label("Warm").click();
     h.run();
     assert_eq!(h.state().1, Some(super::PresetAction::Apply(0)));
+}
+
+#[test]
+fn keywords_are_added_and_removed_in_the_info_panel() {
+    use crate::state::KeywordEdit;
+    struct Info {
+        photo: rawlab_core::CatalogPhoto,
+        input: String,
+        edits: Vec<KeywordEdit>,
+    }
+    let mut photo = library_photo();
+    photo.keywords = vec!["Beach".into()];
+    let mut h = Harness::builder().with_size([320.0, 600.0]).build_ui_state(
+        |ui, s: &mut Info| {
+            if let Some(super::InfoAction::Keywords(edit)) =
+                super::photo_info(ui, Some(&s.photo), false, &mut s.input, 2)
+            {
+                edit.apply(&mut s.photo, &[]);
+                s.edits.push(edit);
+            }
+        },
+        Info {
+            photo,
+            input: String::new(),
+            edits: Vec::new(),
+        },
+    );
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Keywords").focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Keywords")
+        .type_text("sunset, family trip");
+    h.run();
+    h.get_by_label("Add").click();
+    h.run();
+    assert_eq!(
+        h.state().edits,
+        [KeywordEdit::Add(vec!["sunset".into(), "family trip".into()])]
+    );
+    assert!(h.state().input.is_empty(), "the field clears after adding");
+    assert_eq!(h.state().photo.keywords, ["Beach", "family trip", "sunset"]);
+    h.get_by_label("Beach ✖").click();
+    h.run();
+    assert_eq!(h.state().edits.last(), Some(&KeywordEdit::Remove("Beach".into())));
+    assert_eq!(h.state().photo.keywords, ["family trip", "sunset"]);
+}
+
+#[test]
+fn the_keyword_filter_lists_the_catalog_keywords() {
+    use crate::state::LibraryFilter;
+    let keywords = vec![("Beach".to_string(), 3), ("Zoo".to_string(), 1)];
+    let mut h = Harness::builder().with_size([900.0, 400.0]).build_ui_state(
+        move |ui, f: &mut LibraryFilter| {
+            if let Some(new) = super::filter_bar(ui, f, &keywords) {
+                *f = new;
+            }
+        },
+        LibraryFilter::default(),
+    );
+    h.run();
+    h.get_by_label("Keyword filter").click();
+    h.run();
+    h.get_by_label("Beach (3)").click();
+    h.run();
+    assert_eq!(h.state().keyword.as_deref(), Some("Beach"));
 }
