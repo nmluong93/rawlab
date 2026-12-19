@@ -61,7 +61,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           for i in 1 2 3 4 5 6; do
-            cargo test -q -p rawlab-app --bin rawlab > /tmp/out.txt 2>&1; code=$?
+            code=0; cargo test -q -p rawlab-app --bin rawlab > /tmp/out.txt 2>&1 || code=$?
             echo "run $i exit $code"; grep -E "test result|signal|SIGSEGV" /tmp/out.txt || true
           done
       # Starts the real app in a real window, draws a few frames and quits. Catches a window,
