@@ -113,45 +113,56 @@ pub fn import_catalog(
     report
 }
 
-/// Add one read photo with its marks and edits.
+/// Add one read photo with its marks and edits, as one step: if any write fails, none of
+/// them stays, so the next import tries the photo again.
 fn add_photo(
     catalog: &mut Catalog,
     photo: &LrPhoto,
     ((new, thumb), shape): (ReadPhoto, PhotoShape),
     report: &mut CatalogImport,
 ) -> Result<(), CatalogError> {
-    let (id, added) = catalog.add(&new, thumb.as_deref())?;
+    let recipe = photo.settings.as_ref().map(|settings| {
+        let mapped = map_settings(settings, &EditRecipe::default());
+        let mut recipe = mapped.recipe;
+        // The crop is stored on the sensor's pixels; the shape says how they lie. Without a
+        // preview the shape is taken as 3:2, which matters only for a turned crop.
+        let aspect = shape.aspect.unwrap_or(DEFAULT_ASPECT);
+        if let Some(crop) = crop_from_lightroom(settings, shape.orientation, aspect) {
+            recipe.crop = crop;
+        }
+        (recipe, mapped.unmapped)
+    });
+    let added = catalog.atomically(|catalog| {
+        let (id, added) = catalog.add(&new, thumb.as_deref())?;
+        if !added {
+            return Ok(false);
+        }
+        if photo.rating > 0 {
+            catalog.set_rating(&[id], photo.rating)?;
+        }
+        if photo.flag != Flag::Unflagged {
+            catalog.set_flag(&[id], photo.flag)?;
+        }
+        if photo.label != ColorLabel::None {
+            catalog.set_label(&[id], photo.label)?;
+        }
+        if let Some((recipe, _)) = &recipe
+            && *recipe != EditRecipe::default()
+        {
+            catalog.save_recipe(id, recipe)?;
+        }
+        Ok(true)
+    })?;
     if !added {
         report.already += 1;
         return Ok(());
     }
     report.added += 1;
-    if photo.rating > 0 {
-        catalog.set_rating(&[id], photo.rating)?;
-    }
-    if photo.flag != Flag::Unflagged {
-        catalog.set_flag(&[id], photo.flag)?;
-    }
-    if photo.label != ColorLabel::None {
-        catalog.set_label(&[id], photo.label)?;
-    }
-    let Some(settings) = &photo.settings else {
-        return Ok(());
-    };
-    let mapped = map_settings(settings, &EditRecipe::default());
-    let mut recipe = mapped.recipe;
-    // The crop is stored on the sensor's pixels; the shape says how they lie. Without a
-    // preview the shape is taken as 3:2, which matters only for a turned crop.
-    let aspect = shape.aspect.unwrap_or(DEFAULT_ASPECT);
-    if let Some(crop) = crop_from_lightroom(settings, shape.orientation, aspect) {
-        recipe.crop = crop;
-    }
-    for key in mapped.unmapped {
-        *report.unmapped.entry(key).or_default() += 1;
-    }
-    if recipe != EditRecipe::default() {
-        catalog.save_recipe(id, &recipe)?;
-        report.edited += 1;
+    if let Some((recipe, unmapped)) = recipe {
+        report.edited += usize::from(recipe != EditRecipe::default());
+        for key in unmapped {
+            *report.unmapped.entry(key).or_default() += 1;
+        }
     }
     Ok(())
 }
@@ -347,6 +358,52 @@ mod tests {
         for p in catalog.photos().unwrap() {
             assert_eq!(catalog.recipe(p.id).unwrap().exposure, 1.0, "{:?}", p.path);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_that_fails_part_way_leaves_the_photo_out_so_the_next_import_retries_it() {
+        let dir = temp("fail");
+        std::fs::write(dir.join("A.ARW"), b"raw").unwrap();
+        let root = format!("{}/", dir.display());
+        let lrcat = dir.join("c.lrcat");
+        crate::synthetic::lightroom_catalog(
+            &lrcat,
+            &root,
+            None,
+            &[(
+                "",
+                "A",
+                "ARW",
+                4.0,
+                0.0,
+                "",
+                None,
+                Some("s = { Exposure2012 = 1 }"),
+                1,
+            )],
+        )
+        .unwrap();
+        let lr = read_catalog(&lrcat, &dir.join("scratch")).unwrap();
+        let mut catalog = Catalog::open_in_memory().unwrap();
+        // Setting the rating fails, after the photo itself was added.
+        catalog.execute_for_test(
+            "CREATE TRIGGER no_rating BEFORE UPDATE OF rating ON photos
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        );
+        let r = import_catalog(&mut catalog, &lr, &dir, &FakeDecoder, || true);
+        assert_eq!((r.added, r.failed.len()), (0, 1), "{:?}", r.failed);
+        assert!(
+            catalog.photos().unwrap().is_empty(),
+            "no photo without its marks and edits"
+        );
+
+        catalog.execute_for_test("DROP TRIGGER no_rating");
+        let r = import_catalog(&mut catalog, &lr, &dir, &FakeDecoder, || true);
+        assert_eq!((r.added, r.edited), (1, 1));
+        let p = &catalog.photos().unwrap()[0];
+        assert_eq!(p.rating, 4);
+        assert_eq!(catalog.recipe(p.id).unwrap().exposure, 1.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

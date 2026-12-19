@@ -11,7 +11,7 @@ use crate::decode::{Orientation, PhotoSummary, RawDecoder};
 use crate::export::PixelLayout;
 
 use super::thumbnail::{THUMBNAIL_SIDE, encode_thumbnail, preview_thumbnail};
-use super::{Catalog, NewPhoto, PhotoId};
+use super::{Catalog, CatalogError, NewPhoto, PhotoId};
 
 /// Files read at once during import.
 const IMPORT_THREADS: usize = 4;
@@ -132,6 +132,35 @@ pub fn import_files_while(
         }
     }
     report
+}
+
+impl Catalog {
+    /// Run `work` so that all its writes land together or none do: a failure part way rolls
+    /// back what it wrote. Used to add a photo with its marks and edits as one step.
+    pub(crate) fn atomically<T>(
+        &mut self,
+        work: impl FnOnce(&mut Catalog) -> Result<T, CatalogError>,
+    ) -> Result<T, CatalogError> {
+        self.conn.execute_batch("SAVEPOINT atomically")?;
+        match work(self) {
+            Ok(v) => {
+                self.conn.execute_batch("RELEASE atomically")?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO atomically; RELEASE atomically");
+                Err(e)
+            }
+        }
+    }
+
+    /// Run SQL on the catalog, for tests that need to make a write fail.
+    #[cfg(test)]
+    pub(crate) fn execute_for_test(&self, sql: &str) {
+        self.conn.execute_batch(sql).expect("test SQL");
+    }
 }
 
 /// Run `work` on the import thread pool: a few files at a time, since each read holds the
