@@ -14,6 +14,7 @@ use super::*;
 use rawlab_core::develop::Demosaic;
 
 mod detail;
+mod effects;
 mod grading;
 mod local_tone;
 mod masks;

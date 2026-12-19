@@ -1,10 +1,11 @@
 // Pass 2, on every change: all per-pixel adjustments fused in one shader.
 // Process versions 1 to 5, picked by tone_b.w: 2 changes the tone function, 3 the white
 // balance of clipped highlights (4 changes only the demosaic), 5 moves Highlights and Shadows
-// into the local stage (apply_local_tone). The camera profile stage is in profile.wgsl and
-// Color Grading in color_grade.wgsl, both appended to this file. Must match
-// rawlab_core::develop::{develop_pixel, tone_v1, tone_v2, tone_v5, apply_local_tone,
-// highlights, adjust_color, apply_grade, lens_map} and rawlab_core::curve::apply.
+// into the local stage (apply_local_tone). The camera profile stage is in profile.wgsl,
+// Color Grading in color_grade.wgsl and Effects in effects.wgsl, all appended to this file.
+// Must match rawlab_core::develop::{develop_pixel, tone_v1, tone_v2, tone_v5,
+// apply_local_tone, highlights, adjust_color, apply_grade, apply_effects, lens_map} and
+// rawlab_core::curve::apply.
 
 struct DevelopParams {
     wb: vec4<f32>,
@@ -58,6 +59,8 @@ struct DevelopParams {
     // Oklab a, b and lightness offsets; then pivot, reach, on (0/1), unused; then
     // Calibration's shadows tint (Oklab a, b), unused x2
     grade: array<vec4<f32>, 6>,
+    // Effects (effects.wgsl): post-crop vignetting and grain
+    effects: array<vec4<f32>, 6>,
 };
 
 @group(0) @binding(0) var base: texture_2d<f32>;
@@ -770,6 +773,9 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         lin = apply_grade(lin);
     }
     var out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (P.effects[1].z > 0.5 || P.effects[1].w > 0.5) {
+        out = clamp(apply_effects(out, disp), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
     if (P.view.x > 0.5) {
         out = clip_overlay(out);
     }

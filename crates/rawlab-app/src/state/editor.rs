@@ -209,6 +209,13 @@ impl EditorState {
         self.apply(next, true);
     }
 
+    /// Reset the Effects panel.
+    pub fn reset_effects(&mut self) {
+        let mut next = self.recipe().clone();
+        next.effects = EditRecipe::default().effects;
+        self.apply(next, true);
+    }
+
     /// Enable Profile Corrections on or off.
     pub fn set_lens_profile(&mut self, on: bool) {
         let mut next = self.recipe().clone();

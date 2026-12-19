@@ -47,12 +47,13 @@ pub(crate) struct DevelopUniform {
     profile_info: [f32; 4],
     look_info: [f32; 4],
     grade: [[f32; 4]; 6],
+    effects: [[f32; 4]; 6],
 }
 
 /// Size of `struct DevelopParams` in `shaders/develop.wgsl`, in 16-byte rows: wb 1, cam_to_rgb 3,
 /// rgb_to_out 3, orient 2, geom 2, detail 3, view 1, tone_a 1, tone_b 1, color 1, local 1, hsl 8, lens_info 1, lens_remap
 /// LENS_TABLE, lens_vignette LENS_TABLE / 4, curve LUT_SIZE, mask_info 1, masks 4 per mask, profile_in 3,
-/// profile_out 3, profile_info 1, look_info 1, grade 6. Change this together with both
+/// profile_out 3, profile_info 1, look_info 1, grade 6, effects 6. Change this together with both
 /// structs; a mismatch otherwise shows up only as wrong colors.
 const DEVELOP_UNIFORM_ROWS: usize = 1
     + 3
@@ -76,6 +77,7 @@ const DEVELOP_UNIFORM_ROWS: usize = 1
     + 3
     + 1
     + 1
+    + 6
     + 6;
 /// The shader's mask array holds this many masks.
 const _: () = assert!(MAX_MASKS == 8);
@@ -174,6 +176,19 @@ impl DevelopUniform {
                     w[3],
                     [g.pivot, g.reach, if g.on { 1.0 } else { 0.0 }, 0.0],
                     [g.shadows_tint[0], g.shadows_tint[1], 0.0, 0.0],
+                ]
+            },
+            effects: {
+                let e = &p.effects;
+                let m = e.crop_from_display;
+                [
+                    e.vignette,
+                    e.vignette_b,
+                    [m[0][0], m[0][1], m[0][2], 0.0],
+                    [m[1][0], m[1][1], m[1][2], 0.0],
+                    // Fit-to-window previews average many grain cells into one pixel.
+                    [e.grain_amount_at(lod.exp2()), e.grain[1], e.grain[2], e.grain[3]],
+                    [e.output_size[0], e.output_size[1], 0.0, 0.0],
                 ]
             },
         }

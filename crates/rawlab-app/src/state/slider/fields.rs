@@ -3,7 +3,8 @@
 use rawlab_core::EditRecipe;
 
 use super::channels::{GradeRange, HslChannel};
-use super::controls::{CalibrationParam, CurveParam, DetailParam, LensParam, Slider};
+use super::controls::Slider;
+use super::params::{CalibrationParam, CurveParam, DetailParam, EffectParam, LensParam};
 
 /// The one place that maps a slider to its recipe field. `field` and `field_mut` are both
 /// generated from it, so adding a slider means one line here (plus its label and range).
@@ -53,6 +54,19 @@ macro_rules! slider_field {
             }
             Slider::GradeBlending => Some(&$($m)? $r.color_grading.blending),
             Slider::GradeBalance => Some(&$($m)? $r.color_grading.balance),
+            Slider::Effect(p) => {
+                let e = &$($m)? $r.effects;
+                Some(match p {
+                    EffectParam::VignetteAmount => &$($m)? e.vignette_amount,
+                    EffectParam::VignetteMidpoint => &$($m)? e.vignette_midpoint,
+                    EffectParam::VignetteRoundness => &$($m)? e.vignette_roundness,
+                    EffectParam::VignetteFeather => &$($m)? e.vignette_feather,
+                    EffectParam::VignetteHighlights => &$($m)? e.vignette_highlights,
+                    EffectParam::GrainAmount => &$($m)? e.grain_amount,
+                    EffectParam::GrainSize => &$($m)? e.grain_size,
+                    EffectParam::GrainRoughness => &$($m)? e.grain_roughness,
+                })
+            }
             Slider::Calibration(p) => {
                 let c = &$($m)? $r.calibration;
                 Some(match p {

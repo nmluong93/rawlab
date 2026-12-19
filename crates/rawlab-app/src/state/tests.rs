@@ -1,7 +1,7 @@
 //! Unit tests for the editor state and UI logic.
 
 use super::files::preview_size;
-use super::slider::{CalibrationParam, CurveParam, LensParam};
+use super::slider::{CalibrationParam, CurveParam, EffectParam, LensParam};
 use super::*;
 use rawlab_core::export::{JpegSettings, Resize};
 use rawlab_core::history::MAX_HISTORY;
@@ -239,7 +239,7 @@ fn open_dialog_offers_decodable_formats_in_both_cases() {
 #[test]
 fn slider_lists_cover_every_control_once() {
     let all = Slider::every();
-    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 12 + 2 + 7 + 2 + 3 + 4 + 6);
+    assert_eq!(all.len(), 8 + 5 + 4 + 3 + 24 + 12 + 2 + 7 + 5 + 3 + 2 + 3 + 4 + 6);
     for (i, a) in all.iter().enumerate() {
         assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
     }
@@ -350,6 +350,33 @@ fn calibration_sliders_edit_the_panel_and_reset() {
     );
     s.undo();
     assert_eq!(s.recipe().calibration.green_hue, 30.0);
+}
+
+#[test]
+fn effects_sliders_edit_the_panel_and_reset_to_their_defaults() {
+    let mut s = state();
+    let midpoint = Slider::Effect(EffectParam::VignetteMidpoint);
+    assert_eq!(s.value(midpoint), 50.0);
+    s.set(Slider::Effect(EffectParam::VignetteAmount), -35.0, true);
+    s.set(midpoint, 20.0, true);
+    s.set(Slider::Effect(EffectParam::GrainSize), 70.0, true);
+    let e = s.recipe().effects;
+    assert_eq!(
+        (e.vignette_amount, e.vignette_midpoint, e.grain_size),
+        (-35.0, 20.0, 70.0)
+    );
+    assert_eq!(Slider::Effect(EffectParam::VignetteAmount).range(), limits::TONE);
+    assert_eq!(Slider::Effect(EffectParam::GrainSize).range(), limits::PERCENT);
+    assert_eq!(
+        Slider::Effect(EffectParam::GrainSize).history_label(),
+        "Grain Size"
+    );
+    s.reset(midpoint);
+    assert_eq!(s.value(midpoint), 50.0, "resets to Lightroom's default");
+    s.reset_effects();
+    assert_eq!(s.recipe().effects, rawlab_core::recipe::Effects::default());
+    s.undo();
+    assert_eq!(s.recipe().effects.grain_size, 70.0);
 }
 
 fn pts(v: &[(f32, f32)]) -> Vec<CurvePoint> {

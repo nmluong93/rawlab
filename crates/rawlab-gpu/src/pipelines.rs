@@ -109,7 +109,9 @@ impl Pipelines {
                 "\n",
                 include_str!("shaders/profile.wgsl"),
                 "\n",
-                include_str!("shaders/color_grade.wgsl")
+                include_str!("shaders/color_grade.wgsl"),
+                "\n",
+                include_str!("shaders/effects.wgsl")
             ),
         );
         let extract = shader(
