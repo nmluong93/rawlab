@@ -1371,6 +1371,27 @@ fn mask_edits_go_through_history() {
     assert!(s.recipe().masks.is_empty());
 }
 
+#[test]
+fn mask_refine_is_clamped_and_undoable() {
+    let mut s = state();
+    let m = new_mask(linear_from_drag([0.5, 0.0], [0.5, 0.5]), &[]);
+    s.set_masks(vec![m], true);
+    let refine = rawlab_core::recipe::MaskRefine {
+        amount: 150.0,
+        range: rawlab_core::recipe::MaskRange::COLOR,
+    };
+    s.set_mask_refine(0, refine, true);
+    assert_eq!(s.recipe().masks[0].refine.amount, 100.0, "clamped");
+    assert_eq!(
+        s.recipe().masks[0].refine.range,
+        rawlab_core::recipe::MaskRange::COLOR
+    );
+    s.set_mask_refine(3, refine, true);
+    assert_eq!(s.history().steps().len(), 3, "a missing mask changes nothing");
+    s.undo();
+    assert_eq!(s.recipe().masks[0].refine, Default::default());
+}
+
 mod libraries {
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};

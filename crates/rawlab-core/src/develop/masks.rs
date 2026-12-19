@@ -1,9 +1,10 @@
-//! Local adjustments, CPU reference: how much each mask covers a point of the upright photo,
-//! and what the summed mask settings do to a pixel. `develop.wgsl` has the same functions
+//! Local adjustments, CPU reference: how much each mask covers a point of the upright photo
+//! (its shape, Amount and luminance or color range), and what the summed mask settings do to a
+//! pixel. `develop.wgsl` has the same functions
 //! (`mask_weight`, `apply_masks`); the GPU reads [`MaskParams::rows`] and [`MaskParams::dabs`].
 
-use crate::color::REC2020_LUMA;
-use crate::recipe::{Dab, LocalAmounts, Mask, MaskShape};
+use crate::color::{self, Mat3, REC2020_LUMA};
+use crate::recipe::{Dab, LocalAmounts, Mask, MaskRange, MaskShape};
 
 use super::smoothstep;
 
@@ -17,6 +18,27 @@ const KIND_LINEAR: f32 = 0.0;
 const KIND_RADIAL: f32 = 1.0;
 const KIND_BRUSH: f32 = 2.0;
 
+/// Range kinds as the shader numbers them.
+const RANGE_NONE: f32 = 0.0;
+const RANGE_LUMINANCE: f32 = 1.0;
+const RANGE_COLOR: f32 = 2.0;
+/// Gamma that turns linear luminance into the perceptual 0..1 brightness the luminance range
+/// sliders work on.
+const RANGE_GAMMA: f32 = 2.2;
+/// Smoothness 100 fades over this much perceptual brightness on each side.
+const RANGE_SMOOTHNESS: f32 = 0.25;
+/// Color range: half-width of the hue band at width 0 and 100 (degrees), and how far past it
+/// the weight fades out.
+const HUE_WIDTH_MIN_DEG: f32 = 10.0;
+const HUE_WIDTH_MAX_DEG: f32 = 90.0;
+const HUE_FADE_DEG: f32 = 15.0;
+/// Oklab chroma below which a color counts as gray (left out of a color range), and where it
+/// counts fully.
+const GRAY_CHROMA: [f32; 2] = [0.01, 0.04];
+
+/// Rows per mask in [`MaskParams::rows`] and the shader.
+pub const MASK_ROWS: usize = 6;
+
 /// The masks resolved for the pipeline: four rows per mask (the shader's layout) and every
 /// brush dab as two rows.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -24,8 +46,11 @@ pub struct MaskParams {
     /// Width over height of the upright photo.
     pub aspect: f32,
     /// Per mask: shape A, shape B (kind, angle in radians, feather, invert), amounts A
-    /// (exposure stops, contrast, temperature, tint as -1..1), amounts B (saturation -1..1).
-    pub rows: Vec<[[f32; 4]; 4]>,
+    /// (exposure stops, contrast, temperature, tint as -1..1), amounts B (saturation -1..1),
+    /// range A (amount 0..1, range kind, two range values), range B (two more range values).
+    /// Luminance range: low, high (perceptual 0..1), then fade, unused. Color range: the hue's
+    /// Oklab direction (cos, sin), then the cosines where the weight is 0 and 1.
+    pub rows: Vec<[[f32; 4]; MASK_ROWS]>,
     /// Per dab: (x, y, radius, feather), (flow, erase, 0, 0).
     pub dabs: Vec<[[f32; 4]; 2]>,
 }
@@ -47,7 +72,10 @@ impl MaskParams {
         let aspect = display.0.max(1) as f32 / display.1.max(1) as f32;
         let mut rows = Vec::new();
         let mut dabs = Vec::new();
-        for m in masks.iter().filter(|m| !m.amounts.is_neutral()) {
+        for m in masks
+            .iter()
+            .filter(|m| !m.amounts.is_neutral() && m.refine.amount > 0.0)
+        {
             let (a, b) = match &m.shape {
                 MaskShape::Linear { start, end } => {
                     ([start[0], start[1], end[0], end[1]], [KIND_LINEAR, 0.0, 0.0, 0.0])
@@ -80,11 +108,14 @@ impl MaskParams {
                 tint,
                 saturation,
             } = m.amounts;
+            let (range_a, range_b) = range_rows(&m.refine.range);
             rows.push([
                 a,
                 b,
                 [exposure, contrast / 100.0, temperature / 100.0, tint / 100.0],
                 [saturation / 100.0, 0.0, 0.0, 0.0],
+                [m.refine.amount / 100.0, range_a[0], range_a[1], range_a[2]],
+                range_b,
             ]);
         }
         Self { aspect, rows, dabs }
@@ -95,11 +126,13 @@ impl MaskParams {
         !self.rows.is_empty()
     }
 
-    /// The summed settings at `disp`, a point of the upright photo (0..1).
-    pub fn sum_at(&self, disp: [f32; 2]) -> MaskSum {
+    /// The summed settings at `disp`, a point of the upright photo (0..1), for the pixel `rgb`
+    /// (linear Rec.2020, which the ranges look at; `to_srgb` turns it into linear sRGB for the
+    /// color range).
+    pub fn sum_at(&self, disp: [f32; 2], rgb: [f32; 3], to_srgb: &Mat3) -> MaskSum {
         let mut s = MaskSum::default();
         for r in &self.rows {
-            let w = mask_weight(r, &self.dabs, disp, self.aspect);
+            let w = mask_weight(r, &self.dabs, disp, self.aspect) * r[4][0] * range_weight(r, rgb, to_srgb);
             s.exposure += w * r[2][0];
             s.contrast += w * r[2][1];
             s.temperature += w * r[2][2];
@@ -107,6 +140,50 @@ impl MaskParams {
             s.saturation += w * r[3][0];
         }
         s
+    }
+}
+
+/// The range's kind and values, as [`MaskParams::rows`] holds them.
+fn range_rows(range: &MaskRange) -> ([f32; 3], [f32; 4]) {
+    match *range {
+        MaskRange::None => ([RANGE_NONE, 0.0, 0.0], [0.0; 4]),
+        MaskRange::Luminance {
+            low,
+            high,
+            smoothness,
+        } => (
+            [RANGE_LUMINANCE, low / 100.0, high / 100.0],
+            [smoothness / 100.0 * RANGE_SMOOTHNESS + 1e-3, 0.0, 0.0, 0.0],
+        ),
+        MaskRange::Color { hue, width } => {
+            let half = HUE_WIDTH_MIN_DEG + (HUE_WIDTH_MAX_DEG - HUE_WIDTH_MIN_DEG) * width / 100.0;
+            let (sin, cos) = hue.to_radians().sin_cos();
+            let inner = half.to_radians().cos();
+            let outer = (half + HUE_FADE_DEG).min(180.0).to_radians().cos();
+            ([RANGE_COLOR, cos, sin], [outer, inner, 0.0, 0.0])
+        }
+    }
+}
+
+/// How much the mask's range lets it apply to the pixel `rgb` (linear Rec.2020), 0..1.
+pub fn range_weight(rows: &[[f32; 4]; MASK_ROWS], rgb: [f32; 3], to_srgb: &Mat3) -> f32 {
+    let (a, b) = (rows[4], rows[5]);
+    if a[1] == RANGE_LUMINANCE {
+        let l =
+            (rgb[0] * REC2020_LUMA[0] + rgb[1] * REC2020_LUMA[1] + rgb[2] * REC2020_LUMA[2]).clamp(0.0, 1.0);
+        let v = l.powf(1.0 / RANGE_GAMMA);
+        let (low, high, fade) = (a[2], a[3], b[0]);
+        smoothstep(low - fade, low, v) * (1.0 - smoothstep(high, high + fade, v))
+    } else if a[1] == RANGE_COLOR {
+        let [_, ok_a, ok_b] = color::srgb_to_oklab(color::mul_vec(to_srgb, rgb));
+        let chroma = (ok_a * ok_a + ok_b * ok_b).sqrt();
+        if chroma < 1e-6 {
+            return 0.0;
+        }
+        let along = (ok_a * a[2] + ok_b * a[3]) / chroma;
+        smoothstep(b[0], b[1], along) * smoothstep(GRAY_CHROMA[0], GRAY_CHROMA[1], chroma)
+    } else {
+        1.0
     }
 }
 
@@ -128,7 +205,7 @@ pub(super) fn soft_disc(dist: f32, radius: f32, feather: f32) -> f32 {
 }
 
 /// How much the mask in `rows` covers `disp`, 0..1.
-pub fn mask_weight(rows: &[[f32; 4]; 4], dabs: &[[[f32; 4]; 2]], disp: [f32; 2], aspect: f32) -> f32 {
+pub fn mask_weight(rows: &[[f32; 4]; MASK_ROWS], dabs: &[[[f32; 4]; 2]], disp: [f32; 2], aspect: f32) -> f32 {
     let [a, b, ..] = *rows;
     let q = scaled(disp, aspect);
     if b[0] == KIND_LINEAR {
@@ -191,8 +268,14 @@ pub fn apply_masks(rgb: [f32; 3], s: &MaskSum) -> [f32; 3] {
 mod tests {
     use super::*;
 
+    /// The summed settings at `d` for a mid-grey pixel.
+    fn at(p: &MaskParams, d: [f32; 2]) -> MaskSum {
+        p.sum_at(d, [0.18; 3], &color::IDENTITY)
+    }
+
     fn mask(shape: MaskShape, exposure: f32) -> Mask {
         Mask {
+            refine: Default::default(),
             name: String::new(),
             shape,
             amounts: LocalAmounts {
@@ -221,9 +304,9 @@ mod tests {
     #[test]
     fn linear_gradient_fades_from_start_to_end() {
         let p = MaskParams::resolve(&[linear()], (60, 40));
-        assert_eq!(p.sum_at([0.5, 0.1]).exposure, 1.0);
-        assert!((p.sum_at([0.9, 0.4]).exposure - 0.5).abs() < 1e-5);
-        assert_eq!(p.sum_at([0.5, 0.9]).exposure, 0.0);
+        assert_eq!(at(&p, [0.5, 0.1]).exposure, 1.0);
+        assert!((at(&p, [0.9, 0.4]).exposure - 0.5).abs() < 1e-5);
+        assert_eq!(at(&p, [0.5, 0.9]).exposure, 0.0);
     }
 
     #[test]
@@ -237,11 +320,11 @@ mod tests {
         };
         let p = MaskParams::resolve(&[mask(shape(false), 1.0)], (300, 100));
         // 0.15 photo heights to the right is 0.05 of the width: inside the circle.
-        assert_eq!(p.sum_at([0.55, 0.5]).exposure, 1.0);
-        assert_eq!(p.sum_at([0.5, 0.75]).exposure, 0.0);
+        assert_eq!(at(&p, [0.55, 0.5]).exposure, 1.0);
+        assert_eq!(at(&p, [0.5, 0.75]).exposure, 0.0);
         let inv = MaskParams::resolve(&[mask(shape(true), 1.0)], (300, 100));
-        assert_eq!(inv.sum_at([0.55, 0.5]).exposure, 0.0);
-        assert_eq!(inv.sum_at([0.5, 0.75]).exposure, 1.0);
+        assert_eq!(at(&inv, [0.55, 0.5]).exposure, 0.0);
+        assert_eq!(at(&inv, [0.5, 0.75]).exposure, 1.0);
     }
 
     #[test]
@@ -254,8 +337,8 @@ mod tests {
             invert: false,
         };
         let p = MaskParams::resolve(&[mask(shape, 1.0)], (100, 100));
-        assert_eq!(p.sum_at([0.5, 0.75]).exposure, 1.0, "long axis now runs down");
-        assert_eq!(p.sum_at([0.75, 0.5]).exposure, 0.0);
+        assert_eq!(at(&p, [0.5, 0.75]).exposure, 1.0, "long axis now runs down");
+        assert_eq!(at(&p, [0.75, 0.5]).exposure, 0.0);
     }
 
     #[test]
@@ -276,15 +359,64 @@ mod tests {
         };
         let p = MaskParams::resolve(&[mask(shape, 2.0)], (100, 100));
         assert_eq!(p.dabs.len(), 3);
-        assert_eq!(p.sum_at([0.3, 0.5]).exposure, 2.0);
-        assert_eq!(p.sum_at([0.7, 0.5]).exposure, 0.0, "erased");
-        assert_eq!(p.sum_at([0.5, 0.1]).exposure, 0.0);
+        assert_eq!(at(&p, [0.3, 0.5]).exposure, 2.0);
+        assert_eq!(at(&p, [0.7, 0.5]).exposure, 0.0, "erased");
+        assert_eq!(at(&p, [0.5, 0.1]).exposure, 0.0);
+    }
+
+    fn refined(range: MaskRange, amount: f32) -> Mask {
+        let mut m = mask(
+            MaskShape::Radial {
+                centre: [0.5, 0.5],
+                radius: [2.0, 2.0],
+                angle: 0.0,
+                feather: 0.0,
+                invert: false,
+            },
+            1.0,
+        );
+        m.refine = crate::recipe::MaskRefine { amount, range };
+        m
+    }
+
+    #[test]
+    fn amount_scales_the_mask_and_zero_leaves_it_out() {
+        let p = MaskParams::resolve(&[refined(MaskRange::None, 40.0)], (60, 40));
+        assert!((at(&p, [0.5, 0.5]).exposure - 0.4).abs() < 1e-6);
+        assert!(!MaskParams::resolve(&[refined(MaskRange::None, 0.0)], (60, 40)).on());
+    }
+
+    #[test]
+    fn a_luminance_range_keeps_only_its_tones() {
+        let range = MaskRange::Luminance {
+            low: 60.0,
+            high: 100.0,
+            smoothness: 0.0,
+        };
+        let p = MaskParams::resolve(&[refined(range, 100.0)], (60, 40));
+        let sum = |rgb| p.sum_at([0.5, 0.5], rgb, &color::IDENTITY).exposure;
+        assert_eq!(sum([0.8; 3]), 1.0, "bright tones are in");
+        assert_eq!(sum([0.05; 3]), 0.0, "shadows are out");
+    }
+
+    #[test]
+    fn a_color_range_keeps_only_its_hue_and_leaves_grays_out() {
+        // Oklab hue of pure sRGB blue is about 264 degrees.
+        let range = MaskRange::Color {
+            hue: 264.0,
+            width: 20.0,
+        };
+        let p = MaskParams::resolve(&[refined(range, 100.0)], (60, 40));
+        let sum = |rgb| p.sum_at([0.5, 0.5], rgb, &color::IDENTITY).exposure;
+        assert!(sum([0.05, 0.1, 0.6]) > 0.99, "blue is in");
+        assert_eq!(sum([0.6, 0.1, 0.05]), 0.0, "red is out");
+        assert_eq!(sum([0.3; 3]), 0.0, "gray is out");
     }
 
     #[test]
     fn masks_add_up() {
         let p = MaskParams::resolve(&[linear(), linear()], (60, 40));
-        assert_eq!(p.sum_at([0.5, 0.1]).exposure, 2.0);
+        assert_eq!(at(&p, [0.5, 0.1]).exposure, 2.0);
     }
 
     #[test]

@@ -45,10 +45,11 @@ struct DevelopParams {
     // Masks: count, photo aspect (width / height); spots: first row pair in the dab buffer,
     // count
     mask_info: vec4<f32>,
-    // Four rows per mask (rawlab_core::develop::MaskParams::rows): shape A; kind (0 linear,
+    // Six rows per mask (rawlab_core::develop::MaskParams::rows): shape A; kind (0 linear,
     // 1 radial, 2 brush), angle, feather, invert; exposure, contrast, temperature, tint;
-    // saturation, unused x3
-    masks: array<vec4<f32>, 32>,
+    // saturation, unused x3; amount, range kind (0 none, 1 luminance, 2 color), two range
+    // values; two more range values, unused x2
+    masks: array<vec4<f32>, 48>,
     // Camera profile (profile.wgsl): Rec.2020 -> ProPhoto, ProPhoto -> Rec.2020, and
     // lookup table divisions and flags, look table divisions and first row
     profile_in: array<vec4<f32>, 3>,
@@ -521,8 +522,8 @@ fn soft_disc(dist: f32, radius: f32, feather: f32) -> f32 {
 
 // Must match rawlab_core::develop::mask_weight.
 fn mask_weight(i: u32, disp: vec2<f32>) -> f32 {
-    let a = P.masks[4u * i];
-    let b = P.masks[4u * i + 1u];
+    let a = P.masks[6u * i];
+    let b = P.masks[6u * i + 1u];
     let aspect = vec2<f32>(P.mask_info.y, 1.0);
     let q = disp * aspect;
     if (b.x < 0.5) {
@@ -564,6 +565,28 @@ fn mask_weight(i: u32, disp: vec2<f32>) -> f32 {
     return w;
 }
 
+// Must match rawlab_core::develop::range_weight.
+fn range_weight(i: u32, rgb: vec3<f32>) -> f32 {
+    let a = P.masks[6u * i + 4u];
+    let b = P.masks[6u * i + 5u];
+    if (a.y > 0.5 && a.y < 1.5) {
+        let v = pow(clamp(dot(rgb, LUMA), 0.0, 1.0), 1.0 / 2.2);
+        return smoothstep(a.z - b.x, a.z, v) * (1.0 - smoothstep(a.w, a.w + b.x, v));
+    }
+    if (a.y > 1.5) {
+        let srgb = mat_mul(P.rgb_to_out, rgb);
+        let lms = m3(SRGB_TO_LMS, srgb);
+        let lab = m3(LMS_TO_LAB, vec3<f32>(cbrt(lms.x), cbrt(lms.y), cbrt(lms.z)));
+        let chroma = length(lab.yz);
+        if (chroma < 1e-6) {
+            return 0.0;
+        }
+        let along = dot(lab.yz, a.zw) / chroma;
+        return smoothstep(b.x, b.y, along) * smoothstep(0.01, 0.04, chroma);
+    }
+    return 1.0;
+}
+
 // Must match rawlab_core::develop::{MaskParams::sum_at, apply_masks}.
 fn apply_masks(rgb_in: vec3<f32>, disp: vec2<f32>) -> vec3<f32> {
     var exposure = 0.0;
@@ -573,13 +596,13 @@ fn apply_masks(rgb_in: vec3<f32>, disp: vec2<f32>) -> vec3<f32> {
     var saturation = 0.0;
     let count = u32(P.mask_info.x);
     for (var i = 0u; i < count; i++) {
-        let w = mask_weight(i, disp);
-        let c = P.masks[4u * i + 2u];
+        let w = mask_weight(i, disp) * P.masks[6u * i + 4u].x * range_weight(i, rgb_in);
+        let c = P.masks[6u * i + 2u];
         exposure += w * c.x;
         contrast += w * c.y;
         temperature += w * c.z;
         tint += w * c.w;
-        saturation += w * P.masks[4u * i + 3u].x;
+        saturation += w * P.masks[6u * i + 3u].x;
     }
     var c = rgb_in * vec3<f32>(exp2(0.5 * temperature), exp2(-0.25 * tint), exp2(-0.5 * temperature));
     c = c * exp2(exposure);

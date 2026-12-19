@@ -1,6 +1,6 @@
 //! GPU tests for local adjustments (masks) against the CPU reference pipeline.
 
-use rawlab_core::recipe::{Dab, LocalAmounts, Mask, MaskShape};
+use rawlab_core::recipe::{Dab, LocalAmounts, Mask, MaskRange, MaskRefine, MaskShape};
 use rawlab_core::synthetic::gradient_frame;
 use rawlab_core::{Crop, EditRecipe, Orientation, render_cpu};
 
@@ -26,6 +26,7 @@ fn masks() -> Vec<Mask> {
     };
     vec![
         Mask {
+            refine: Default::default(),
             name: "Sky".into(),
             shape: MaskShape::Linear {
                 start: [0.2, 0.1],
@@ -34,6 +35,7 @@ fn masks() -> Vec<Mask> {
             amounts: amounts(),
         },
         Mask {
+            refine: Default::default(),
             name: "Face".into(),
             shape: MaskShape::Radial {
                 centre: [0.6, 0.4],
@@ -49,6 +51,7 @@ fn masks() -> Vec<Mask> {
             },
         },
         Mask {
+            refine: Default::default(),
             name: "Brush".into(),
             shape: MaskShape::Brush {
                 dabs: vec![dab(0.3, false), dab(0.5, false), dab(0.45, true)],
@@ -66,6 +69,32 @@ fn masks() -> Vec<Mask> {
 fn masks_match_cpu() {
     let r = EditRecipe {
         masks: masks(),
+        ..EditRecipe::default()
+    };
+    assert_matches_cpu(&gradient_frame(64, 48), &r);
+}
+
+#[test]
+fn mask_amount_and_ranges_match_cpu() {
+    let mut m = masks();
+    m[0].refine = MaskRefine {
+        amount: 60.0,
+        range: MaskRange::Luminance {
+            low: 30.0,
+            high: 70.0,
+            smoothness: 40.0,
+        },
+    };
+    m[1].refine = MaskRefine {
+        amount: 100.0,
+        range: MaskRange::Color {
+            hue: 40.0,
+            width: 50.0,
+        },
+    };
+    m[2].refine.amount = 35.0;
+    let r = EditRecipe {
+        masks: m,
         ..EditRecipe::default()
     };
     assert_matches_cpu(&gradient_frame(64, 48), &r);
@@ -95,6 +124,7 @@ fn a_mask_changes_only_where_it_covers() {
     let frame = gradient_frame(64, 48);
     let r = EditRecipe {
         masks: vec![Mask {
+            refine: Default::default(),
             name: "Top".into(),
             shape: MaskShape::Linear {
                 start: [0.5, 0.2],

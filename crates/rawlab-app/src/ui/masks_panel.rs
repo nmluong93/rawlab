@@ -3,7 +3,11 @@
 
 use rawlab_core::recipe::{MaskShape, mask_limits};
 
-use crate::state::{EditorState, MaskMode, MaskParam, MaskTool, can_add_mask, new_mask};
+use rawlab_core::recipe::MaskRefine;
+
+use crate::state::{
+    EditorState, MaskMode, MaskParam, MaskTool, RangeKind, RefineParam, can_add_mask, new_mask,
+};
 
 /// One labelled slider; returns the new value and whether it starts an edit.
 fn value_row(
@@ -20,7 +24,9 @@ fn value_row(
             .add_sized([80.0, 18.0], egui::Label::new(label).sense(egui::Sense::click()))
             .on_hover_text("Double-click to reset");
         let mut x = v;
-        let r = ui.add(egui::Slider::new(&mut x, range.0..=range.1).fixed_decimals(decimals));
+        let r = ui
+            .add(egui::Slider::new(&mut x, range.0..=range.1).fixed_decimals(decimals))
+            .labelled_by(l.id);
         if r.changed() {
             out = Some((x, r.drag_started() || !r.dragged()));
         }
@@ -118,6 +124,7 @@ pub fn masks_section(ui: &mut egui::Ui, st: &mut EditorState, tool: &mut MaskToo
                     st.set_mask_amount(i, p, v, begin);
                 }
             }
+            refine_rows(ui, st, i, &mask.refine);
             match &mask.shape {
                 MaskShape::Radial {
                     centre,
@@ -183,4 +190,38 @@ pub fn masks_section(ui: &mut egui::Ui, st: &mut EditorState, tool: &mut MaskToo
             }
             ui.checkbox(&mut tool.show_all, "Show every mask's outline");
         });
+}
+
+/// The mask's Amount, its Range picker and the range's sliders.
+fn refine_rows(ui: &mut egui::Ui, st: &mut EditorState, i: usize, refine: &MaskRefine) {
+    let label = |k: RangeKind| match k {
+        RangeKind::None => "Whole mask",
+        RangeKind::Luminance => "Luminance range",
+        RangeKind::Color => "Color range",
+    };
+    ui.horizontal(|ui| {
+        ui.label("Range")
+            .on_hover_text("Narrow the mask to some tones or colors");
+        let current = RangeKind::of(&refine.range);
+        for k in RangeKind::ALL {
+            if ui
+                .add(egui::Button::selectable(current == k, label(k)))
+                .on_hover_text(k.label())
+                .clicked()
+                && current != k
+            {
+                let next = MaskRefine {
+                    range: k.range_from(&refine.range),
+                    ..*refine
+                };
+                st.set_mask_refine(i, next, true);
+            }
+        }
+    });
+    for p in RefineParam::for_range(&refine.range) {
+        let Some(v) = p.get(refine) else { continue };
+        if let Some((v, begin)) = value_row(ui, p.label(), v, p.range(), 0, p.default_value()) {
+            st.set_mask_refine(i, p.set(refine, v), begin);
+        }
+    }
 }

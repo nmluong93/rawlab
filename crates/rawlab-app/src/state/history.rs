@@ -3,9 +3,10 @@
 
 use rawlab_core::{EditHistory, EditRecipe};
 
-use rawlab_core::recipe::{Mask, MaskShape};
+use rawlab_core::recipe::{Mask, MaskRefine, MaskShape};
 
 use super::mask_edit::MaskParam;
+use super::mask_refine::{RangeKind, RefineParam};
 use super::slider::Slider;
 
 /// The first step of a photo's history.
@@ -63,6 +64,9 @@ fn describe_masks(before: &[Mask], after: &[Mask]) -> String {
     let Some((b, a)) = before.iter().zip(after).find(|(b, a)| b != a) else {
         return "Masks".into();
     };
+    if b.refine != a.refine {
+        return describe_refine(&a.name, &b.refine, &a.refine);
+    }
     let moved: Vec<MaskParam> = MaskParam::ALL
         .into_iter()
         .filter(|p| p.get(&b.amounts) != p.get(&a.amounts))
@@ -77,6 +81,21 @@ fn describe_masks(before: &[Mask], after: &[Mask]) -> String {
         ([], MaskShape::Brush { .. }) => format!("{}: Paint", a.name),
         ([], _) if b.shape != a.shape => format!("{}: Move", a.name),
         _ => a.name.clone(),
+    }
+}
+
+/// A History label for a change of a mask's Amount or range.
+fn describe_refine(name: &str, before: &MaskRefine, after: &MaskRefine) -> String {
+    let kind = RangeKind::of(&after.range);
+    if RangeKind::of(&before.range) != kind {
+        return format!("{name}: Range {}", kind.label());
+    }
+    let moved = RefineParam::for_range(&after.range)
+        .iter()
+        .find(|p| p.get(before) != p.get(after));
+    match moved.and_then(|p| Some((p, p.get(after)?))) {
+        Some((p, v)) => format!("{name} {} {v:.0}", p.label()),
+        None => name.to_string(),
     }
 }
 
@@ -184,6 +203,7 @@ mod tests {
     fn mask_changes_are_named() {
         use rawlab_core::recipe::LocalAmounts;
         let mask = Mask {
+            refine: Default::default(),
             name: "Sky".into(),
             shape: MaskShape::Linear {
                 start: [0.5, 0.0],
@@ -221,6 +241,12 @@ mod tests {
             });
         }
         assert_eq!(describe_change(&brush, &painted), "Sky: Paint");
+        let mut ranged = brush.clone();
+        ranged.masks[0].refine.range = rawlab_core::recipe::MaskRange::COLOR;
+        assert_eq!(describe_change(&brush, &ranged), "Sky: Range Color", "not Paint");
+        let mut faded = ranged.clone();
+        faded.masks[0].refine.amount = 40.0;
+        assert_eq!(describe_change(&ranged, &faded), "Sky Amount 40");
     }
 
     #[test]

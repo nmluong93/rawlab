@@ -50,7 +50,7 @@ pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;
 pub use local_tone::apply_local_tone;
 pub(crate) use local_tone::tone_for_histogram;
-pub use masks::{MaskParams, MaskSum, apply_masks, mask_weight};
+pub use masks::{MASK_ROWS, MaskParams, MaskSum, apply_masks, mask_weight, range_weight};
 pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_view};
 pub(crate) use pixel::{luma, working_rgb};

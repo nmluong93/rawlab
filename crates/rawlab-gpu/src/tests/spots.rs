@@ -40,6 +40,7 @@ fn spots_match_cpu() {
 fn spots_after_brush_dabs_follow_orientation_and_crop_like_cpu() {
     // A brush mask fills the start of the shared buffer, so the spots must be read after it.
     let brush = Mask {
+        refine: Default::default(),
         name: "Brush".into(),
         shape: MaskShape::Brush {
             dabs: vec![Dab {
