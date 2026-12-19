@@ -23,6 +23,31 @@ const ADD_HAZE_STRENGTH: f32 = 0.5;
 /// Texture, Clarity and Dehaze on linear Rec.2020 `rgb` (after exposure). `cam` is the same
 /// pixel before white balance, which the guides were built from.
 pub fn apply_local(rgb: [f32; 3], cam: [f32; 3], ls: LocalSample, p: &DevelopParams) -> [f32; 3] {
+    let amounts = LocalDetail {
+        texture: p.texture,
+        clarity: p.clarity,
+        dehaze: p.dehaze,
+    };
+    local_detail(rgb, cam, ls, amounts, p.exposure_gain)
+}
+
+/// Texture and Clarity as detail gains (strength already applied) and Dehaze (-1..1).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(super) struct LocalDetail {
+    pub texture: f32,
+    pub clarity: f32,
+    pub dehaze: f32,
+}
+
+/// The math of [`apply_local`], shared with the masks. `exposure_gain` scales the haze
+/// estimate the way exposure scales the picture.
+pub(super) fn local_detail(
+    rgb: [f32; 3],
+    cam: [f32; 3],
+    ls: LocalSample,
+    d: LocalDetail,
+    exposure_gain: f32,
+) -> [f32; 3] {
     let g = local::GUIDE_LUMA;
     let lp = (cam[0] * g[0] + cam[1] * g[1] + cam[2] * g[2])
         .max(local::LOG_FLOOR)
@@ -32,19 +57,19 @@ pub fn apply_local(rgb: [f32; 3], cam: [f32; 3], ls: LocalSample, p: &DevelopPar
     let v = y.max(0.0).powf(1.0 / TONE_GAMMA).min(1.0);
     // Clarity works mostly on midtones; Texture reaches further into shadows and highlights.
     let mid = 4.0 * v * (1.0 - v);
-    let stops = (p.clarity * (lp - ls.clarity_base) * mid
-        + p.texture * (lp - ls.texture_base) * (0.5 + 0.5 * mid))
+    let stops = (d.clarity * (lp - ls.clarity_base) * mid
+        + d.texture * (lp - ls.texture_base) * (0.5 + 0.5 * mid))
         .clamp(-LOCAL_LIMIT_STOPS, LOCAL_LIMIT_STOPS);
     let mut rgb = rgb.map(|c| c * stops.exp2());
 
     // Dehaze inverts the haze model I = J t + A (1 - t) with airlight A = 1 and the haze
     // amount taken from the blurred dark channel. Negative values add haze instead.
-    let haze = (ls.haze * p.exposure_gain).clamp(0.0, 1.0);
-    if p.dehaze > 0.0 {
-        let t = (1.0 - DEHAZE_STRENGTH * p.dehaze * haze).max(DEHAZE_MIN_T);
+    let haze = (ls.haze * exposure_gain).clamp(0.0, 1.0);
+    if d.dehaze > 0.0 {
+        let t = (1.0 - DEHAZE_STRENGTH * d.dehaze * haze).max(DEHAZE_MIN_T);
         rgb = rgb.map(|c| ((c - (1.0 - t)) / t).max(0.0));
-    } else if p.dehaze < 0.0 {
-        let k = -p.dehaze * ADD_HAZE_STRENGTH;
+    } else if d.dehaze < 0.0 {
+        let k = -d.dehaze * ADD_HAZE_STRENGTH;
         rgb = rgb.map(|c| c + (ADD_HAZE_GREY - c) * k);
     }
     rgb

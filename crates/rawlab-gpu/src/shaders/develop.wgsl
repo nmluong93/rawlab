@@ -97,6 +97,10 @@ const DEHAZE_MIN_T: f32 = 0.2;
 const ADD_HAZE_GREY: f32 = 0.8;
 const ADD_HAZE_STRENGTH: f32 = 0.5;
 const PI: f32 = 3.14159265358979;
+// Must match rawlab_core::develop::masks.
+const MASK_TONE_STOPS: f32 = 1.0;
+const MASK_HIGHLIGHTS = vec2<f32>(0.4, 1.0);
+const MASK_SHADOWS = vec2<f32>(0.0, 0.6);
 const HSL_CENTERS = array<f32, 8>(29.0, 56.0, 110.0, 142.0, 195.0, 264.0, 295.0, 328.0);
 const HSL_LUM_STRENGTH: f32 = 0.5;
 const HSL_LUM_CHROMA: f32 = 0.1;
@@ -349,7 +353,13 @@ fn apply_local_tone(rgb: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>) -> vec3<f32> 
 }
 
 // Texture, Clarity and Dehaze. Must match rawlab_core::develop::apply_local.
-fn apply_local(rgb_in: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+fn apply_local(rgb: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    return local_detail(rgb, cam, uv, P.local.xyz);
+}
+
+// `amounts`: texture and clarity detail gains, dehaze -1..1. Must match
+// rawlab_core::develop::local_adjust::local_detail.
+fn local_detail(rgb_in: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>, amounts: vec3<f32>) -> vec3<f32> {
     let cg = sample_guide(clarity_guide, uv);
     let tg = sample_guide(texture_guide, uv).x;
     // `cam` comes from the preview's mip level while the guides come from full resolution, so
@@ -360,14 +370,14 @@ fn apply_local(rgb_in: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     let v = min(pow(max(y, 0.0), 1.0 / TONE_GAMMA), 1.0);
     let mid = 4.0 * v * (1.0 - v);
     let stops = clamp(
-        P.local.y * (lp - cg.x) * mid + P.local.x * (lp - tg) * (0.5 + 0.5 * mid),
+        amounts.y * (lp - cg.x) * mid + amounts.x * (lp - tg) * (0.5 + 0.5 * mid),
         -LOCAL_LIMIT_STOPS,
         LOCAL_LIMIT_STOPS,
     );
     var rgb = rgb_in * exp2(stops);
 
     let haze = clamp(cg.y * P.tone_a.x, 0.0, 1.0);
-    let dehaze = P.local.z;
+    let dehaze = amounts.z;
     if (dehaze > 0.0) {
         let t = max(1.0 - DEHAZE_STRENGTH * dehaze * haze, DEHAZE_MIN_T);
         rgb = max((rgb - (1.0 - t)) / t, vec3<f32>(0.0));
@@ -588,24 +598,41 @@ fn range_weight(i: u32, rgb: vec3<f32>) -> f32 {
 }
 
 // Must match rawlab_core::develop::{MaskParams::sum_at, apply_masks}.
-fn apply_masks(rgb_in: vec3<f32>, disp: vec2<f32>) -> vec3<f32> {
+fn apply_masks(rgb_in: vec3<f32>, cam: vec3<f32>, uv: vec2<f32>, disp: vec2<f32>) -> vec3<f32> {
     var exposure = 0.0;
     var contrast = 0.0;
     var temperature = 0.0;
     var tint = 0.0;
     var saturation = 0.0;
+    // highlights, shadows
+    var tones = vec2<f32>(0.0);
+    // texture, clarity, dehaze
+    var detail = vec3<f32>(0.0);
     let count = u32(P.mask_info.x);
     for (var i = 0u; i < count; i++) {
         let w = mask_weight(i, disp) * P.masks[6u * i + 4u].x * range_weight(i, rgb_in);
         let c = P.masks[6u * i + 2u];
+        let d = P.masks[6u * i + 3u];
+        let r = P.masks[6u * i + 5u];
         exposure += w * c.x;
         contrast += w * c.y;
         temperature += w * c.z;
         tint += w * c.w;
-        saturation += w * P.masks[6u * i + 3u].x;
+        saturation += w * d.x;
+        tones += w * d.yz;
+        detail += w * vec3<f32>(r.w, d.w, r.z);
     }
     var c = rgb_in * vec3<f32>(exp2(0.5 * temperature), exp2(-0.25 * tint), exp2(-0.5 * temperature));
     c = c * exp2(exposure);
+    if (any(tones != vec2<f32>(0.0))) {
+        let v = pow(clamp(dot(c, LUMA), 0.0, 1.0), 1.0 / TONE_GAMMA);
+        let high = smoothstep(MASK_HIGHLIGHTS.x, MASK_HIGHLIGHTS.y, v);
+        let low = 1.0 - smoothstep(MASK_SHADOWS.x, MASK_SHADOWS.y, v);
+        c = c * exp2(MASK_TONE_STOPS * (tones.x * high + tones.y * low));
+    }
+    if (any(detail != vec3<f32>(0.0))) {
+        c = local_detail(c, cam, uv, detail);
+    }
     let l = dot(c, LUMA);
     if (l > 1e-6) {
         let k = max(1.0 + 0.6 * contrast, 0.1);
@@ -768,7 +795,7 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         rgb = apply_local(rgb, cam, guide_uv);
     }
     if (P.mask_info.x > 0.5) {
-        rgb = apply_masks(rgb, disp);
+        rgb = apply_masks(rgb, cam, guide_uv, disp);
     }
 
     let l = dot(rgb, LUMA);

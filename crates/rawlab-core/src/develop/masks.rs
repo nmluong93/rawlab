@@ -4,14 +4,23 @@
 //! (`mask_weight`, `apply_masks`); the GPU reads [`MaskParams::rows`] and [`MaskParams::dabs`].
 
 use crate::color::{self, Mat3, REC2020_LUMA};
+use crate::local::LocalSample;
 use crate::recipe::{Dab, LocalAmounts, Mask, MaskRange, MaskShape};
 
+use super::local_adjust::{CLARITY_STRENGTH, LocalDetail, TEXTURE_STRENGTH, local_detail};
 use super::smoothstep;
+use super::tone::TONE_GAMMA;
 
 /// Smallest feather used, so a hard edge never divides by zero.
 const MIN_FEATHER: f32 = 1e-3;
 /// Mid grey that mask contrast pivots around (linear).
 const MID_GREY: f32 = 0.18;
+/// Stops a mask's Highlights or Shadows at 100 moves the tones it reaches fully.
+const MASK_TONE_STOPS: f32 = 1.0;
+/// Perceptual brightness (0..1) where a mask's Highlights start and reach full effect, and
+/// where its Shadows are full and stop.
+const MASK_HIGHLIGHTS: [f32; 2] = [0.4, 1.0];
+const MASK_SHADOWS: [f32; 2] = [0.0, 0.6];
 
 /// Mask shape kinds as the shader numbers them.
 const KIND_LINEAR: f32 = 0.0;
@@ -39,15 +48,17 @@ const GRAY_CHROMA: [f32; 2] = [0.01, 0.04];
 /// Rows per mask in [`MaskParams::rows`] and the shader.
 pub const MASK_ROWS: usize = 6;
 
-/// The masks resolved for the pipeline: four rows per mask (the shader's layout) and every
+/// The masks resolved for the pipeline: six rows per mask (the shader's layout) and every
 /// brush dab as two rows.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MaskParams {
     /// Width over height of the upright photo.
     pub aspect: f32,
     /// Per mask: shape A, shape B (kind, angle in radians, feather, invert), amounts A
-    /// (exposure stops, contrast, temperature, tint as -1..1), amounts B (saturation -1..1),
-    /// range A (amount 0..1, range kind, two range values), range B (two more range values).
+    /// (exposure stops, contrast, temperature, tint as -1..1), amounts B (saturation,
+    /// highlights, shadows as -1..1, clarity as a detail gain), range A (amount 0..1, range
+    /// kind, two range values), range B (two more range values, then dehaze -1..1 and texture
+    /// as a detail gain).
     /// Luminance range: low, high (perceptual 0..1), then fade, unused. Color range: the hue's
     /// Oklab direction (cos, sin), then the cosines where the weight is 0 and 1.
     pub rows: Vec<[[f32; 4]; MASK_ROWS]>,
@@ -63,6 +74,12 @@ pub struct MaskSum {
     pub temperature: f32,
     pub tint: f32,
     pub saturation: f32,
+    pub highlights: f32,
+    pub shadows: f32,
+    /// Texture and Clarity as detail gains, like `DevelopParams::texture` and `clarity`.
+    pub texture: f32,
+    pub clarity: f32,
+    pub dehaze: f32,
 }
 
 impl MaskParams {
@@ -107,15 +124,30 @@ impl MaskParams {
                 temperature,
                 tint,
                 saturation,
+                highlights,
+                shadows,
+                texture,
+                clarity,
+                dehaze,
             } = m.amounts;
             let (range_a, range_b) = range_rows(&m.refine.range);
             rows.push([
                 a,
                 b,
                 [exposure, contrast / 100.0, temperature / 100.0, tint / 100.0],
-                [saturation / 100.0, 0.0, 0.0, 0.0],
+                [
+                    saturation / 100.0,
+                    highlights / 100.0,
+                    shadows / 100.0,
+                    clarity / 100.0 * CLARITY_STRENGTH,
+                ],
                 [m.refine.amount / 100.0, range_a[0], range_a[1], range_a[2]],
-                range_b,
+                [
+                    range_b[0],
+                    range_b[1],
+                    dehaze / 100.0,
+                    texture / 100.0 * TEXTURE_STRENGTH,
+                ],
             ]);
         }
         Self { aspect, rows, dabs }
@@ -138,29 +170,34 @@ impl MaskParams {
             s.temperature += w * r[2][2];
             s.tint += w * r[2][3];
             s.saturation += w * r[3][0];
+            s.highlights += w * r[3][1];
+            s.shadows += w * r[3][2];
+            s.clarity += w * r[3][3];
+            s.dehaze += w * r[5][2];
+            s.texture += w * r[5][3];
         }
         s
     }
 }
 
 /// The range's kind and values, as [`MaskParams::rows`] holds them.
-fn range_rows(range: &MaskRange) -> ([f32; 3], [f32; 4]) {
+fn range_rows(range: &MaskRange) -> ([f32; 3], [f32; 2]) {
     match *range {
-        MaskRange::None => ([RANGE_NONE, 0.0, 0.0], [0.0; 4]),
+        MaskRange::None => ([RANGE_NONE, 0.0, 0.0], [0.0; 2]),
         MaskRange::Luminance {
             low,
             high,
             smoothness,
         } => (
             [RANGE_LUMINANCE, low / 100.0, high / 100.0],
-            [smoothness / 100.0 * RANGE_SMOOTHNESS + 1e-3, 0.0, 0.0, 0.0],
+            [smoothness / 100.0 * RANGE_SMOOTHNESS + 1e-3, 0.0],
         ),
         MaskRange::Color { hue, width } => {
             let half = HUE_WIDTH_MIN_DEG + (HUE_WIDTH_MAX_DEG - HUE_WIDTH_MIN_DEG) * width / 100.0;
             let (sin, cos) = hue.to_radians().sin_cos();
             let inner = half.to_radians().cos();
             let outer = (half + HUE_FADE_DEG).min(180.0).to_radians().cos();
-            ([RANGE_COLOR, cos, sin], [outer, inner, 0.0, 0.0])
+            ([RANGE_COLOR, cos, sin], [outer, inner])
         }
     }
 }
@@ -244,8 +281,16 @@ pub fn mask_weight(rows: &[[f32; 4]; MASK_ROWS], dabs: &[[[f32; 4]; 2]], disp: [
     }
 }
 
-/// Apply summed mask settings to linear Rec.2020 `rgb` (after exposure, before tone).
-pub fn apply_masks(rgb: [f32; 3], s: &MaskSum) -> [f32; 3] {
+/// Apply summed mask settings to linear Rec.2020 `rgb` (after exposure, before tone). `cam`
+/// and `ls` are the pixel before white balance and its guide values, which Texture, Clarity
+/// and Dehaze read; `exposure_gain` is the global exposure, which scales the haze estimate.
+pub fn apply_masks(
+    rgb: [f32; 3],
+    cam: [f32; 3],
+    ls: LocalSample,
+    s: &MaskSum,
+    exposure_gain: f32,
+) -> [f32; 3] {
     let mut c = [
         rgb[0] * (0.5 * s.temperature).exp2(),
         rgb[1] * (-0.25 * s.tint).exp2(),
@@ -254,6 +299,21 @@ pub fn apply_masks(rgb: [f32; 3], s: &MaskSum) -> [f32; 3] {
     let gain = s.exposure.exp2();
     c = c.map(|v| v * gain);
     let luma = |c: &[f32; 3]| c[0] * REC2020_LUMA[0] + c[1] * REC2020_LUMA[1] + c[2] * REC2020_LUMA[2];
+    if s.highlights != 0.0 || s.shadows != 0.0 {
+        let v = luma(&c).clamp(0.0, 1.0).powf(1.0 / TONE_GAMMA);
+        let high = smoothstep(MASK_HIGHLIGHTS[0], MASK_HIGHLIGHTS[1], v);
+        let low = 1.0 - smoothstep(MASK_SHADOWS[0], MASK_SHADOWS[1], v);
+        let stops = MASK_TONE_STOPS * (s.highlights * high + s.shadows * low);
+        c = c.map(|v| v * stops.exp2());
+    }
+    if s.texture != 0.0 || s.clarity != 0.0 || s.dehaze != 0.0 {
+        let d = LocalDetail {
+            texture: s.texture,
+            clarity: s.clarity,
+            dehaze: s.dehaze,
+        };
+        c = local_detail(c, cam, ls, d, exposure_gain);
+    }
     let l = luma(&c);
     if l > 1e-6 {
         let k = (1.0 + 0.6 * s.contrast).max(0.1);
@@ -421,9 +481,11 @@ mod tests {
 
     #[test]
     fn mask_settings_change_pixels_as_expected() {
+        // A pixel whose camera RGB equals its working RGB, with flat guides at its level.
+        let px = |rgb: [f32; 3], s: &MaskSum| apply_masks(rgb, rgb, LocalSample::default(), s, 1.0);
         let grey = [0.18; 3];
-        assert_eq!(apply_masks(grey, &MaskSum::default()), grey);
-        let up = apply_masks(
+        assert_eq!(px(grey, &MaskSum::default()), grey);
+        let up = px(
             grey,
             &MaskSum {
                 exposure: 1.0,
@@ -431,7 +493,7 @@ mod tests {
             },
         );
         assert!((up[0] - 0.36).abs() < 1e-5);
-        let warm = apply_masks(
+        let warm = px(
             grey,
             &MaskSum {
                 temperature: 0.5,
@@ -439,7 +501,7 @@ mod tests {
             },
         );
         assert!(warm[0] > warm[1] && warm[1] > warm[2]);
-        let flat = apply_masks(
+        let flat = px(
             [0.3, 0.1, 0.05],
             &MaskSum {
                 saturation: -1.0,
@@ -452,7 +514,63 @@ mod tests {
             contrast: 0.5,
             ..MaskSum::default()
         };
-        assert!((apply_masks(grey, &c)[1] - 0.18).abs() < 1e-5);
-        assert!(apply_masks([0.5; 3], &c)[1] > 0.5);
+        assert!((px(grey, &c)[1] - 0.18).abs() < 1e-5);
+        assert!(px([0.5; 3], &c)[1] > 0.5);
+    }
+
+    #[test]
+    fn mask_highlights_and_shadows_move_only_their_tones() {
+        let px = |rgb: [f32; 3], s: &MaskSum| apply_masks(rgb, rgb, LocalSample::default(), s, 1.0);
+        let dark = [0.01; 3];
+        let bright = [0.8; 3];
+        let lift = MaskSum {
+            shadows: 1.0,
+            ..MaskSum::default()
+        };
+        assert!(px(dark, &lift)[1] > 0.015, "shadows lift dark tones");
+        assert!((px(bright, &lift)[1] - 0.8).abs() < 1e-6, "and leave bright ones");
+        let tame = MaskSum {
+            highlights: -1.0,
+            ..MaskSum::default()
+        };
+        assert!(px(bright, &tame)[1] < 0.6, "highlights darken bright tones");
+        assert!((px(dark, &tame)[1] - 0.01).abs() < 1e-6, "and leave dark ones");
+    }
+
+    #[test]
+    fn mask_clarity_and_dehaze_use_the_guides_like_the_global_sliders() {
+        // The pixel is a stop above its blurred surroundings: local detail.
+        let rgb = [0.3; 3];
+        let lp = 0.3f32.log2();
+        let ls = LocalSample {
+            clarity_base: lp - 1.0,
+            texture_base: lp - 1.0,
+            tone_base: lp,
+            haze: 0.5,
+        };
+        let px = |s: &MaskSum| apply_masks(rgb, rgb, ls, s, 1.0);
+        let more = |s: MaskSum| px(&s)[1] > 0.3;
+        assert!(more(MaskSum {
+            clarity: 1.0,
+            ..MaskSum::default()
+        }));
+        assert!(more(MaskSum {
+            texture: 1.0,
+            ..MaskSum::default()
+        }));
+        let hazy = px(&MaskSum {
+            dehaze: 1.0,
+            ..MaskSum::default()
+        });
+        assert!(hazy[1] < 0.3, "dehaze removes the haze veil, darkening");
+        let d = LocalDetail {
+            dehaze: 1.0,
+            ..LocalDetail::default()
+        };
+        assert_eq!(
+            hazy,
+            local_detail(rgb, rgb, ls, d, 1.0),
+            "same math as the global slider"
+        );
     }
 }

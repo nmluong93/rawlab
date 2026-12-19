@@ -49,7 +49,8 @@ crates/
                   (sharpening, noise reduction), lens (distortion, CA and vignetting tables),
                   local_tone (local Highlights and Shadows, process version 5),
                   local_adjust (texture, clarity, dehaze), masks (linear, radial, brush; mask
-                  Amount and Luminance/Color range),
+                  Amount and Luminance/Color range; inside a mask: exposure, contrast,
+                  highlights, shadows, texture, clarity, dehaze, white balance, saturation),
                   spots (heal and clone spot removal),
                   profile (camera profile: HSV lookup table in ProPhoto, base tone curve),
                   tone, color_adjust, color_grade (Color Grading wheels in Oklab, and the

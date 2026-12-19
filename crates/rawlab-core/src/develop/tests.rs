@@ -465,6 +465,42 @@ fn local_controls_off_render_like_before() {
 }
 
 #[test]
+fn a_mask_with_clarity_or_dehaze_turns_the_guides_on() {
+    use crate::recipe::{LocalAmounts, Mask, MaskShape};
+    let mask = |amounts| Mask {
+        name: "M".into(),
+        shape: MaskShape::Linear {
+            start: [0.5, 0.0],
+            end: [0.5, 1.0],
+        },
+        amounts,
+        refine: Default::default(),
+    };
+    let with = |amounts| {
+        params(EditRecipe {
+            masks: vec![mask(amounts)],
+            ..Default::default()
+        })
+        .local_on
+    };
+    assert!(
+        !with(LocalAmounts {
+            highlights: 50.0,
+            ..Default::default()
+        }),
+        "highlights need no guides"
+    );
+    assert!(with(LocalAmounts {
+        clarity: 30.0,
+        ..Default::default()
+    }));
+    assert!(with(LocalAmounts {
+        dehaze: -20.0,
+        ..Default::default()
+    }));
+}
+
+#[test]
 fn clarity_adds_contrast_to_a_cpu_render() {
     // A gradient frame: Clarity raises local contrast, so neighbouring pixels differ more.
     let f = crate::synthetic::gradient_frame(64, 48);

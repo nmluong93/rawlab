@@ -120,6 +120,13 @@ pub struct LocalAmounts {
     pub temperature: f32,
     pub tint: f32,
     pub saturation: f32,
+    /// Darken (-) or brighten (+) the mask's bright and dark tones.
+    pub highlights: f32,
+    pub shadows: f32,
+    /// Fine detail, midtone contrast and haze inside the mask, like the global sliders.
+    pub texture: f32,
+    pub clarity: f32,
+    pub dehaze: f32,
 }
 
 /// One brush dab: a soft disc.
@@ -174,6 +181,11 @@ impl LocalAmounts {
         *self == LocalAmounts::default()
     }
 
+    /// True when the mask needs the local guide images (Texture, Clarity or Dehaze).
+    pub fn needs_guides(&self) -> bool {
+        self.texture != 0.0 || self.clarity != 0.0 || self.dehaze != 0.0
+    }
+
     pub fn clamped(&self) -> Self {
         let a = |v: f32| clamp_or(v, mask_limits::AMOUNT, 0.0);
         Self {
@@ -182,6 +194,11 @@ impl LocalAmounts {
             temperature: a(self.temperature),
             tint: a(self.tint),
             saturation: a(self.saturation),
+            highlights: a(self.highlights),
+            shadows: a(self.shadows),
+            texture: a(self.texture),
+            clarity: a(self.clarity),
+            dehaze: a(self.dehaze),
         }
     }
 }
@@ -316,6 +333,29 @@ mod tests {
                 invert: true,
             }
         );
+    }
+
+    #[test]
+    fn tone_and_detail_amounts_default_to_zero_and_are_clamped() {
+        let old: LocalAmounts = serde_json::from_str(r#"{"exposure":0.5,"saturation":10}"#).unwrap();
+        assert_eq!(
+            (old.highlights, old.shadows, old.texture, old.clarity, old.dehaze),
+            (0.0, 0.0, 0.0, 0.0, 0.0)
+        );
+        assert!(!old.needs_guides());
+        let wild = LocalAmounts {
+            highlights: -300.0,
+            shadows: 250.0,
+            clarity: f32::NAN,
+            dehaze: 40.0,
+            ..LocalAmounts::default()
+        }
+        .clamped();
+        assert_eq!(
+            (wild.highlights, wild.shadows, wild.clarity),
+            (-100.0, 100.0, 0.0)
+        );
+        assert!(wild.needs_guides(), "dehaze reads the guides");
     }
 
     #[test]

@@ -138,7 +138,8 @@ impl DevelopParams {
             local_on: r.texture != 0.0
                 || r.clarity != 0.0
                 || r.dehaze != 0.0
-                || (process.local_highlights_shadows() && (r.highlights != 0.0 || r.shadows != 0.0)),
+                || (process.local_highlights_shadows() && (r.highlights != 0.0 || r.shadows != 0.0))
+                || r.masks.iter().any(|m| m.amounts.needs_guides()),
             vibrance: r.vibrance / 100.0,
             saturation: r.saturation / 100.0,
             color_on: r.vibrance != 0.0
