@@ -8,7 +8,9 @@ use rawlab_core::catalog::ImportReport;
 use rawlab_core::catalog::{Collection, CollectionId};
 use rawlab_core::{CatalogPhoto, PhotoId};
 
-use super::collections::{CollectionDraft, collection_counts, in_collection, set_membership};
+use super::collections::{
+    CollectionDraft, checks_edits, collection_counts, is_smart, recount, set_membership,
+};
 use super::keywords::{KeywordEdit, keyword_counts};
 use super::library_filter::{LibraryFilter, Mark};
 
@@ -93,6 +95,7 @@ impl LibraryState {
         for p in self.all.iter_mut().filter(|p| ids.contains(&p.id)) {
             mark.apply(p);
         }
+        recount(&mut self.collections, &self.all, is_smart);
         self.refilter();
     }
 
@@ -103,6 +106,7 @@ impl LibraryState {
             edit.apply(p, &self.keywords);
         }
         self.keywords = keyword_counts(&self.all);
+        recount(&mut self.collections, &self.all, is_smart);
         self.refilter();
     }
 
@@ -168,7 +172,7 @@ impl LibraryState {
     /// the grid again: a photo taken out of the collection shown leaves it.
     pub fn set_in_collection(&mut self, id: CollectionId, ids: &[PhotoId], member: bool) {
         set_membership(&mut self.all, id, ids, member);
-        self.recount_collections();
+        recount(&mut self.collections, &self.all, |c| c.id == id);
         self.refilter();
     }
 
@@ -179,8 +183,7 @@ impl LibraryState {
     }
 
     fn recount_collections(&mut self) {
-        let list = self.collections.drain(..).map(|(c, _)| c).collect();
-        self.collections = collection_counts(list, &self.all);
+        recount(&mut self.collections, &self.all, |_| true);
     }
 
     /// How many photos a mark applies to (see [`Self::mark_targets`]), without a copy.
@@ -205,15 +208,14 @@ impl LibraryState {
         let old_index = self
             .selected
             .and_then(|id| self.photos.iter().position(|p| p.id == id));
-        // Marks, keywords and edits change what smart collections hold.
-        self.recount_collections();
         let source = self
             .source
-            .and_then(|id| self.collections.iter().map(|(c, _)| c).find(|c| c.id == id));
+            .and_then(|id| self.collections.iter().map(|(c, _)| c).find(|c| c.id == id))
+            .map(|c| c.member_test());
         self.photos = self
             .all
             .iter()
-            .filter(|p| source.is_none_or(|c| in_collection(c, p)))
+            .filter(|p| source.as_ref().is_none_or(|in_source| in_source(p)))
             .filter(|p| self.filter.matches(p))
             .cloned()
             .collect();
@@ -308,11 +310,30 @@ impl LibraryState {
     /// Record whether a photo has saved edits (after an autosave), so the grid badge updates
     /// without reloading the list.
     pub fn set_edited(&mut self, id: PhotoId, edited: bool) {
-        if let Some(p) = self.all.iter_mut().find(|p| p.id == id) {
-            p.edited = edited;
+        self.set_edited_many(&[(id, edited)]);
+    }
+
+    /// [`Self::set_edited`] for many photos at once (after Sync), filtering once.
+    pub fn set_edited_many(&mut self, changes: &[(PhotoId, bool)]) {
+        let mut changed = false;
+        for &(id, edited) in changes {
+            for p in self
+                .all
+                .iter_mut()
+                .chain(self.photos.iter_mut())
+                .filter(|p| p.id == id)
+            {
+                changed |= p.edited != edited;
+                p.edited = edited;
+            }
         }
-        // The Edited filter and smart collections may show it differently now.
-        self.refilter();
+        // Only the Edited filter and smart collections with an edits rule can show the grid
+        // differently; otherwise the badge was all that changed.
+        let reads_edits = self.collections.iter().any(|(c, _)| checks_edits(c));
+        if changed && (self.filter.edited_only || reads_edits) {
+            recount(&mut self.collections, &self.all, checks_edits);
+            self.refilter();
+        }
     }
 
     /// Record that a photo now has a stored thumbnail.

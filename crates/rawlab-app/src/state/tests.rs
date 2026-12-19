@@ -1398,6 +1398,61 @@ mod selection {
         assert_eq!(l.photos().len(), 1);
         assert_eq!(l.collection_count(id), 1);
     }
+
+    #[test]
+    fn smart_collections_follow_saved_edits_and_keywords() {
+        use rawlab_core::catalog::{Collection, CollectionId, CollectionKind, Rule, SmartRules, TextMatch};
+        let smart = |id, rule| Collection {
+            kind: CollectionKind::Smart(SmartRules {
+                rules: vec![rule],
+                ..SmartRules::default()
+            }),
+            ..Collection::manual(CollectionId(id), "Smart")
+        };
+        let mut l = library(3);
+        l.set_collections(vec![
+            smart(1, Rule::Edited { edited: true }),
+            smart(
+                2,
+                Rule::Keyword {
+                    text: TextMatch::Is,
+                    value: "beach".into(),
+                },
+            ),
+        ]);
+        l.set_source(Some(CollectionId(1)));
+        l.set_edited(PhotoId(2), true);
+        let shown: Vec<PhotoId> = l.photos().iter().map(|p| p.id).collect();
+        assert_eq!(shown, vec![PhotoId(2)]);
+        l.set_edited_many(&[(PhotoId(1), true), (PhotoId(2), false)]);
+        assert_eq!(l.photos()[0].id, PhotoId(1));
+        assert_eq!(l.collection_count(CollectionId(1)), 1);
+
+        l.set_source(Some(CollectionId(2)));
+        l.edit_keywords(&[PhotoId(3)], &KeywordEdit::Add(vec!["Beach".into()]));
+        assert_eq!(l.photos()[0].id, PhotoId(3));
+        assert_eq!(l.collection_count(CollectionId(2)), 1);
+    }
+
+    #[test]
+    fn an_unchanged_save_leaves_the_grid_alone() {
+        let mut l = library(3);
+        l.set_filter(LibraryFilter {
+            edited_only: true,
+            ..LibraryFilter::default()
+        });
+        l.set_edited(PhotoId(2), true);
+        l.select(Some(PhotoId(2)));
+        // Hidden behind a filter change, a refilter would move the selection; none happens.
+        l.set_edited(PhotoId(2), true);
+        assert_eq!(l.selected(), Some(PhotoId(2)));
+        assert_eq!(l.photos().len(), 1);
+        // Without the Edited filter or an edits rule, only the badge changes.
+        l.set_filter(LibraryFilter::default());
+        l.set_edited(PhotoId(1), true);
+        assert!(l.photos()[0].edited);
+        assert_eq!(l.photos().len(), 3);
+    }
 }
 
 #[test]

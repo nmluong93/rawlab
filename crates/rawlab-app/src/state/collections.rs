@@ -101,23 +101,41 @@ impl CollectionDraft {
     }
 }
 
-/// Whether `photo` is in collection `c`: put there by hand, or matched by its rules.
-pub fn in_collection(c: &Collection, photo: &CatalogPhoto) -> bool {
-    match &c.kind {
-        CollectionKind::Manual => photo.collections.contains(&c.id),
-        CollectionKind::Smart(rules) => rules.matches(photo),
-        CollectionKind::Unreadable => false,
-    }
+/// How many of `photos` are in `c`.
+fn count_in(c: &Collection, photos: &[CatalogPhoto]) -> usize {
+    let test = c.member_test();
+    photos.iter().filter(|p| test(p)).count()
 }
 
 /// Each collection with how many of `photos` are in it, in the catalog's order.
 pub fn collection_counts(list: Vec<Collection>, photos: &[CatalogPhoto]) -> Vec<(Collection, usize)> {
     list.into_iter()
         .map(|c| {
-            let n = photos.iter().filter(|p| in_collection(&c, p)).count();
+            let n = count_in(&c, photos);
             (c, n)
         })
         .collect()
+}
+
+/// Count again the collections `which` picks (after a change that only they can feel).
+pub fn recount(
+    counts: &mut [(Collection, usize)],
+    photos: &[CatalogPhoto],
+    which: impl Fn(&Collection) -> bool,
+) {
+    for (c, n) in counts.iter_mut().filter(|(c, _)| which(c)) {
+        *n = count_in(c, photos);
+    }
+}
+
+/// Whether a collection's rules read marks or keywords (smart collections do).
+pub fn is_smart(c: &Collection) -> bool {
+    matches!(c.kind, CollectionKind::Smart(_))
+}
+
+/// Whether a collection's rules read saved edits.
+pub fn checks_edits(c: &Collection) -> bool {
+    matches!(&c.kind, CollectionKind::Smart(r) if r.checks_edits())
 }
 
 /// Put the photos `ids` in collection `id` (`member`), or take them out, as the catalog did.
@@ -254,6 +272,22 @@ mod tests {
         assert_eq!(
             collection_status(&CollectionAction::RemoveSelected(id), "Alps", 3),
             "Removed 3 photos from \"Alps\"."
+        );
+        let rules = SmartRules::default();
+        assert_eq!(
+            collection_status(
+                &CollectionAction::CreateSmart {
+                    name: "x".into(),
+                    rules: rules.clone()
+                },
+                "Picks",
+                1
+            ),
+            "Created the smart collection \"Picks\"; it holds 1 photo."
+        );
+        assert_eq!(
+            collection_status(&CollectionAction::SetRules(id, rules), "Picks", 0),
+            "Changed the rules of \"Picks\"; it holds 0 photos."
         );
         assert_eq!(
             collection_status(&CollectionAction::Delete(id), "Alps", 0),

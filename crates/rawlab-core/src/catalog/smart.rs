@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::keywords::keyword_key;
 use super::marks::{ColorLabel, Flag};
-use super::photo::CatalogPhoto;
+use super::photo::{CatalogPhoto, capture_day};
 
 /// The rules format this build writes.
 pub const SMART_RULES_VERSION: u32 = 1;
@@ -104,15 +104,67 @@ impl Default for SmartRules {
     }
 }
 
-impl SmartRules {
+/// Rules ready to check many photos: texts folded and dates trimmed once, not per photo.
+#[derive(Debug, Clone)]
+pub struct SmartMatcher(SmartRules);
+
+impl SmartMatcher {
     /// Whether the photo belongs. With no rules, All and None take every photo and Any none.
     pub fn matches(&self, photo: &CatalogPhoto) -> bool {
-        let mut each = self.rules.iter().map(|r| r.matches(photo));
-        match self.matching {
+        let mut each = self.0.rules.iter().map(|r| r.matches_prepared(photo));
+        match self.0.matching {
             Matching::All => each.all(|m| m),
             Matching::Any => each.any(|m| m),
             Matching::None => !each.any(|m| m),
         }
+    }
+}
+
+impl SmartRules {
+    /// A matcher for checking many photos (see [`SmartMatcher::matches`]).
+    pub fn matcher(&self) -> SmartMatcher {
+        let fold = |v: &String| keyword_key(v.trim());
+        let rules = self
+            .rules
+            .iter()
+            .map(|r| match r {
+                Rule::Keyword { text, value } => Rule::Keyword {
+                    text: *text,
+                    value: fold(value),
+                },
+                Rule::FileName { text, value } => Rule::FileName {
+                    text: *text,
+                    value: fold(value),
+                },
+                Rule::Camera { text, value } => Rule::Camera {
+                    text: *text,
+                    value: fold(value),
+                },
+                Rule::Lens { text, value } => Rule::Lens {
+                    text: *text,
+                    value: fold(value),
+                },
+                Rule::Captured { compare, date } => Rule::Captured {
+                    compare: *compare,
+                    date: date.trim().to_string(),
+                },
+                r => r.clone(),
+            })
+            .collect();
+        SmartMatcher(SmartRules {
+            rules,
+            ..self.clone()
+        })
+    }
+
+    /// Whether one photo belongs (for many, use [`SmartRules::matcher`] once).
+    pub fn matches(&self, photo: &CatalogPhoto) -> bool {
+        self.matcher().matches(photo)
+    }
+
+    /// Whether any rule checks saved edits (then a save can change what the collection holds).
+    pub fn checks_edits(&self) -> bool {
+        self.rules.iter().any(|r| matches!(r, Rule::Edited { .. }))
     }
 
     pub(super) fn to_json(&self) -> String {
@@ -137,19 +189,19 @@ impl SmartRules {
 }
 
 impl Rule {
-    pub fn matches(&self, p: &CatalogPhoto) -> bool {
+    /// Whether the photo passes, for a rule from [`SmartRules::matcher`] (texts folded).
+    fn matches_prepared(&self, p: &CatalogPhoto) -> bool {
         match self {
             Rule::Rating { compare, stars } => compare.holds(p.rating.cmp(stars)),
             Rule::Flag { flag } => p.flag == *flag,
             Rule::Label { label } => p.label == *label,
             Rule::Edited { edited } => p.edited == *edited,
             Rule::Keyword { text, value } => {
-                let value = keyword_key(value.trim());
                 let mut words = p.keywords.iter().map(|k| keyword_key(k));
                 match text {
-                    TextMatch::Contains => words.any(|k| k.contains(&value)),
-                    TextMatch::DoesNotContain => !words.any(|k| k.contains(&value)),
-                    TextMatch::Is => words.any(|k| k == value),
+                    TextMatch::Contains => words.any(|k| k.contains(value.as_str())),
+                    TextMatch::DoesNotContain => !words.any(|k| k.contains(value.as_str())),
+                    TextMatch::Is => words.any(|k| k == *value),
                 }
             }
             Rule::FileName { text, value } => text.holds(&p.file_name, value),
@@ -159,7 +211,7 @@ impl Rule {
                 .captured
                 .as_deref()
                 .and_then(capture_day)
-                .is_some_and(|day| compare.holds(day.as_str().cmp(date.trim()))),
+                .is_some_and(|day| compare.holds(day.as_str().cmp(date.as_str()))),
         }
     }
 }
@@ -176,29 +228,15 @@ impl Compare {
 }
 
 impl TextMatch {
+    /// `want` is already folded (see [`SmartRules::matcher`]).
     fn holds(self, have: &str, want: &str) -> bool {
-        let (have, want) = (keyword_key(have), keyword_key(want.trim()));
+        let have = keyword_key(have);
         match self {
-            TextMatch::Contains => have.contains(&want),
-            TextMatch::DoesNotContain => !have.contains(&want),
+            TextMatch::Contains => have.contains(want),
+            TextMatch::DoesNotContain => !have.contains(want),
             TextMatch::Is => have == want,
         }
     }
-}
-
-/// `YYYY:MM:DD HH:MM:SS` (as cameras write it) to `YYYY-MM-DD`.
-fn capture_day(captured: &str) -> Option<String> {
-    let day = captured.get(..10)?;
-    let day = day.replace(':', "-");
-    let ok = day.len() == 10
-        && day.char_indices().all(|(i, c)| {
-            if i == 4 || i == 7 {
-                c == '-'
-            } else {
-                c.is_ascii_digit()
-            }
-        });
-    ok.then_some(day)
 }
 
 #[cfg(test)]
@@ -233,7 +271,13 @@ mod tests {
     #[test]
     fn each_rule_checks_its_field() {
         let p = photo();
-        let holds = |r: Rule| r.matches(&p);
+        let holds = |r: Rule| {
+            SmartRules {
+                rules: vec![r],
+                ..SmartRules::default()
+            }
+            .matches(&p)
+        };
         assert!(holds(Rule::Rating {
             compare: Compare::AtLeast,
             stars: 3
@@ -295,15 +339,18 @@ mod tests {
             compare: Compare::AtMost,
             date: text("2024-06-14")
         }));
+        let before = SmartRules {
+            rules: vec![Rule::Captured {
+                compare: Compare::AtMost,
+                date: text("2999-01-01"),
+            }],
+            ..SmartRules::default()
+        };
         let mut undated = photo();
         undated.captured = None;
-        assert!(
-            !Rule::Captured {
-                compare: Compare::AtMost,
-                date: text("2999-01-01")
-            }
-            .matches(&undated)
-        );
+        assert!(!before.matches(&undated));
+        undated.captured = Some("0000:00:00 00:00:00".into());
+        assert!(!before.matches(&undated), "a blank camera date is no date");
     }
 
     #[test]
@@ -345,6 +392,32 @@ mod tests {
         let json = r.to_json();
         assert!(json.contains("\"field\":\"rating\""), "{json}");
         assert_eq!(SmartRules::from_json(&json), Some(r));
+        // The stored names are part of the file format: renaming a variant breaks old rules.
+        let flags = SmartRules {
+            rules: vec![
+                Rule::Flag { flag: Flag::Pick },
+                Rule::Flag { flag: Flag::Reject },
+                Rule::Label {
+                    label: ColorLabel::Red,
+                },
+                Rule::Label {
+                    label: ColorLabel::None,
+                },
+                Rule::Captured {
+                    compare: Compare::AtMost,
+                    date: text("2024-01-01"),
+                },
+                Rule::Camera {
+                    text: TextMatch::DoesNotContain,
+                    value: text("x"),
+                },
+            ],
+            ..SmartRules::default()
+        };
+        assert_eq!(
+            flags.to_json(),
+            r#"{"version":1,"matching":"all","rules":[{"field":"flag","flag":"pick"},{"field":"flag","flag":"reject"},{"field":"label","label":"red"},{"field":"label","label":"none"},{"field":"captured","compare":"at_most","date":"2024-01-01"},{"field":"camera","text":"does_not_contain","value":"x"}]}"#
+        );
         let newer = json.replace("\"version\":1", "\"version\":2");
         assert_eq!(SmartRules::from_json(&newer), None);
         assert_eq!(SmartRules::from_json("{"), None);

@@ -29,9 +29,9 @@ pub fn collections_panel(
         item = match c.kind {
             CollectionKind::Manual => item,
             CollectionKind::Smart(_) => item.on_hover_text("Smart collection: its rules pick the photos"),
-            CollectionKind::Unreadable => {
-                item.on_hover_text("Smart collection from a newer version of rawlab; update rawlab to use it")
-            }
+            CollectionKind::Unreadable => item.on_hover_text(
+                "Smart collection whose rules this version of rawlab cannot read (made by a newer version?)",
+            ),
         };
         if item.clicked() {
             action = Some(CollectionAction::Show(Some(c.id)));
@@ -115,7 +115,7 @@ fn collection_menu(
             }
         }
         CollectionKind::Unreadable => {
-            ui.weak("Made by a newer version of rawlab");
+            ui.weak("Rules this version cannot read");
         }
     }
     ui.separator();

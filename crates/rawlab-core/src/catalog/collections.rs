@@ -7,7 +7,7 @@ use rusqlite::params;
 
 use super::keywords::{clean_keyword, keyword_key};
 use super::smart::SmartRules;
-use super::{Catalog, CatalogError, PhotoId};
+use super::{Catalog, CatalogError, CatalogPhoto, PhotoId};
 
 /// A collection's row id in the catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -23,6 +23,25 @@ pub struct Collection {
 }
 
 impl Collection {
+    /// Whether `photo` is in this collection: put there by hand, or matched by its rules
+    /// (rules from a newer build match nothing). For many photos use [`Self::member_test`].
+    pub fn contains(&self, photo: &CatalogPhoto) -> bool {
+        self.member_test()(photo)
+    }
+
+    /// A test of membership prepared once, for checking many photos.
+    pub fn member_test(&self) -> impl Fn(&CatalogPhoto) -> bool + '_ {
+        let matcher = match &self.kind {
+            CollectionKind::Smart(rules) => Some(rules.matcher()),
+            _ => None,
+        };
+        move |photo| match (&self.kind, &matcher) {
+            (CollectionKind::Manual, _) => photo.collections.contains(&self.id),
+            (CollectionKind::Smart(_), Some(m)) => m.matches(photo),
+            _ => false,
+        }
+    }
+
     /// A collection filled by hand.
     pub fn manual(id: CollectionId, name: impl Into<String>) -> Self {
         Self {

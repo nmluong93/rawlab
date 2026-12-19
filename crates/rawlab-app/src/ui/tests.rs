@@ -1000,7 +1000,7 @@ fn the_smart_editor_builds_rules_row_by_row() {
         .type_text("Best beach");
     h.run();
 
-    h.get_by_label("Match").click();
+    h.get_by_label("Photos that match").click();
     h.run();
     h.get_by_label("any of these rules").click();
     h.run();
@@ -1079,7 +1079,16 @@ fn a_smart_collection_offers_its_rules_not_add_and_remove() {
         h.state().draft.smart.as_ref().and_then(|d| d.editing),
         Some(CollectionId(5))
     );
+    // Rules from a newer build: no editing, and no adding by hand.
+    h.state_mut().list[0].0.kind = CollectionKind::Unreadable;
     h.state_mut().draft = CollectionDraft::default();
+    h.run();
+    h.get_by_label("Picks (3)").click_secondary();
+    h.run();
+    assert!(h.query_by_label("Edit rules...").is_none());
+    assert!(h.query_by_label("Add 2 selected photos").is_none());
+    h.get_by_label("Rules this version cannot read");
+    h.key_press(egui::Key::Escape);
     h.run();
     h.get_by_label("New smart collection...").click();
     h.run();

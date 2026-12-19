@@ -25,8 +25,8 @@ pub fn smart_editor(ui: &mut egui::Ui, draft: &mut SmartDraft) -> Option<SmartEd
         ui.strong(&draft.name);
     }
     ui.horizontal(|ui| {
-        ui.label("Photos that match");
-        let _ = egui::ComboBox::from_id_salt("smart-matching")
+        let label = ui.label("Photos that match");
+        egui::ComboBox::from_id_salt("smart-matching")
             .selected_text(matching_label(draft.rules.matching))
             .show_ui(ui, |ui| {
                 for m in [Matching::All, Matching::Any, Matching::None] {
@@ -34,7 +34,7 @@ pub fn smart_editor(ui: &mut egui::Ui, draft: &mut SmartDraft) -> Option<SmartEd
                 }
             })
             .response
-            .accessible_name("Match");
+            .labelled_by(label.id);
     });
     let mut remove = None;
     for i in 0..draft.rules.rules.len() {

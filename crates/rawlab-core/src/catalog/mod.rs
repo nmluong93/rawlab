@@ -53,7 +53,7 @@ pub use lock::{
 };
 pub use marks::{ColorLabel, Flag, MAX_RATING};
 pub use photo::{CatalogPhoto, NewPhoto, PhotoId};
-pub use smart::{Compare, Matching, Rule, SMART_RULES_VERSION, SmartRules, TextMatch};
+pub use smart::{Compare, Matching, Rule, SmartMatcher, SmartRules, TextMatch};
 pub use sources::{CAMERA_FOLDER, card_volumes, is_card};
 pub use store::{Catalog, CatalogError};
 pub use thumbnail::{

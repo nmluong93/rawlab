@@ -111,9 +111,7 @@ impl RawlabApp {
 
     pub(super) fn synced(&mut self, done: Vec<(PhotoId, bool)>, failed: Vec<String>) {
         self.syncing = None;
-        for &(id, edited) in &done {
-            self.library.set_edited(id, edited);
-        }
+        self.library.set_edited_many(&done);
         self.status = sync_status(done.len(), &failed);
     }
 

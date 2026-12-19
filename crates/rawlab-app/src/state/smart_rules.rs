@@ -186,6 +186,14 @@ impl SmartDraft {
             Rule::Captured { date, .. } if !is_day(date.trim()) => {
                 Some("Write capture dates as year-month-day, like 2024-06-15.".into())
             }
+            Rule::Keyword { value, .. }
+            | Rule::FileName { value, .. }
+            | Rule::Camera { value, .. }
+            | Rule::Lens { value, .. }
+                if value.trim().is_empty() =>
+            {
+                Some("Fill in the text each rule looks for.".into())
+            }
             _ => None,
         })
     }
@@ -271,6 +279,12 @@ mod tests {
             date: " 2024-06-15 ".into(),
         };
         assert_eq!(d.problem(), None);
+        d.rules.rules.push(RuleField::Camera.default_rule());
+        assert!(
+            d.problem().unwrap().contains("text"),
+            "an empty text matches everything"
+        );
+        d.rules.rules.pop();
         assert!(matches!(d.action(), CollectionAction::CreateSmart { name, .. } if name == "Best"));
         let id = CollectionId(2);
         let e = SmartDraft::edit(id, "Best", &d.rules);
