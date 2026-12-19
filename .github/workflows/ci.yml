@@ -56,6 +56,16 @@ jobs:
       # state by accident, which plain `cargo test` threads can hide.
       - name: Tests (parallel)
         run: cargo nextest run --workspace --no-fail-fast
+      # TEMPORARY diagnosis: plain `cargo test` runs every test of a crate in one process, so a
+      # GPU device still alive when it exits can crash Mesa. Catch that and show where.
+      - name: Exit crash diagnosis (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y gdb
+          bin=$(cargo test -p rawlab-app --bin rawlab --no-run --message-format=json | jq -r 'select(.executable != null and .target.kind[0] == "bin") | .executable')
+          for i in 1 2 3; do
+            gdb -q -batch -ex run -ex "info threads" -ex "thread apply all bt 25" --args "$bin" -q 2>&1 | tail -n 400 | grep -v "^\[New Thread\|^\[Thread" || true
+          done
       # Starts the real app in a real window, draws a few frames and quits. Catches a window,
       # GPU or startup failure that the headless UI tests cannot see. macOS only: it is the
       # target, and the Linux runner has no display. Reuses the debug build from the tests.
