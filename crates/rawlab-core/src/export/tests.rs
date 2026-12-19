@@ -466,7 +466,7 @@ fn very_long_text_is_cut_to_fit_a_jpeg_segment() {
 
 #[test]
 fn srgb_profile_is_a_valid_icc_v2_matrix_profile() {
-    let p = srgb_profile();
+    let p = icc_profile(OutputSpace::Srgb);
     let u32_at = |i: usize| u32::from_be_bytes(p[i..i + 4].try_into().unwrap());
     assert_eq!(u32_at(0) as usize, p.len());
     assert_eq!(&p[12..24], b"mntrRGB XYZ ");
@@ -525,14 +525,17 @@ fn exported_jpeg_carries_the_profile_and_metadata() {
     use image::ImageDecoder;
     let exif = exif_block(&sony(), &MetadataOptions::default(), (16, 8), OutputSpace::Srgb);
     let embedded = Embedded {
-        icc: Some(srgb_profile()),
+        icc: Some(icc_profile(OutputSpace::Srgb)),
         exif: Some(&exif),
     };
     let s = JpegSettings::default();
     let (bytes, _) =
         encode_with_settings(16, 8, &[90u8; 16 * 8 * 3], PixelLayout::Rgb8, &s, embedded).unwrap();
     let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes)).unwrap();
-    assert_eq!(decoder.icc_profile().unwrap().as_deref(), Some(srgb_profile()));
+    assert_eq!(
+        decoder.icc_profile().unwrap().as_deref(),
+        Some(icc_profile(OutputSpace::Srgb))
+    );
     assert_eq!(decoder.exif_metadata().unwrap().as_deref(), Some(exif.as_slice()));
     // Embedding does not change the size limit search: a limit counts the whole file.
     let limited = JpegSettings {
@@ -618,4 +621,11 @@ fn exif_marks_a_wide_space_as_uncalibrated() {
     );
     let [_, exif] = read_exif(&block);
     assert_eq!(exif[&0xA001].2, 0xFFFFu16.to_le_bytes());
+}
+
+#[test]
+fn settings_saved_before_color_spaces_load_as_srgb() {
+    let s: JpegSettings = serde_json::from_str(r#"{"quality":80,"ppi":300}"#).unwrap();
+    assert_eq!(s.color_space, OutputSpace::Srgb);
+    assert_eq!(s.quality, 80);
 }

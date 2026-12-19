@@ -35,9 +35,12 @@ pub const BRADFORD_D65_TO_D50: Mat3 = [
 /// Luminance weights of Rec.2020 primaries.
 pub const REC2020_LUMA: [f32; 3] = [0.262_700_2, 0.677_998_1, 0.059_301_7];
 
+/// Chromaticities (x, y) of the D65 white point.
+pub(crate) const D65_XY: [f32; 2] = [0.3127, 0.3290];
+
 /// Linear RGB to CIE XYZ for a space given by the (x, y) chromaticities of its red, green and
 /// blue primaries and its white point (white maps to Y = 1).
-pub fn rgb_to_xyz(primaries: [[f32; 2]; 3], white: [f32; 2]) -> Mat3 {
+pub(crate) fn rgb_to_xyz(primaries: [[f32; 2]; 3], white: [f32; 2]) -> Mat3 {
     let xyz = |[x, y]: [f32; 2]| [x / y, 1.0, (1.0 - x - y) / y];
     let p = primaries.map(xyz);
     let cols: Mat3 = std::array::from_fn(|r| std::array::from_fn(|c| p[c][r]));
@@ -263,7 +266,7 @@ mod tests {
 
     #[test]
     fn rgb_to_xyz_from_primaries_matches_srgb() {
-        let m = rgb_to_xyz([[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]], [0.3127, 0.3290]);
+        let m = rgb_to_xyz([[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]], D65_XY);
         for r in 0..3 {
             for c in 0..3 {
                 assert!((m[r][c] - SRGB_TO_XYZ[r][c]).abs() < 1e-3, "{m:?}");

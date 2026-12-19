@@ -130,9 +130,9 @@ crates/
      tone, curves, HSL, color grading, masks) are fused into one shader; Color Grading runs
      last, in Oklab after the color mixer (`shaders/color_grade.wgsl`), then Effects
      (post-crop vignetting and grain, placed in cropped-picture coordinates, after the clamp;
-     `shaders/effects.wgsl`). An export in a wide color space (Display P3, Adobe RGB) runs
-     Effects before the output matrix and clamps after it, so colors outside sRGB survive;
-     previews are always sRGB (`develop/output.rs`). The camera profile's
+     `shaders/effects.wgsl`). An export in a wide color space (Display P3, Adobe RGB) applies
+     the output matrix before the clamp, so colors outside sRGB survive, and Effects then
+     use that space's luminance; previews are always sRGB (`develop/output.rs`). The camera profile's
      lookup table runs before exposure and its base curve after the Tone sliders
      (`shaders/profile.wgsl`, table in a storage buffer). A DCP profile can add a look table
      after exposure and replace the camera matrix with its forward matrix; its two

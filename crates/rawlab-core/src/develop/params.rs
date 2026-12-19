@@ -87,6 +87,7 @@ impl DevelopParams {
     /// These parameters rendering into `space` (an export's color space).
     pub fn in_space(mut self, space: OutputSpace) -> Self {
         self.output = OutputParams::resolve(space);
+        self.effects.luma = self.output.luma();
         self
     }
 

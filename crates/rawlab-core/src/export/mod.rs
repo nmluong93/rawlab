@@ -14,7 +14,7 @@ mod size;
 pub use crate::decode::is_raw_path;
 pub use crate::develop::OutputSpace;
 pub use exif::{MetadataInclude, MetadataOptions, exif_block};
-pub use icc::{icc_profile, srgb_profile};
+pub use icc::icc_profile;
 pub use jpeg::{
     Embedded, JpegSettings, PixelLayout, encode_jpeg, encode_with_settings, lightroom_quality_level,
     lightroom_quality_to_encoder, write_jpeg, write_jpeg_with_settings,

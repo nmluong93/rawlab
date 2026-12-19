@@ -3,10 +3,10 @@
 //
 // P.effects[0]: vignette amount, start, width, roundness; [1]: highlights, crop aspect,
 // vignette on, grain on; [2], [3]: upright photo -> cropped picture; [4]: grain stops, cell
-// (output pixels), roughness, unused; [5]: cropped picture size in pixels.
+// (output pixels), roughness, unused; [5]: cropped picture size in pixels; [6]: the output
+// space's luminance weights.
 
 const VIGNETTE_HIGHLIGHT_START: f32 = 0.5;
-const SRGB_LUMA = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 fn vignette_distance(x: f32, y: f32, roundness: f32, aspect: f32) -> f32 {
     if (roundness >= 0.0) {
@@ -23,7 +23,7 @@ fn apply_vignette(rgb: vec3<f32>, c: vec2<f32>) -> vec3<f32> {
     let d = vignette_distance(2.0 * c.x - 1.0, 2.0 * c.y - 1.0, v.w, P.effects[1].y);
     let t = smoothstep(v.y, v.y + v.z, d);
     if (v.x < 0.0) {
-        let spare = 1.0 - P.effects[1].x * smoothstep(VIGNETTE_HIGHLIGHT_START, 1.0, dot(rgb, SRGB_LUMA));
+        let spare = 1.0 - P.effects[1].x * smoothstep(VIGNETTE_HIGHLIGHT_START, 1.0, dot(rgb, P.effects[6].xyz));
         return rgb * (1.0 + v.x * t * spare);
     }
     return rgb + (vec3<f32>(1.0) - rgb) * v.x * t;

@@ -18,11 +18,8 @@ pub enum OutputSpace {
     AdobeRgb,
 }
 
-/// Chromaticities (x, y) of the D65 white point.
-const D65_XY: [f32; 2] = [0.3127, 0.3290];
-
 /// The gamma of Adobe RGB (1998), 2.19921875.
-pub const ADOBE_RGB_GAMMA: f32 = 563.0 / 256.0;
+const ADOBE_RGB_GAMMA: f32 = 563.0 / 256.0;
 
 impl OutputSpace {
     pub const ALL: [OutputSpace; 3] = [OutputSpace::Srgb, OutputSpace::DisplayP3, OutputSpace::AdobeRgb];
@@ -40,9 +37,11 @@ impl OutputSpace {
         match self {
             OutputSpace::Srgb => color::SRGB_TO_XYZ,
             OutputSpace::DisplayP3 => {
-                color::rgb_to_xyz([[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]], D65_XY)
+                color::rgb_to_xyz([[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]], color::D65_XY)
             }
-            OutputSpace::AdobeRgb => color::rgb_to_xyz([[0.64, 0.33], [0.21, 0.71], [0.15, 0.06]], D65_XY),
+            OutputSpace::AdobeRgb => {
+                color::rgb_to_xyz([[0.64, 0.33], [0.21, 0.71], [0.15, 0.06]], color::D65_XY)
+            }
         }
     }
 
@@ -81,10 +80,18 @@ impl OutputParams {
         Self { space, from_srgb }
     }
 
-    /// Whether the space is wider than sRGB, so colors outside sRGB are kept: the pipeline
-    /// then clamps in the output space instead of in sRGB.
+    /// Whether the space is wider than sRGB, so the matrix runs.
     pub fn wide(&self) -> bool {
         self.space != OutputSpace::Srgb
+    }
+
+    /// Luminance weights of linear RGB in this space (exactly the sRGB ones for sRGB, so its
+    /// renders do not change).
+    pub fn luma(&self) -> [f32; 3] {
+        match self.space {
+            OutputSpace::Srgb => super::effects::SRGB_LUMA,
+            other => other.to_xyz()[1],
+        }
     }
 
     /// Encode one linear channel (0..1) with the space's transfer curve.
@@ -96,18 +103,17 @@ impl OutputParams {
     }
 
     /// The last steps of a pixel: from unclamped linear sRGB `lin` to clamped linear output
-    /// RGB, with `effects` (vignetting and grain) applied where the space asks. For sRGB the
-    /// effects run on the clamped picture, as always; for a wide space they run before the
-    /// matrix, on unclamped sRGB, so colors outside sRGB survive.
+    /// RGB, then `effects` (vignetting and grain) and a second clamp. The same order in every
+    /// space, so a blown highlight is clamped before a vignette darkens it; colors outside
+    /// sRGB but inside the output space survive the first clamp.
     pub fn finish(&self, lin: [f32; 3], effects: Option<&dyn Fn([f32; 3]) -> [f32; 3]>) -> [f32; 3] {
         let clamp = |v: [f32; 3]| v.map(|c| c.clamp(0.0, 1.0));
-        if self.wide() {
-            let v = effects.map_or(lin, |e| e(lin));
-            clamp(color::mul_vec(&self.from_srgb, v))
+        let v = if self.wide() {
+            clamp(color::mul_vec(&self.from_srgb, lin))
         } else {
-            let v = clamp(lin);
-            effects.map_or(v, |e| clamp(e(v)))
-        }
+            clamp(lin)
+        };
+        effects.map_or(v, |e| clamp(e(v)))
     }
 }
 
@@ -155,15 +161,25 @@ mod tests {
     }
 
     #[test]
-    fn effects_run_before_the_wide_matrix_and_after_the_srgb_clamp() {
+    fn blown_highlights_are_clamped_before_effects_in_every_space() {
         let half = |v: [f32; 3]| v.map(|c| c * 0.5);
-        let srgb = OutputParams::default();
-        assert_eq!(srgb.finish([2.0, 0.5, -1.0], Some(&half)), [0.5, 0.25, 0.0]);
-        let p3 = OutputParams::resolve(OutputSpace::DisplayP3);
-        let a = p3.finish([0.4, 0.6, 0.2], Some(&half));
-        let b = p3.finish([0.2, 0.3, 0.1], None);
-        for c in 0..3 {
-            assert!((a[c] - b[c]).abs() < 1e-6);
+        for space in OutputSpace::ALL {
+            let o = OutputParams::resolve(space);
+            let out = o.finish([3.0, 3.0, 3.0], Some(&half));
+            assert!(out.iter().all(|c| (c - 0.5).abs() < 1e-3), "{space:?}: {out:?}");
+        }
+        assert_eq!(
+            OutputParams::default().finish([2.0, 0.5, -1.0], Some(&half)),
+            [0.5, 0.25, 0.0]
+        );
+    }
+
+    #[test]
+    fn luma_weights_are_the_spaces_luminance() {
+        assert_eq!(OutputParams::default().luma(), [0.2126, 0.7152, 0.0722]);
+        for space in [OutputSpace::DisplayP3, OutputSpace::AdobeRgb] {
+            let l = OutputParams::resolve(space).luma();
+            assert!((l.iter().sum::<f32>() - 1.0).abs() < 1e-4, "{space:?}: {l:?}");
         }
     }
 

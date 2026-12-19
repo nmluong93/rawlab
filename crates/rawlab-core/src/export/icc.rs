@@ -28,11 +28,6 @@ pub fn icc_profile(space: OutputSpace) -> &'static [u8] {
     PROFILES[i].get_or_init(|| build_profile(name, &space.to_xyz(), trc))
 }
 
-/// The ICC profile for sRGB output.
-pub fn srgb_profile() -> &'static [u8] {
-    icc_profile(OutputSpace::Srgb)
-}
-
 /// The CIE D50 white of the ICC profile connection space.
 const D50: [f32; 3] = [0.9642, 1.0, 0.8249];
 

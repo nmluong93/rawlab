@@ -53,7 +53,7 @@ pub use local_adjust::apply_local;
 pub use local_tone::apply_local_tone;
 pub(crate) use local_tone::tone_for_histogram;
 pub use masks::{MASK_ROWS, MaskParams, MaskSum, apply_masks, mask_weight, range_weight};
-pub use output::{ADOBE_RGB_GAMMA, OutputParams, OutputSpace};
+pub use output::{OutputParams, OutputSpace};
 pub use params::{DevelopParams, as_shot_temp_tint};
 pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_in, render_cpu_view};
 pub(crate) use pixel::{luma, working_rgb};

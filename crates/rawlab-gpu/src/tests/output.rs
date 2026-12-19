@@ -53,6 +53,8 @@ fn every_output_space_matches_cpu_with_and_without_effects() {
             grain_amount: 40.0,
             ..Effects::default()
         },
+        // Blown highlights under the vignette: they are clamped before it darkens them.
+        exposure: 1.5,
         ..plain.clone()
     };
     for recipe in [&plain, &effects] {
@@ -67,15 +69,18 @@ fn every_output_space_matches_cpu_with_and_without_effects() {
 }
 
 #[test]
-fn a_wide_space_encodes_differently_from_srgb() {
+fn srgb_export_renders_exactly_like_the_preview_math() {
     let frame = colorful();
     let r = EditRecipe::default();
-    let (Some(srgb), Some(p3)) = (
-        render(&frame, &r, OutputSpace::Srgb),
-        render(&frame, &r, OutputSpace::DisplayP3),
-    ) else {
+    let Some(px) = render(&frame, &r, OutputSpace::Srgb) else {
         return;
     };
-    assert!(max_diff(&p3, &render_cpu_in(&frame, &r, OutputSpace::Srgb).pixels) > 8);
-    assert_eq!(srgb.len(), p3.len());
+    assert!(max_diff(&px, &rawlab_core::render_cpu(&frame, &r).pixels) <= 2);
+    let Some(p3) = render(&frame, &r, OutputSpace::DisplayP3) else {
+        return;
+    };
+    assert!(
+        max_diff(&p3, &render_cpu_in(&frame, &r, OutputSpace::Srgb).pixels) > 8,
+        "P3 encodes differently"
+    );
 }

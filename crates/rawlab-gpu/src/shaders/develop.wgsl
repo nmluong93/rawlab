@@ -65,9 +65,9 @@ struct DevelopParams {
     // Calibration's shadows tint (Oklab a, b), unused x2
     grade: array<vec4<f32>, 6>,
     // Effects (effects.wgsl): post-crop vignetting and grain
-    effects: array<vec4<f32>, 6>,
+    effects: array<vec4<f32>, 7>,
     // Output color space: linear sRGB to output rows; [0].w encoding power (0: sRGB curve),
-    // [1].w wide space (1: effects before the matrix, clamp after it)
+    // [1].w wide space (1: the matrix runs)
     output: array<vec4<f32>, 3>,
 };
 
@@ -857,19 +857,14 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         lin = apply_grade(lin);
     }
     // The output stage, as rawlab_core::develop::OutputParams::finish.
-    let effects_on = P.effects[1].z > 0.5 || P.effects[1].w > 0.5;
     var out: vec3<f32>;
     if (P.output[1].w > 0.5) {
-        out = lin;
-        if (effects_on) {
-            out = apply_effects(out, disp);
-        }
-        out = clamp(mat_mul(P.output, out), vec3<f32>(0.0), vec3<f32>(1.0));
+        out = clamp(mat_mul(P.output, lin), vec3<f32>(0.0), vec3<f32>(1.0));
     } else {
         out = clamp(lin, vec3<f32>(0.0), vec3<f32>(1.0));
-        if (effects_on) {
-            out = clamp(apply_effects(out, disp), vec3<f32>(0.0), vec3<f32>(1.0));
-        }
+    }
+    if (P.effects[1].z > 0.5 || P.effects[1].w > 0.5) {
+        out = clamp(apply_effects(out, disp), vec3<f32>(0.0), vec3<f32>(1.0));
     }
     if (P.view.x > 0.5) {
         out = clip_overlay(out);
