@@ -1,7 +1,7 @@
 //! The Export JPEG window, laid out like Lightroom's export dialog: presets, location, file
-//! naming, file settings and image sizing.
+//! naming, file settings, image sizing and metadata.
 
-use rawlab_core::export::{MEGAPIXELS_RANGE, PERCENTAGE_RANGE, Resize};
+use rawlab_core::export::{MEGAPIXELS_RANGE, MetadataInclude, PERCENTAGE_RANGE, Resize};
 use rawlab_core::naming::{TEMPLATES, TOKENS};
 use rawlab_core::presets::{ExportFolder, ExportOptions, ExportPreset};
 
@@ -228,7 +228,10 @@ pub fn export_dialog(
                 );
             });
 
+            metadata_section(ui, &mut options.metadata);
+
             ui.separator();
+            let s = &options.settings;
             ui.label(match info.full {
                 Some(full) if info.count == 1 => export_summary(s, full),
                 _ => batch_summary(s, info.count),
@@ -249,6 +252,47 @@ pub fn export_dialog(
     // Pressing Export does not close the window yet: it closes once the export starts.
     *open = window_open && !cancel;
     action
+}
+
+/// The Metadata section: what the file keeps, and the creator and copyright it carries.
+fn metadata_section(ui: &mut egui::Ui, m: &mut rawlab_core::export::MetadataOptions) {
+    ui.separator();
+    ui.heading("Metadata");
+    ui.horizontal(|ui| {
+        let label = ui.label("Include:");
+        egui::ComboBox::from_id_salt("metadata include")
+            .selected_text(m.include.label())
+            .show_ui(ui, |ui| {
+                for choice in MetadataInclude::ALL {
+                    ui.selectable_value(&mut m.include, choice, choice.label());
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+    egui::Grid::new("metadata text").show(ui, |ui| {
+        let label = ui.label("Creator:");
+        ui.add(
+            egui::TextEdit::singleline(&mut m.creator)
+                .hint_text("From the camera")
+                .desired_width(220.0),
+        )
+        .labelled_by(label.id);
+        ui.end_row();
+        let label = ui.label("Copyright:");
+        ui.add(
+            egui::TextEdit::singleline(&mut m.copyright)
+                .hint_text("From the camera")
+                .desired_width(220.0),
+        )
+        .labelled_by(label.id);
+        ui.end_row();
+    });
+    ui.label(
+        egui::RichText::new("Location data is never written. Files carry an sRGB color profile.")
+            .small()
+            .weak(),
+    );
 }
 
 fn px_value(v: &mut u32) -> egui::DragValue<'_> {

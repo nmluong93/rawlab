@@ -5,9 +5,10 @@ use std::path::Path;
 use crate::color::Mat3;
 use crate::lens::{PhotoLens, lens_name, read_sony_profile};
 
+use super::metadata::text;
 use super::{
-    DecodeError, Orientation, PhotoSummary, PreviewImage, RawDecoder, RawFrame, Samples, SensorImage,
-    build_frame,
+    DecodeError, Orientation, PhotoMetadata, PhotoSummary, PreviewImage, Ratio, RawDecoder, RawFrame,
+    Samples, SensorImage, build_frame,
 };
 
 /// Pure-Rust decoder backed by the `rawler` crate.
@@ -52,6 +53,12 @@ impl RawDecoder for RawlerDecoder {
     fn read_summary(&self, path: &Path) -> Result<PhotoSummary, DecodeError> {
         let source = rawler::rawsource::RawSource::new(path)?;
         std::panic::catch_unwind(|| summary_from_rawler(&source))
+            .map_err(|_| DecodeError::Corrupt("the decoder failed on this file".into()))?
+    }
+
+    fn read_metadata(&self, path: &Path) -> Result<PhotoMetadata, DecodeError> {
+        let source = rawler::rawsource::RawSource::new(path)?;
+        std::panic::catch_unwind(|| metadata_from_rawler(&source))
             .map_err(|_| DecodeError::Corrupt("the decoder failed on this file".into()))?
     }
 }
@@ -99,7 +106,6 @@ fn summary_from_rawler(source: &rawler::rawsource::RawSource) -> Result<PhotoSum
             }
         })
         .filter(|p| p.width > 0 && p.height > 0);
-    let text = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let Some(meta) = meta else {
         return Ok(PhotoSummary {
             preview,
@@ -117,6 +123,39 @@ fn summary_from_rawler(source: &rawler::rawsource::RawSource) -> Result<PhotoSum
             .map(Orientation::from_exif)
             .unwrap_or_default(),
         preview,
+    })
+}
+
+/// How the photo was taken, from the file's EXIF data. Only the container is parsed.
+fn metadata_from_rawler(source: &rawler::rawsource::RawSource) -> Result<PhotoMetadata, DecodeError> {
+    let params = rawler::decoders::RawDecodeParams::default();
+    let meta = loader()
+        .get_decoder(source)
+        .and_then(|d| d.raw_metadata(source, &params))
+        .map_err(|e| match e {
+            rawler::RawlerError::Unsupported { .. } => DecodeError::Unsupported(e.to_string()),
+            other => DecodeError::Corrupt(other.to_string()),
+        })?;
+    let exif = meta.exif;
+    let ratio = |r: Option<rawler::formats::tiff::Rational>| r.and_then(|r| Ratio::positive(r.n, r.d));
+    let iso = exif
+        .iso_speed_ratings
+        .map(u32::from)
+        .or(exif.recommended_exposure_index)
+        .or(exif.iso_speed)
+        .filter(|&v| v > 0);
+    Ok(PhotoMetadata {
+        make: meta.make.trim().to_string(),
+        model: meta.model.trim().to_string(),
+        lens: text(exif.lens_model),
+        captured: text(exif.date_time_original.or(exif.create_date)),
+        exposure_time: ratio(exif.exposure_time),
+        f_number: ratio(exif.fnumber),
+        focal_length: ratio(exif.focal_length),
+        exposure_bias: exif.exposure_bias.and_then(|r| Ratio::signed(r.n, r.d)),
+        iso,
+        artist: text(exif.artist),
+        copyright: text(exif.copyright),
     })
 }
 

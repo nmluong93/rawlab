@@ -1001,3 +1001,32 @@ fn a_copy_made_in_develop_takes_unsaved_edits_and_goes_with_its_original() {
     assert!(app.library.photos().is_empty());
     assert!(app.catalog.as_ref().unwrap().photos().unwrap().is_empty());
 }
+
+#[test]
+fn an_exported_jpeg_carries_the_srgb_profile_and_typed_copyright() {
+    use rawlab_core::presets::ExportFolder;
+
+    let catalog = TempCatalog::new("export-metadata");
+    let Some(mut h) = app(&catalog) else {
+        eprintln!("skipped: no GPU");
+        return;
+    };
+    open_gray_photo(&mut h);
+    let out = catalog.0.join("exports");
+    std::fs::create_dir_all(&out).unwrap();
+    h.state_mut().export_options.folder = ExportFolder::Folder(out.clone());
+    h.state_mut().export_options.metadata.copyright = "© 2026 Test".into();
+    let ctx = h.ctx.clone();
+    assert!(h.state_mut().start_export(&ctx));
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(60)));
+    h.run();
+    let status = h.state().status.clone();
+    let bytes = std::fs::read(out.join("synthetic.jpg")).unwrap_or_else(|e| panic!("{e}: {status}"));
+    let has = |part: &[u8]| bytes.windows(part.len()).any(|w| w == part);
+    // The profile fits in one APP2 segment, so it appears whole.
+    assert!(has(b"ICC_PROFILE\0\x01\x01"));
+    assert!(has(rawlab_core::export::srgb_profile()), "sRGB profile embedded");
+    assert!(has(b"Exif\0\0II*\0"), "an EXIF block");
+    assert!(has("© 2026 Test".as_bytes()), "copyright written");
+    assert!(has(b"rawlab\0"), "software written");
+}

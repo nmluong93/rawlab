@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rawlab_core::export::{
-    JpegSettings, PixelLayout, export_size, lightroom_quality_to_encoder, write_jpeg_with_settings,
+    Embedded, JpegSettings, MetadataOptions, PixelLayout, exif_block, export_size,
+    lightroom_quality_to_encoder, srgb_profile, write_jpeg_with_settings,
 };
 use rawlab_core::presets::{
     EXPORT_PRESETS_DIR, ExportFolder, ExportPreset, delete_preset, load_presets, save_preset,
@@ -48,6 +49,7 @@ pub(super) struct ExportQueue {
     waiting: VecDeque<QueuedExport>,
     progress: Option<BatchProgress>,
     settings: JpegSettings,
+    metadata: Arc<MetadataOptions>,
 }
 
 impl RawlabApp {
@@ -133,6 +135,7 @@ impl RawlabApp {
             waiting,
             progress: Some(progress),
             settings,
+            metadata: Arc::new(self.export_options.metadata.clone()),
         };
         self.next_export(ctx);
         true
@@ -179,9 +182,10 @@ impl RawlabApp {
         };
         self.exporting = self.export_queue.progress.as_ref().map(BatchProgress::running);
         let (engine, settings) = (self.engine.clone(), self.export_queue.settings);
+        let metadata = self.export_queue.metadata.clone();
         self.jobs.spawn(ctx, move || {
             let name = file_name(&next.source);
-            let result = export_one(&engine, next, &settings);
+            let result = export_one(&engine, next, &settings, &metadata);
             Job::Exported(name, result)
         });
     }
@@ -269,12 +273,14 @@ impl RawlabApp {
     }
 }
 
-/// Decode (when needed), render at the export size and write one JPEG. Returns the file and
-/// the encoder quality when a size limit lowered it.
+/// Decode (when needed), render at the export size and write one JPEG with the sRGB profile
+/// and the photo's metadata. Returns the file and the encoder quality when a size limit
+/// lowered it.
 fn export_one(
     engine: &Engine,
     item: QueuedExport,
     settings: &JpegSettings,
+    metadata: &MetadataOptions,
 ) -> Result<(PathBuf, Option<u8>), String> {
     let (image, params) = match item.task {
         ExportTask::Loaded { image, params } => (image, *params),
@@ -290,7 +296,16 @@ fn export_one(
     let (w, h, px) = engine
         .render_rgba(&image, &params, size)
         .map_err(|e| e.to_string())?;
-    let q = write_jpeg_with_settings(&item.target, w, h, &px, PixelLayout::Rgba8, settings)
+    // A file whose metadata cannot be read still exports, with the creator and copyright only.
+    let photo = rawlab_core::decode::default_decoder()
+        .read_metadata(&item.source)
+        .unwrap_or_default();
+    let exif = exif_block(&photo, metadata, (w, h));
+    let embedded = Embedded {
+        icc: Some(srgb_profile()),
+        exif: Some(&exif),
+    };
+    let q = write_jpeg_with_settings(&item.target, w, h, &px, PixelLayout::Rgba8, settings, embedded)
         .map_err(|e| e.to_string())?;
     let lowered = q < lightroom_quality_to_encoder(settings.quality);
     Ok((item.target, lowered.then_some(q)))
