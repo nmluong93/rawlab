@@ -5,6 +5,7 @@
 //! - `profile`: the camera color profile.
 //! - `grading`: Color Grading wheels.
 //! - `calibration`: the Calibration panel (shadows tint, primaries).
+//! - `effects`: post-crop vignetting and grain.
 //! - `crop`: crop rectangle and straighten angle.
 //! - `detail`: sharpening and noise reduction.
 //! - `masks`: local adjustments (linear, radial, brush) and their settings.
@@ -16,6 +17,7 @@ mod calibration;
 mod crop;
 mod detail;
 mod edit;
+mod effects;
 mod grading;
 mod groups;
 mod masks;
@@ -28,6 +30,7 @@ pub use calibration::Calibration;
 pub use crop::{Crop, MIN_CROP_SIDE};
 pub use detail::{NoiseReduction, Sharpening};
 pub use edit::{EditRecipe, RecipeError, limits};
+pub use effects::Effects;
 pub use grading::{ColorGrading, GradeWheel, grade_limits};
 pub use groups::{SettingGroup, copy_settings};
 pub use masks::{Dab, LocalAmounts, MAX_DABS, MAX_MASKS, Mask, MaskShape, clamp_masks, mask_limits};

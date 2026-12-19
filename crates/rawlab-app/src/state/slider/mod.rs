@@ -4,11 +4,12 @@
 mod channels;
 mod controls;
 mod fields;
+mod params;
 
 pub use channels::{CurveChannel, GradeRange, HslChannel};
 pub use controls::Slider;
 #[cfg(test)]
-pub(super) use controls::{CalibrationParam, CurveParam, DetailParam, LensParam};
+pub(super) use params::{CalibrationParam, CurveParam, DetailParam, EffectParam, LensParam};
 
 /// True when a slider widget reporting `shown` only snapped `current` to its `step` or into
 /// its `range` while drawing, without the user moving it. egui's slider rounds a value that is

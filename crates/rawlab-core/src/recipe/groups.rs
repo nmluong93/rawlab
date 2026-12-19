@@ -22,6 +22,8 @@ pub enum SettingGroup {
     ColorGrading,
     /// The Calibration panel.
     Calibration,
+    /// Post-crop vignetting and grain.
+    Effects,
     /// Sharpening and noise reduction.
     Detail,
     LensCorrections,
@@ -34,7 +36,7 @@ pub enum SettingGroup {
 }
 
 impl SettingGroup {
-    pub const ALL: [SettingGroup; 13] = [
+    pub const ALL: [SettingGroup; 14] = [
         SettingGroup::Profile,
         SettingGroup::WhiteBalance,
         SettingGroup::Tone,
@@ -43,6 +45,7 @@ impl SettingGroup {
         SettingGroup::ColorMixer,
         SettingGroup::ColorGrading,
         SettingGroup::Calibration,
+        SettingGroup::Effects,
         SettingGroup::Detail,
         SettingGroup::LensCorrections,
         SettingGroup::Crop,
@@ -77,6 +80,7 @@ impl SettingGroup {
             SettingGroup::ColorMixer => "Color Mixer",
             SettingGroup::ColorGrading => "Color Grading",
             SettingGroup::Calibration => "Calibration",
+            SettingGroup::Effects => "Effects",
             SettingGroup::Detail => "Detail",
             SettingGroup::LensCorrections => "Lens Corrections",
             SettingGroup::Crop => "Crop & Straighten",
@@ -113,6 +117,7 @@ pub fn copy_settings(from: &EditRecipe, onto: &EditRecipe, groups: &[SettingGrou
             SettingGroup::ColorMixer => r.hsl = from.hsl,
             SettingGroup::ColorGrading => r.color_grading = from.color_grading,
             SettingGroup::Calibration => r.calibration = from.calibration,
+            SettingGroup::Effects => r.effects = from.effects,
             SettingGroup::Detail => {
                 r.sharpening = from.sharpening;
                 r.noise_reduction = from.noise_reduction;
@@ -149,6 +154,7 @@ mod tests {
         r.tone_curve.lights = 10.0;
         r.color_grading.shadows.saturation = 25.0;
         r.calibration.red_hue = -15.0;
+        r.effects.grain_amount = 20.0;
         r.sharpening.amount = 50.0;
         r.lens.remove_ca = true;
         r.spots.push(crate::recipe::Spot::default());

@@ -270,6 +270,31 @@ fn calibration_section_edits_the_shadows_tint_and_primaries() {
 }
 
 #[test]
+fn effects_section_edits_vignetting_and_grain() {
+    let mut h = photo();
+    h.run();
+    h.get_by_label("Effects").click();
+    h.run();
+    // The first "Amount" in the section is the vignette's, the last the grain's.
+    h.get_all_by_role_and_label(Role::Slider, "Amount")
+        .next()
+        .expect("vignette amount")
+        .set_value_accesskit(-40.0);
+    h.run();
+    h.get_all_by_role_and_label(Role::Slider, "Amount")
+        .last()
+        .expect("grain amount")
+        .set_value_accesskit(30.0);
+    h.run();
+    set_slider(&mut h, "Roughness", 80.0);
+    let e = editor(&h).recipe().effects;
+    assert_eq!(
+        (e.vignette_amount, e.grain_amount, e.grain_roughness),
+        (-40.0, 30.0, 80.0)
+    );
+}
+
+#[test]
 fn clicking_the_tone_curve_adds_a_point() {
     let mut h = photo();
     h.run();

@@ -12,15 +12,17 @@
 //! (Texture, Clarity, Dehaze), `masks` (local adjustments), `profile` (camera color profile:
 //! lookup table before exposure, base curve after `tone`), `tone`, `color_adjust`,
 //! `color_grade` (Color Grading wheels and the shadows tint), `calibration` (the primaries,
-//! folded into the color matrix), `geometry` (crop, straighten and the zoomed window), `view`
-//! (preview-only options: window, clipping overlay), `white_balance` (presets and the
-//! eyedropper), and `pixel` (the chain for one pixel and the full CPU render).
+//! folded into the color matrix), `effects` (post-crop vignetting and grain, after the clamp),
+//! `geometry` (crop, straighten and the zoomed window), `view` (preview-only options: window,
+//! clipping overlay), `white_balance` (presets and the eyedropper), and `pixel` (the chain for
+//! one pixel and the full CPU render).
 
 mod calibration;
 mod color_adjust;
 mod color_grade;
 mod demosaic;
 mod detail;
+mod effects;
 pub mod geometry;
 mod highlights;
 mod lens;
@@ -42,6 +44,7 @@ pub use demosaic::{
     Demosaic, demosaic, demosaic_bilinear, demosaic_gains, demosaic_gradient_corrected, round_to_f16,
 };
 pub use detail::{DetailParams, apply_detail};
+pub use effects::{EffectsParams, apply_effects, grain_noise, value_noise, vignette_distance};
 pub(crate) use lens::lens_map;
 pub use lens::{LENS_TABLE, LensParams};
 pub use local_adjust::apply_local;

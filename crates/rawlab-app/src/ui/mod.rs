@@ -9,6 +9,7 @@ mod compare;
 mod crop_panel;
 mod curve_editor;
 mod develop_panel;
+mod effects_panel;
 mod export_dialog;
 mod filmstrip;
 mod grading_panel;

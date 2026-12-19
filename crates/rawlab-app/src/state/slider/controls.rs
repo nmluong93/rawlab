@@ -5,18 +5,7 @@ use rawlab_core::recipe::{HSL_BANDS, ProcessVersion, grade_limits, limits};
 use rawlab_core::{EditRecipe, ToneCurve};
 
 use super::channels::{GradeRange, HslChannel};
-
-/// A parametric tone curve control.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CurveParam {
-    Highlights,
-    Lights,
-    Darks,
-    Shadows,
-    SplitShadows,
-    SplitMidtones,
-    SplitHighlights,
-}
+use super::params::{CalibrationParam, CurveParam, DetailParam, EffectParam, LensParam};
 
 /// Every slider in the Develop panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,47 +32,9 @@ pub enum Slider {
     GradeBlending,
     GradeBalance,
     Calibration(CalibrationParam),
+    Effect(EffectParam),
     Lens(LensParam),
     Detail(DetailParam),
-}
-
-/// A Detail panel slider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DetailParam {
-    Amount,
-    Radius,
-    Detail,
-    Masking,
-    Luminance,
-    LuminanceDetail,
-    LuminanceContrast,
-    Color,
-    ColorDetail,
-    ColorSmoothness,
-}
-
-/// A Calibration panel slider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CalibrationParam {
-    ShadowsTint,
-    RedHue,
-    RedSaturation,
-    GreenHue,
-    GreenSaturation,
-    BlueHue,
-    BlueSaturation,
-}
-
-/// A Lens Corrections slider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LensParam {
-    /// Profile tab amounts, 0..200.
-    ProfileDistortion,
-    ProfileVignetting,
-    /// Manual tab.
-    Distortion,
-    Vignetting,
-    Midpoint,
 }
 
 impl Slider {
@@ -193,6 +144,22 @@ impl Slider {
         Slider::Calibration(CalibrationParam::BlueSaturation),
     ];
 
+    /// Post-crop vignetting, in Lightroom's order.
+    pub const VIGNETTE: [Slider; 5] = [
+        Slider::Effect(EffectParam::VignetteAmount),
+        Slider::Effect(EffectParam::VignetteMidpoint),
+        Slider::Effect(EffectParam::VignetteRoundness),
+        Slider::Effect(EffectParam::VignetteFeather),
+        Slider::Effect(EffectParam::VignetteHighlights),
+    ];
+
+    /// Grain, in Lightroom's order.
+    pub const GRAIN: [Slider; 3] = [
+        Slider::Effect(EffectParam::GrainAmount),
+        Slider::Effect(EffectParam::GrainSize),
+        Slider::Effect(EffectParam::GrainRoughness),
+    ];
+
     /// One Color Grading wheel's sliders: hue, saturation, luminance.
     pub fn grade(range: GradeRange) -> [Slider; 3] {
         HslChannel::ALL.map(|ch| Slider::Grade(range, ch))
@@ -212,6 +179,8 @@ impl Slider {
         }
         v.extend([Slider::GradeBlending, Slider::GradeBalance]);
         v.extend(Self::CALIBRATION);
+        v.extend(Self::VIGNETTE);
+        v.extend(Self::GRAIN);
         v.extend(Self::LENS_PROFILE);
         v.extend(Self::LENS_MANUAL);
         v.extend(Self::SHARPENING);
@@ -247,6 +216,15 @@ impl Slider {
             Slider::Grade(_, ch) => ch.label(),
             Slider::GradeBlending => "Blending",
             Slider::GradeBalance => "Balance",
+            Slider::Effect(p) => match p {
+                EffectParam::VignetteAmount | EffectParam::GrainAmount => "Amount",
+                EffectParam::VignetteMidpoint => "Midpoint",
+                EffectParam::VignetteRoundness => "Roundness",
+                EffectParam::VignetteFeather => "Feather",
+                EffectParam::VignetteHighlights => "Highlights",
+                EffectParam::GrainSize => "Size",
+                EffectParam::GrainRoughness => "Roughness",
+            },
             Slider::Calibration(p) => match p {
                 CalibrationParam::ShadowsTint => "Tint",
                 CalibrationParam::RedHue | CalibrationParam::GreenHue | CalibrationParam::BlueHue => "Hue",
@@ -279,6 +257,10 @@ impl Slider {
             Slider::Hsl(_, ch) => format!("{} {label}", ch.label()),
             Slider::Grade(range, _) => format!("{} {label}", range.label()),
             Slider::GradeBlending | Slider::GradeBalance => format!("Grading {label}"),
+            Slider::Effect(
+                EffectParam::GrainAmount | EffectParam::GrainSize | EffectParam::GrainRoughness,
+            ) => format!("Grain {label}"),
+            Slider::Effect(_) => format!("Vignette {label}"),
             Slider::Calibration(p) => {
                 let group = match p {
                     CalibrationParam::ShadowsTint => "Shadows",
@@ -308,6 +290,8 @@ impl Slider {
             Slider::Grade(_, HslChannel::Hue) => grade_limits::HUE,
             Slider::Grade(_, HslChannel::Saturation) | Slider::GradeBlending => grade_limits::SATURATION,
             Slider::Grade(_, HslChannel::Luminance) | Slider::GradeBalance => grade_limits::LUMINANCE,
+            Slider::Effect(EffectParam::VignetteAmount | EffectParam::VignetteRoundness) => limits::TONE,
+            Slider::Effect(_) => limits::PERCENT,
             Slider::Lens(LensParam::ProfileDistortion | LensParam::ProfileVignetting) => limits::LENS_AMOUNT,
             Slider::Lens(LensParam::Midpoint) => limits::MIDPOINT,
             Slider::Detail(DetailParam::Amount) => limits::SHARPEN_AMOUNT,
@@ -320,10 +304,10 @@ impl Slider {
     /// Value after a reset (double-click). White balance resets to As Shot separately.
     pub(in crate::state) fn default_value(self) -> f32 {
         let d = ToneCurve::default();
-        if let Slider::Lens(_) | Slider::Detail(_) | Slider::GradeBlending = self {
+        if let Slider::Lens(_) | Slider::Detail(_) | Slider::GradeBlending | Slider::Effect(_) = self {
             return *self
                 .field(&EditRecipe::default())
-                .expect("lens, detail and grading sliders map to a field");
+                .expect("lens, detail, grading and effects sliders map to a field");
         }
         match self {
             Slider::Curve(CurveParam::SplitShadows) => d.split_shadows,

@@ -407,3 +407,15 @@ fn calibration_defaults_when_missing_round_trips_and_is_clamped() {
     r.calibration.blue_hue = -250.0;
     assert_eq!(r.clamped().calibration.blue_hue, -100.0);
 }
+
+#[test]
+fn effects_default_when_missing_round_trip_and_are_clamped() {
+    let old = EditRecipe::from_json(r#"{"process_version": 5, "exposure": 0.5}"#).unwrap();
+    assert_eq!(old.effects, crate::recipe::Effects::default());
+    let mut r = EditRecipe::default();
+    r.effects.vignette_amount = -40.0;
+    r.effects.grain_size = 60.0;
+    assert_eq!(EditRecipe::from_json(&r.to_json()).unwrap(), r);
+    r.effects.vignette_roundness = 140.0;
+    assert_eq!(r.clamped().effects.vignette_roundness, 100.0);
+}

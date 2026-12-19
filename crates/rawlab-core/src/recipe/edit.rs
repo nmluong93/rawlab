@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::masks::{Mask, clamp_masks};
 use super::spots::{Spot, clamp_spots};
 use super::{
-    CURRENT_PROCESS_VERSION, Calibration, ColorGrading, Crop, CurvePoint, HslBand, LensCorrection,
+    CURRENT_PROCESS_VERSION, Calibration, ColorGrading, Crop, CurvePoint, Effects, HslBand, LensCorrection,
     NoiseReduction, ProcessVersion, Profile, Sharpening, ToneCurve, WhiteBalance, clamp_or,
 };
 
@@ -45,6 +45,8 @@ pub struct EditRecipe {
     pub color_grading: ColorGrading,
     /// Calibration: shadows tint and the camera primaries.
     pub calibration: Calibration,
+    /// Post-crop vignetting and grain.
+    pub effects: Effects,
     pub tone_curve: ToneCurve,
     pub lens: LensCorrection,
     /// Detail panel.
@@ -78,6 +80,7 @@ impl Default for EditRecipe {
             hsl: [HslBand::default(); 8],
             color_grading: ColorGrading::default(),
             calibration: Calibration::default(),
+            effects: Effects::default(),
             tone_curve: ToneCurve::default(),
             lens: LensCorrection::default(),
             sharpening: Sharpening::default(),
@@ -159,6 +162,7 @@ impl EditRecipe {
             }),
             color_grading: self.color_grading.clamped(),
             calibration: self.calibration.clamped(),
+            effects: self.effects.clamped(),
             tone_curve: {
                 let c = &self.tone_curve;
                 let split = |v: f32, neutral: f32| clamp_or(v, limits::SPLIT, neutral);

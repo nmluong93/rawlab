@@ -13,6 +13,7 @@ use super::color_adjust::adjust_color;
 use super::color_grade::apply_grade;
 use super::demosaic::{Demosaic, demosaic};
 use super::detail::apply_detail;
+use super::effects::apply_effects;
 use super::geometry;
 use super::highlights;
 use super::lens::{lens_map, sample_bilinear};
@@ -225,6 +226,9 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
                     MaskSum::default()
                 };
                 let mut out = develop_pixel_with_gain(px, ls, gain, &masks, &p);
+                if p.effects.on() {
+                    out = apply_effects(out, d, &p.effects).map(|c| c.clamp(0.0, 1.0));
+                }
                 if view.show_clipping {
                     out = clip_overlay(out);
                 }

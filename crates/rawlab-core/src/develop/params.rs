@@ -9,6 +9,7 @@ use super::calibration::calibration_matrix;
 use super::color_adjust::{HSL_CENTERS_DEG, HSL_HUE_REACH};
 use super::color_grade::GradeParams;
 use super::detail::DetailParams;
+use super::effects::EffectsParams;
 use super::geometry::{Affine, crop_output_size, crop_to_display};
 use super::lens::{LensParams, resolve_lens};
 use super::local_adjust::{CLARITY_STRENGTH, TEXTURE_STRENGTH};
@@ -62,6 +63,8 @@ pub struct DevelopParams {
     pub lens: LensParams,
     /// Sharpening and noise reduction.
     pub detail: DetailParams,
+    /// Post-crop vignetting and grain.
+    pub effects: EffectsParams,
     /// Output 0..1 to upright-photo 0..1: crop and straighten.
     pub geometry: Affine,
     /// Full-resolution size of the cropped picture, in pixels.
@@ -144,6 +147,7 @@ impl DevelopParams {
             grade: GradeParams::resolve(&r.color_grading).with_shadows_tint(r.calibration.shadows_tint),
             lens: resolve_lens(frame, &r.lens),
             detail: DetailParams::resolve(&r.sharpening, &r.noise_reduction),
+            effects: EffectsParams::resolve(&r.effects, &r.crop, frame.display_size()),
             geometry: crop_to_display(&r.crop, frame.display_size()),
             output_size: crop_output_size(&r.crop, frame.display_size()),
             masks: MaskParams::resolve(&r.masks, frame.display_size()),
