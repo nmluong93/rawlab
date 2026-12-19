@@ -28,8 +28,9 @@ pub trait NamedPreset: Serialize + DeserializeOwned {
     }
 }
 
-/// A file name for `name` that is safe on every platform.
-fn file_name(name: &str) -> String {
+/// The file a preset named `name` is saved in: safe on every platform. Two names with the
+/// same file name are the same preset.
+pub fn preset_file_name(name: &str) -> String {
     let clean: String = name
         .chars()
         .map(|c| {
@@ -49,7 +50,7 @@ pub fn save_preset<P: NamedPreset>(dir: &Path, preset: &P) -> Result<PathBuf, Pr
         return Err(PresetError::EmptyName);
     }
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(file_name(preset.name()));
+    let path = dir.join(preset_file_name(preset.name()));
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(preset)?)?;
     std::fs::rename(&tmp, &path)?;
@@ -84,7 +85,7 @@ fn read_preset<P: NamedPreset>(path: &Path) -> Result<P, PresetError> {
 
 /// Delete the preset called `name` from `dir`.
 pub fn delete_preset(dir: &Path, name: &str) -> Result<(), PresetError> {
-    std::fs::remove_file(dir.join(file_name(name)))?;
+    std::fs::remove_file(dir.join(preset_file_name(name)))?;
     Ok(())
 }
 
@@ -94,6 +95,6 @@ mod tests {
 
     #[test]
     fn names_become_safe_file_names() {
-        assert_eq!(file_name("B/W: strong"), "B_W_ strong.json");
+        assert_eq!(preset_file_name("B/W: strong"), "B_W_ strong.json");
     }
 }

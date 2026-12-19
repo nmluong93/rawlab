@@ -87,7 +87,7 @@ pub fn presets_section(ui: &mut egui::Ui, presets: &[Preset]) -> Option<PresetAc
             for (i, p) in presets.iter().enumerate() {
                 let groups: Vec<&str> = p.groups.iter().map(|g| g.label()).collect();
                 let source = if p.lightroom.is_some() {
-                    "\nImported from Lightroom."
+                    "\nImported preset."
                 } else {
                     ""
                 };

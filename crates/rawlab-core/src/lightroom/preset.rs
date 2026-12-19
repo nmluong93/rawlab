@@ -72,6 +72,7 @@ pub fn read_preset_text(
     ext: &str,
     fallback_name: &str,
 ) -> Result<ImportedPreset, LightroomError> {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let (settings, name) = match ext {
         "xmp" => {
             let x = read_xmp(text).map_err(LightroomError::Malformed)?;
@@ -184,6 +185,30 @@ mod tests {
             (30.0, -10.0)
         );
         assert_eq!(p.preset.groups, [SettingGroup::Presence]);
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_skipped() {
+        let src = "\u{FEFF}s = { type = \"Develop\", value = { settings = { Dehaze = 5 } } }";
+        assert_eq!(
+            read_preset_text(src, "lrtemplate", "x")
+                .unwrap()
+                .preset
+                .settings
+                .dehaze,
+            5.0
+        );
+    }
+
+    #[test]
+    fn a_preset_with_odd_curve_values_still_saves_and_loads() {
+        let src = r#"<rdf:RDF><rdf:Description crs:Exposure2012="1"><crs:ToneCurvePV2012>
+            <rdf:Seq><rdf:li>0, NaN</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq>
+            </crs:ToneCurvePV2012></rdf:Description></rdf:RDF>"#;
+        let p = read_preset_text(src, "xmp", "x").unwrap();
+        assert_eq!(p.unmapped, ["ToneCurvePV2012"]);
+        let json = serde_json::to_string(&p.preset).unwrap();
+        assert_eq!(serde_json::from_str::<Preset>(&json).unwrap(), p.preset);
     }
 
     #[test]

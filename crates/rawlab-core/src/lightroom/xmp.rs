@@ -5,7 +5,7 @@
 //! is not a general XML parser. Nested structures (local adjustments, a profile look) are
 //! recorded as [`LrValue::Nested`] so they can be reported, never read as top-level settings.
 
-use super::settings::{LrSettings, LrValue};
+use super::settings::{LrSettings, LrValue, MAX_CURVE_POINTS};
 
 /// The Camera Raw namespace prefix Lightroom writes.
 const CRS: &str = "crs:";
@@ -136,15 +136,19 @@ fn element_value(inner: &[Token]) -> LrValue {
         }
         Some(&"rdf:Seq") if opens[1..].iter().all(|n| *n == "rdf:li") => {
             let points: Option<Vec<[f32; 2]>> = texts().map(parse_point).collect();
-            points.map_or(LrValue::Nested, LrValue::Points)
+            points
+                .filter(|p| p.len() <= MAX_CURVE_POINTS)
+                .map_or(LrValue::Nested, LrValue::Points)
         }
         Some(_) => LrValue::Nested,
     }
 }
 
+/// `"x, y"` with both finite (Rust also parses `NaN` and `inf`).
 fn parse_point(s: &str) -> Option<[f32; 2]> {
     let (x, y) = s.split_once(',')?;
-    Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
+    let p: [f32; 2] = [x.trim().parse().ok()?, y.trim().parse().ok()?];
+    p.iter().all(|v| v.is_finite()).then_some(p)
 }
 
 fn tokenize(src: &str) -> Result<Vec<Token>, String> {
@@ -239,14 +243,19 @@ fn open_tag(s: &str) -> Result<(Token, &str), String> {
     }
 }
 
-/// Replace the XML entities (`&amp;`, `&#10;`, ...) in `s`. An unknown one is kept as is.
+/// Longest entity name read, `#x10FFFF` with room to spare.
+const MAX_ENTITY: usize = 10;
+
+/// Replace the XML entities (`&amp;`, `&#10;`, ...) in `s`. An unknown one is kept as is. Each
+/// `&` looks only a few bytes ahead for its `;`, so the time stays linear in the length.
 fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp + 1..];
-        let decoded = after.find(';').filter(|&semi| semi <= 10).and_then(|semi| {
+        let semi = after.bytes().take(MAX_ENTITY + 1).position(|b| b == b';');
+        let decoded = semi.and_then(|semi| {
             let entity = &after[..semi];
             let c = match entity {
                 "amp" => Some('&'),
@@ -364,6 +373,24 @@ mod tests {
         ] {
             assert!(read_xmp(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn bad_curve_points_are_not_a_curve() {
+        let src = r#"<rdf:RDF><rdf:Description><crs:ToneCurvePV2012><rdf:Seq>
+            <rdf:li>0, NaN</rdf:li><rdf:li>255, inf</rdf:li></rdf:Seq></crs:ToneCurvePV2012>
+            </rdf:Description></rdf:RDF>"#;
+        let s = read_xmp(src).unwrap().settings;
+        assert_eq!(s.get("ToneCurvePV2012"), Some(&LrValue::Nested));
+    }
+
+    #[test]
+    fn many_ampersands_decode_in_linear_time() {
+        let text = "&".repeat(2_000_000) + ";";
+        let start = std::time::Instant::now();
+        assert_eq!(decode_entities(&text).len(), text.len());
+        // Quadratic scanning took minutes here; linear takes milliseconds even unoptimized.
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

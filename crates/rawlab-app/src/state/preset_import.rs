@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rawlab_core::lightroom::{ImportedPreset, LightroomError};
-use rawlab_core::presets::Preset;
+use rawlab_core::presets::{Preset, preset_file_name};
 
 /// Unmapped settings named in the status line before "and N more".
 const LISTED_SETTINGS: usize = 5;
@@ -22,20 +22,20 @@ pub struct PresetImport {
 }
 
 /// Turn the files read into presets to save. A name already used, by a saved preset or an
-/// earlier file of this import, gets a number: "Moody (2)". Names compare ignoring case, as
-/// the preset files do on macOS.
+/// earlier file of this import, gets a number: "Moody (2)". Names compare by the file they
+/// are saved in, ignoring case as macOS does, so "B/W" and "B&W" (both `B_W.json`) clash.
 pub fn plan_preset_import(
     read: Vec<(PathBuf, Result<ImportedPreset, LightroomError>)>,
     existing: &[&str],
 ) -> PresetImport {
-    let mut taken: BTreeSet<String> = existing.iter().map(|n| n.to_lowercase()).collect();
+    let mut taken: BTreeSet<String> = existing.iter().map(|n| file_key(n)).collect();
     let mut out = PresetImport::default();
     for (path, result) in read {
         match result {
             Ok(imported) => {
                 let mut preset = imported.preset;
                 preset.name = unique_name(&preset.name, &taken);
-                taken.insert(preset.name.to_lowercase());
+                taken.insert(file_key(&preset.name));
                 out.unmapped.extend(imported.unmapped);
                 out.presets.push(preset);
             }
@@ -51,13 +51,18 @@ pub fn plan_preset_import(
     out
 }
 
+/// What decides whether two preset names are the same preset.
+fn file_key(name: &str) -> String {
+    preset_file_name(name).to_lowercase()
+}
+
 fn unique_name(name: &str, taken: &BTreeSet<String>) -> String {
-    if !taken.contains(&name.to_lowercase()) {
+    if !taken.contains(&file_key(name)) {
         return name.to_string();
     }
     (2..)
         .map(|n| format!("{name} ({n})"))
-        .find(|candidate| !taken.contains(&candidate.to_lowercase()))
+        .find(|candidate| !taken.contains(&file_key(candidate)))
         .expect("some number is free")
 }
 
@@ -123,6 +128,13 @@ mod tests {
         );
         let names: Vec<&str> = plan.presets.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["Moody (3)", "moody (4)", "Clean"]);
+    }
+
+    #[test]
+    fn names_saved_to_the_same_file_clash() {
+        let plan = plan_preset_import(vec![read("B/W", ""), read("B:W", "")], &["B&W"]);
+        let names: Vec<&str> = plan.presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["B/W (2)", "B:W (3)"]);
     }
 
     #[test]

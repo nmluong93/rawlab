@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// Most points a point curve may have; Lightroom's editor allows far fewer.
+pub(super) const MAX_CURVE_POINTS: usize = 64;
+
 /// One setting's value as Lightroom wrote it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -12,7 +15,8 @@ pub enum LrValue {
     Number(f64),
     /// Text, including numbers written as text in XMP (`"+0.50"`) and `True` / `False`.
     Text(String),
-    /// A point curve: `(x, y)` on 0..255.
+    /// A point curve: `(x, y)` on 0..255, every coordinate finite (JSON cannot hold others),
+    /// at most [`MAX_CURVE_POINTS`] points.
     Points(Vec<[f32; 2]>),
     /// A nested structure (local adjustments, a profile look) that is not read.
     Nested,

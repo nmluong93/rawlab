@@ -173,6 +173,10 @@ const CURVES: [&str; 4] = [
 
 /// Keys that describe the preset or file rather than set an adjustment.
 const METADATA: &[&str] = &[
+    "UprightVersion",
+    "GrainSeed",
+    "CompatibleVersion",
+    "AutoWhiteVersion",
     "AlreadyApplied",
     "CameraModelRestriction",
     "CameraProfileDigest",
@@ -208,9 +212,21 @@ const METADATA: &[&str] = &[
     "Version",
 ];
 
+/// Keys whose Lightroom default is not zero, with that default: at the default they change
+/// nothing, so they are not reported as left out.
+const NONZERO_DEFAULTS: &[(&str, f32)] = &[
+    ("CurveRefineSaturation", 100.0),
+    ("DefringeGreenHueHi", 60.0),
+    ("DefringeGreenHueLo", 40.0),
+    ("DefringePurpleHueHi", 70.0),
+    ("DefringePurpleHueLo", 30.0),
+    ("PerspectiveScale", 100.0),
+    ("PostCropVignetteStyle", 1.0),
+];
+
 /// The result of mapping Lightroom settings onto a recipe.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Mapped {
+pub(crate) struct Mapped {
     /// The recipe with every mapped setting applied; others keep their value.
     pub recipe: EditRecipe,
     /// The groups the settings touch, in [`SettingGroup::ALL`] order.
@@ -221,7 +237,7 @@ pub struct Mapped {
 
 /// Apply the Lightroom settings `lr` onto `onto`, key by key: a setting the file does not
 /// name keeps its value, so a preset that sets only Exposure leaves Contrast alone.
-pub fn map_settings(lr: &LrSettings, onto: &EditRecipe) -> Mapped {
+pub(crate) fn map_settings(lr: &LrSettings, onto: &EditRecipe) -> Mapped {
     let mut r = onto.clone();
     let mut groups = HashSet::new();
     let mut used: BTreeSet<String> = METADATA.iter().map(|k| k.to_string()).collect();
@@ -275,9 +291,20 @@ pub fn map_settings(lr: &LrSettings, onto: &EditRecipe) -> Mapped {
         used.insert("CameraProfile".to_string());
     }
 
+    // Lightroom shows split toning from before Color Grading with Blending at 100.
+    let split_toning = lr.iter().any(|(k, _)| k.starts_with("SplitToning"));
+    if split_toning && lr.get("ColorGradeBlending").is_none() {
+        r.color_grading.blending = 100.0;
+    }
+
+    let at_default = |k: &str, v: &LrValue| {
+        NONZERO_DEFAULTS
+            .iter()
+            .any(|&(key, d)| key == k && v.number() == Some(d))
+    };
     let unmapped = lr
         .iter()
-        .filter(|(k, v)| !used.contains(*k) && !v.is_zero())
+        .filter(|(k, v)| !used.contains(*k) && !v.is_zero() && !at_default(k, v))
         .map(|(k, _)| k.to_string())
         .collect();
     Mapped {
@@ -290,12 +317,14 @@ pub fn map_settings(lr: &LrSettings, onto: &EditRecipe) -> Mapped {
     }
 }
 
-/// `As Shot`, or an explicit temperature and tint. Lightroom's named presets (Daylight,
-/// Auto, ...) come with their temperature in the file and read as custom; `Auto` alone, which
-/// needs the photo, is not imported.
+/// `As Shot`, or an explicit temperature and tint. Lightroom's named presets (Daylight, ...)
+/// come with their temperature in the file and read as custom. `Auto` depends on each photo,
+/// so its temperature (that of the photo the preset was made on) is not imported.
 fn white_balance(lr: &LrSettings) -> Option<WhiteBalance> {
-    if lr.text("WhiteBalance") == Some("As Shot") {
-        return Some(WhiteBalance::AsShot);
+    match lr.text("WhiteBalance") {
+        Some("As Shot") => return Some(WhiteBalance::AsShot),
+        Some("Auto") => return None,
+        _ => {}
     }
     let temperature = lr.number("Temperature")?;
     let tint = lr.number("Tint").unwrap_or(0.0);
@@ -459,7 +488,7 @@ mod tests {
             ("Temperature", n(5500.0)),
             ("Tint", n(10.0)),
         ]);
-        let auto = settings(&[("WhiteBalance", t("Auto"))]);
+        let auto = settings(&[("WhiteBalance", t("Auto")), ("Temperature", n(5100.0))]);
         let onto = EditRecipe::default();
         assert_eq!(
             map_settings(&as_shot, &onto).recipe.white_balance,
@@ -474,7 +503,7 @@ mod tests {
         );
         let m = map_settings(&auto, &onto);
         assert!(m.groups.is_empty());
-        assert_eq!(m.unmapped, ["WhiteBalance"]);
+        assert_eq!(m.unmapped, ["Temperature", "WhiteBalance"]);
     }
 
     #[test]
@@ -505,6 +534,47 @@ mod tests {
         let m = map_settings(&lr, &EditRecipe::default());
         assert_eq!(m.unmapped, ["ConvertToGrayscale", "Exposure", "Look"]);
         assert_eq!(m.groups, [SettingGroup::Tone]);
+    }
+
+    #[test]
+    fn settings_at_their_lightroom_default_are_not_reported() {
+        let lr = settings(&[
+            ("PostCropVignetteStyle", n(1.0)),
+            ("PerspectiveScale", n(100.0)),
+            ("UprightVersion", n(151388160.0)),
+        ]);
+        assert!(map_settings(&lr, &EditRecipe::default()).unmapped.is_empty());
+        let changed = settings(&[("PerspectiveScale", n(90.0))]);
+        assert_eq!(
+            map_settings(&changed, &EditRecipe::default()).unmapped,
+            ["PerspectiveScale"]
+        );
+    }
+
+    #[test]
+    fn split_toning_from_before_color_grading_blends_fully() {
+        let old = settings(&[
+            ("SplitToningShadowHue", n(200.0)),
+            ("SplitToningShadowSaturation", n(20.0)),
+        ]);
+        assert_eq!(
+            map_settings(&old, &EditRecipe::default())
+                .recipe
+                .color_grading
+                .blending,
+            100.0
+        );
+        let new = settings(&[
+            ("SplitToningShadowHue", n(200.0)),
+            ("ColorGradeBlending", n(40.0)),
+        ]);
+        assert_eq!(
+            map_settings(&new, &EditRecipe::default())
+                .recipe
+                .color_grading
+                .blending,
+            40.0
+        );
     }
 
     #[test]

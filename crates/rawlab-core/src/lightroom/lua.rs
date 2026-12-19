@@ -3,7 +3,7 @@
 //!
 //! It reads table constructors, strings, numbers and booleans, and runs no code.
 
-use super::settings::{LrSettings, LrValue};
+use super::settings::{LrSettings, LrValue, MAX_CURVE_POINTS};
 
 /// A Lua value.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,14 +60,15 @@ impl LuaTable {
     }
 
     fn points(&self) -> Option<Vec<[f32; 2]>> {
-        if !self.fields.is_empty() || self.items.is_empty() || !self.items.len().is_multiple_of(2) {
+        let n = self.items.len();
+        if !self.fields.is_empty() || n == 0 || !n.is_multiple_of(2) || n > 2 * MAX_CURVE_POINTS {
             return None;
         }
         let nums: Option<Vec<f32>> = self
             .items
             .iter()
             .map(|v| match v {
-                Lua::Number(n) => Some(*n as f32),
+                Lua::Number(n) => Some(*n as f32).filter(|v| v.is_finite()),
                 _ => None,
             })
             .collect();
@@ -84,16 +85,16 @@ pub(super) fn parse(src: &str) -> Result<Lua, String> {
         s: src.as_bytes(),
         i: 0,
     };
-    p.skip_space();
+    p.skip_space()?;
     let start = p.i;
     if p.ident().is_some() {
-        p.skip_space();
+        p.skip_space()?;
         if !p.eat(b'=') {
             p.i = start;
         }
     }
     let v = p.value(0)?;
-    p.skip_space();
+    p.skip_space()?;
     if p.i != p.s.len() {
         return Err(format!("unexpected text at byte {}", p.i));
     }
@@ -118,7 +119,7 @@ impl Parser<'_> {
         hit
     }
 
-    fn skip_space(&mut self) {
+    fn skip_space(&mut self) -> Result<(), String> {
         loop {
             while self.peek().is_some_and(|c| c.is_ascii_whitespace()) {
                 self.i += 1;
@@ -126,14 +127,14 @@ impl Parser<'_> {
             if self.s[self.i..].starts_with(b"--") {
                 self.i += 2;
                 if let Some(level) = self.long_bracket_level() {
-                    let _ = self.long_string(level);
+                    self.long_string(level).map_err(|_| "unclosed comment")?;
                 } else {
                     while self.peek().is_some_and(|c| c != b'\n') {
                         self.i += 1;
                     }
                 }
             } else {
-                return;
+                return Ok(());
             }
         }
     }
@@ -153,7 +154,7 @@ impl Parser<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Result<Lua, String> {
-        self.skip_space();
+        self.skip_space()?;
         match self.peek() {
             Some(b'{') => self.table(depth + 1),
             Some(b'"' | b'\'') => self.quoted().map(Lua::Str),
@@ -179,7 +180,7 @@ impl Parser<'_> {
         self.i += 1; // '{'
         let mut t = LuaTable::default();
         loop {
-            self.skip_space();
+            self.skip_space()?;
             if self.eat(b'}') {
                 return Ok(Lua::Table(t));
             }
@@ -191,17 +192,17 @@ impl Parser<'_> {
                     Lua::Number(n) => n.to_string(),
                     _ => return Err("bad table key".into()),
                 };
-                self.skip_space();
+                self.skip_space()?;
                 if !self.eat(b']') {
                     return Err("missing ]".into());
                 }
-                self.skip_space();
+                self.skip_space()?;
                 if !self.eat(b'=') {
                     return Err("missing =".into());
                 }
                 Some(k)
             } else if let Some(k) = self.ident() {
-                self.skip_space();
+                self.skip_space()?;
                 if self.eat(b'=') {
                     Some(k)
                 } else {
@@ -216,9 +217,9 @@ impl Parser<'_> {
                 Some(k) => t.fields.push((k, v)),
                 None => t.items.push(v),
             }
-            self.skip_space();
+            self.skip_space()?;
             if !self.eat(b',') && !self.eat(b';') {
-                self.skip_space();
+                self.skip_space()?;
                 if !self.eat(b'}') {
                     return Err(format!("expected , or }} at byte {}", self.i));
                 }
@@ -360,6 +361,21 @@ mod tests {
     }
 
     #[test]
+    fn curves_with_bad_or_too_many_points_are_not_read_as_curves() {
+        let many = format!("s = {{ C = {{ {} }} }}", "1, ".repeat(2 * MAX_CURVE_POINTS + 2));
+        for src in [
+            "s = { C = { 0, 1e999, 255, 255 } }",
+            "s = { C = { 0, 1, 2 } }",
+            many.as_str(),
+        ] {
+            let Lua::Table(t) = parse(src).unwrap() else {
+                panic!()
+            };
+            assert_eq!(t.to_settings().get("C"), Some(&LrValue::Nested), "{src}");
+        }
+    }
+
+    #[test]
     fn reads_values_lightroom_writes() {
         assert_eq!(parse("1.5e-3").unwrap(), Lua::Number(0.0015));
         assert_eq!(parse("-2").unwrap(), Lua::Number(-2.0));
@@ -383,6 +399,7 @@ mod tests {
             "s = { a = }",
             "{ 1 2 }",
             "\"open",
+            "--[[ s = { Exposure2012 = 1 }",
             "[[open",
             "{ [true] = 1 }",
             "1 2",
