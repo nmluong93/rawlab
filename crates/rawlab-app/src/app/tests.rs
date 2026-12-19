@@ -54,7 +54,6 @@ fn gpu_renderer() -> Option<WgpuTestRenderer> {
     }
 }
 
-/// The whole app in a 1200x800 window, or `None` without a GPU.
 /// The app harness of one test. When the test ends it waits for the app's background jobs
 /// before the app (and its GPU device) goes: a job still rendering when the test process exits
 /// can crash Mesa's software driver after every test passed.
@@ -82,6 +81,7 @@ impl Drop for AppHarness {
     }
 }
 
+/// The whole app in a 1200x800 window, or `None` without a GPU.
 fn app(catalog: &TempCatalog) -> Option<AppHarness> {
     let renderer = gpu_renderer()?;
     let path = catalog.0.clone();
