@@ -547,6 +547,7 @@ mod tests {
             texture_base: lp - 1.0,
             tone_base: lp,
             haze: 0.5,
+            chroma: [1.0; 2],
         };
         let px = |s: &MaskSum| apply_masks(rgb, rgb, ls, s, 1.0);
         let more = |s: MaskSum| px(&s)[1] > 0.3;

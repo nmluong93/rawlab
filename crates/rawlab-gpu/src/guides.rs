@@ -1,4 +1,5 @@
-//! Guide images for Texture, Clarity, Dehaze and local Highlights and Shadows (see
+//! Guide images for Texture, Clarity, Dehaze, local Highlights and Shadows and two-scale
+//! color noise reduction (see
 //! `rawlab_core::local`): built once per photo on first use, from the base image, with an
 //! extract pass and a separable blur (Gaussian, or bilateral for the tone guide).
 
@@ -20,6 +21,17 @@ pub(crate) struct Guides {
     pub(crate) clarity: wgpu::Texture,
     pub(crate) texture: wgpu::Texture,
     pub(crate) tone: wgpu::Texture,
+    /// Red and blue over luminance, for two-scale color noise reduction (process version 6).
+    pub(crate) chroma: wgpu::Texture,
+}
+
+/// What the extract pass writes (`ExtractUniform::info` w).
+#[derive(Clone, Copy)]
+enum ExtractMode {
+    /// Log luminance and the dark channel (one-channel targets keep the luminance).
+    Luminance = 0,
+    /// Red and blue over luminance.
+    Chroma = 1,
 }
 
 /// How a guide is blurred after the extract pass.
@@ -98,6 +110,7 @@ fn encode_guide(
     wb: [f32; 3],
     sigma: f32,
     extract: &wgpu::RenderPipeline,
+    mode: ExtractMode,
     blur: GuideBlur,
     format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
@@ -114,7 +127,7 @@ fn encode_guide(
         ..Default::default()
     });
     let ex = ExtractUniform {
-        info: [block, src_size.0, src_size.1, 0],
+        info: [block, src_size.0, src_size.1, mode as u32],
         wb: [wb[0], wb[1], wb[2], 0.0],
     };
     let bind = bind_texture_and_uniform(device, extract, &base_view, bytemuck::bytes_of(&ex));
@@ -176,8 +189,7 @@ impl GpuImage {
     }
 
     /// The guides a render with `params` should bind: the real ones (built now if needed) when
-    /// Texture, Clarity, Dehaze or (from process version 5) Highlights or Shadows is set, the
-    /// placeholders otherwise.
+    /// the render reads them (`DevelopParams::needs_guides`), the placeholders otherwise.
     pub(crate) fn guides_for<'a>(
         &'a self,
         device: &wgpu::Device,
@@ -185,7 +197,7 @@ impl GpuImage {
         pipelines: &'a Pipelines,
         params: &DevelopParams,
     ) -> &'a Guides {
-        if params.local_on {
+        if params.needs_guides() {
             &self.local_textures(device, queue, pipelines).guides
         } else {
             &pipelines.placeholder_guides
@@ -199,7 +211,7 @@ impl GpuImage {
         pipelines: &Pipelines,
         params: &DevelopParams,
     ) -> &'a DevelopBinding {
-        if params.local_on {
+        if params.needs_guides() {
             &self.local_textures(device, queue, pipelines).preview_binding
         } else {
             &self.preview_binding
@@ -228,6 +240,7 @@ impl GpuImage {
             self.as_shot_wb,
             local::clarity_sigma(cw, ch),
             &pipelines.extract_clarity,
+            ExtractMode::Luminance,
             GuideBlur::Gaussian(&pipelines.blur_clarity),
             CLARITY_GUIDE_FORMAT,
         );
@@ -242,6 +255,7 @@ impl GpuImage {
             self.as_shot_wb,
             local::tone_sigma(cw, ch),
             &pipelines.extract_texture,
+            ExtractMode::Luminance,
             GuideBlur::Bilateral(&pipelines.blur_tone, local::TONE_RANGE),
             TEXTURE_GUIDE_FORMAT,
         );
@@ -254,14 +268,30 @@ impl GpuImage {
             self.as_shot_wb,
             local::texture_sigma(),
             &pipelines.extract_texture,
+            ExtractMode::Luminance,
             GuideBlur::Gaussian(&pipelines.blur_texture),
             TEXTURE_GUIDE_FORMAT,
+        );
+        // Two channels like the clarity guide, so it shares its pipelines.
+        let chroma = encode_guide(
+            device,
+            &mut encoder,
+            &self.base,
+            (w, h),
+            local::chroma_block(w, h),
+            self.as_shot_wb,
+            local::chroma_sigma(),
+            &pipelines.extract_clarity,
+            ExtractMode::Chroma,
+            GuideBlur::Gaussian(&pipelines.blur_clarity),
+            CLARITY_GUIDE_FORMAT,
         );
         queue.submit([encoder.finish()]);
         Guides {
             clarity,
             texture,
             tone,
+            chroma,
         }
     }
 }

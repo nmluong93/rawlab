@@ -121,6 +121,7 @@ impl DevelopBinding {
         let clarity_view = guides.clarity.create_view(&Default::default());
         let texture_view = guides.texture.create_view(&Default::default());
         let tone_view = guides.tone.create_view(&Default::default());
+        let chroma_view = guides.chroma.create_view(&Default::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("develop"),
             layout: &pipelines.develop.get_bind_group_layout(0),
@@ -156,6 +157,10 @@ impl DevelopBinding {
                 wgpu::BindGroupEntry {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(&tone_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&chroma_view),
                 },
             ],
         });

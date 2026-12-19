@@ -100,7 +100,9 @@ fn develop_pixel_with_gain(
 pub(crate) fn working_rgb(cam: [f32; 3], p: &DevelopParams) -> [f32; 3] {
     let wb = match p.process {
         ProcessVersion::V1 | ProcessVersion::V2 => highlights::clip(cam, p.wb),
-        ProcessVersion::V3 | ProcessVersion::V4 | ProcessVersion::V5 => highlights::reconstruct(cam, p.wb),
+        ProcessVersion::V3 | ProcessVersion::V4 | ProcessVersion::V5 | ProcessVersion::V6 => {
+            highlights::reconstruct(cam, p.wb)
+        }
     };
     color::mul_vec(&p.cam_to_rgb, wb).map(|c| c.max(0.0))
 }
@@ -129,7 +131,7 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
     let p = DevelopParams::resolve(frame, recipe);
     let cam = demosaic(frame, Demosaic::for_process(p.process));
     let guides = p
-        .local_on
+        .needs_guides()
         .then(|| local::build_guides(&cam, frame.width, frame.height, frame.as_shot_wb));
     let (sw, sh) = (frame.width, frame.height);
     let win = view.window;
@@ -167,7 +169,14 @@ pub fn render_cpu_view(frame: &RawFrame, recipe: &EditRecipe, view: &ViewOptions
         };
         let px = if p.detail.on() {
             let texel = [1.0 / sw as f32, 1.0 / sh as f32];
-            apply_detail(sample, guide_uv, texel, px, &p.detail)
+            let chroma = match &guides {
+                Some(g) if p.detail.color_coarse > 0.0 => [
+                    local::sample(&g.chroma, guide_uv[0], guide_uv[1], 0),
+                    local::sample(&g.chroma, guide_uv[0], guide_uv[1], 1),
+                ],
+                _ => [0.0; 2],
+            };
+            apply_detail(sample, guide_uv, texel, px, chroma, &p.detail)
         } else {
             px
         };

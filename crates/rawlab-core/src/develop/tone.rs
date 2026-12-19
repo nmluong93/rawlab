@@ -23,7 +23,7 @@ pub fn tone(v: f32, p: &DevelopParams) -> f32 {
     match p.process {
         ProcessVersion::V1 => tone_v1(v, p),
         ProcessVersion::V2 | ProcessVersion::V3 | ProcessVersion::V4 => tone_v2(v, p),
-        ProcessVersion::V5 => tone_v5(v, p),
+        ProcessVersion::V5 | ProcessVersion::V6 => tone_v5(v, p),
     }
 }
 

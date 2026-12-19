@@ -23,7 +23,7 @@ impl Demosaic {
     pub const fn for_process(v: ProcessVersion) -> Self {
         match v {
             ProcessVersion::V1 | ProcessVersion::V2 | ProcessVersion::V3 => Self::Bilinear,
-            ProcessVersion::V4 | ProcessVersion::V5 => Self::GradientCorrected,
+            ProcessVersion::V4 | ProcessVersion::V5 | ProcessVersion::V6 => Self::GradientCorrected,
         }
     }
 

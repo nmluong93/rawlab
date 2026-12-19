@@ -465,6 +465,25 @@ fn local_controls_off_render_like_before() {
 }
 
 #[test]
+fn version_6_color_noise_reduction_reads_the_guides() {
+    let with = |process_version: u32, color: f32| {
+        params(EditRecipe {
+            process_version,
+            noise_reduction: crate::recipe::NoiseReduction {
+                color,
+                luminance: 40.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    };
+    assert!(with(6, 25.0).needs_guides());
+    assert!(!with(6, 25.0).local_on, "the local stage stays off");
+    assert!(!with(6, 0.0).needs_guides(), "luminance alone reads no guide");
+    assert!(!with(5, 25.0).needs_guides());
+}
+
+#[test]
 fn a_mask_with_clarity_or_dehaze_turns_the_guides_on() {
     use crate::recipe::{LocalAmounts, Mask, MaskShape};
     let mask = |amounts| Mask {

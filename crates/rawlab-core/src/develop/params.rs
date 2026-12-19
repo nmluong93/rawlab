@@ -75,18 +75,26 @@ pub struct DevelopParams {
 }
 
 impl DevelopParams {
+    /// True when a render reads the guide images: the local stage, or two-scale color noise
+    /// reduction (process version 6), which reads the chroma guide.
+    pub fn needs_guides(&self) -> bool {
+        self.local_on || self.detail.color_coarse > 0.0
+    }
+
     /// Resolve `recipe` for `frame` with the develop math the recipe's process version asks for.
     pub fn resolve(frame: &RawFrame, recipe: &EditRecipe) -> Self {
         match recipe.process() {
             // V2 changes only the tone function (`tone::tone`), V3 the white balance of clipped
             // highlights (`highlights`), V4 the demosaic (`Demosaic::for_process`, applied
             // once per photo) and V5 moves Highlights and Shadows into the local stage
-            // (`local_tone`); the numbers they read are resolved the same way.
+            // (`local_tone`), V6 adds a second scale to noise reduction (`detail`); the numbers
+            // they read are resolved the same way.
             v @ (ProcessVersion::V1
             | ProcessVersion::V2
             | ProcessVersion::V3
             | ProcessVersion::V4
-            | ProcessVersion::V5) => Self::resolve_with(frame, recipe, v),
+            | ProcessVersion::V5
+            | ProcessVersion::V6) => Self::resolve_with(frame, recipe, v),
         }
     }
 
@@ -147,7 +155,11 @@ impl DevelopParams {
                 || r.hsl.iter().any(|b| *b != crate::recipe::HslBand::default()),
             grade: GradeParams::resolve(&r.color_grading).with_shadows_tint(r.calibration.shadows_tint),
             lens: resolve_lens(frame, &r.lens),
-            detail: DetailParams::resolve(&r.sharpening, &r.noise_reduction),
+            detail: DetailParams::resolve(
+                &r.sharpening,
+                &r.noise_reduction,
+                process.two_scale_noise_reduction(),
+            ),
             effects: EffectsParams::resolve(&r.effects, &r.crop, frame.display_size()),
             geometry: crop_to_display(&r.crop, frame.display_size()),
             output_size: crop_output_size(&r.crop, frame.display_size()),

@@ -174,21 +174,27 @@ fn the_update_note_says_what_an_old_version_lacks() {
     assert_eq!(
         with(1).process_update_note(),
         "This photo uses process version 1: weaker Blacks and Whites, no highlight recovery, softer demosaic, \
-         global Highlights and Shadows."
+         global Highlights and Shadows, single-scale noise reduction."
     );
     assert_eq!(
         with(2).process_update_note(),
-        "This photo uses process version 2: no highlight recovery, softer demosaic, global Highlights and Shadows."
+        "This photo uses process version 2: no highlight recovery, softer demosaic, global Highlights and \
+         Shadows, single-scale noise reduction."
     );
     assert_eq!(
         with(3).process_update_note(),
         "This photo uses process version 3: softer demosaic with more color fringes at 1:1, global Highlights \
-         and Shadows."
+         and Shadows, single-scale noise reduction."
     );
     assert_eq!(
         with(4).process_update_note(),
         "This photo uses process version 4: global Highlights and Shadows, which flatten bright midtones and \
-         textures."
+         textures, single-scale noise reduction."
+    );
+    assert_eq!(
+        with(5).process_update_note(),
+        "This photo uses process version 5: single-scale noise reduction, which leaves color blotches at high \
+         ISO."
     );
 }
 

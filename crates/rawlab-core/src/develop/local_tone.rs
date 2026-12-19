@@ -79,12 +79,13 @@ mod tests {
     }
 
     #[test]
-    fn only_version_5_reads_the_guides_for_highlights_and_shadows() {
+    fn from_version_5_highlights_and_shadows_read_the_guides() {
         assert!(params(5, -50.0, 0.0).local_on);
+        assert!(params(6, -50.0, 0.0).local_on);
         assert!(params(5, 0.0, 30.0).local_on);
         assert!(!params(5, 0.0, 0.0).local_on);
         assert!(!params(4, -50.0, 30.0).local_on);
-        assert_eq!(CURRENT_PROCESS_VERSION, 5);
+        assert_eq!(CURRENT_PROCESS_VERSION, 6);
     }
 
     #[test]
