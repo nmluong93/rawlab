@@ -1,5 +1,5 @@
-//! Settings that belong to this computer, not to a library: which library was open last,
-//! the recent ones, and how the grid is sorted. Kept in the user's settings folder, never inside the app bundle (an update
+//! Settings that belong to this computer, not to a library: which library was open
+//! last, the recent ones, and how the grid is sorted. Kept in the user's settings folder, never inside the app bundle (an update
 //! replaces it) and never inside a library (another computer has other settings).
 
 use std::ffi::OsString;
@@ -23,8 +23,15 @@ pub struct Settings {
     /// The folder copies went to last time, if the user picked one instead of the library's
     /// dated folders.
     pub copy_to: Option<PathBuf>,
-    /// The Library grid's order.
+    /// The Library grid's order. One this build cannot read (from a newer build) falls back
+    /// to the default alone, keeping the other settings.
+    #[serde(deserialize_with = "lenient_sort")]
     pub library_sort: super::LibrarySort,
+}
+
+fn lenient_sort<'de, D: serde::Deserializer<'de>>(d: D) -> Result<super::LibrarySort, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 impl Settings {

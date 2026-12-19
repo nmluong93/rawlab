@@ -79,7 +79,10 @@ pub fn sort_bar(ui: &mut egui::Ui, current: &LibrarySort) -> Option<LibrarySort>
     let mut keys: Vec<Option<SortKey>> = current.keys.iter().copied().map(Some).collect();
     keys.resize(MAX_SORT_KEYS, None);
     ui.horizontal(|ui| {
-        for (i, key) in keys.iter_mut().enumerate() {
+        for i in 0..MAX_SORT_KEYS {
+            // Fields an earlier key uses are not offered again.
+            let used: Vec<SortField> = keys[..i].iter().flatten().map(|k| k.field).collect();
+            let key = &mut keys[i];
             // A later key is offered only once the one before it is set.
             if i > 0 && key.is_none() && current.keys.len() < i {
                 break;
@@ -94,7 +97,7 @@ pub fn sort_bar(ui: &mut egui::Ui, current: &LibrarySort) -> Option<LibrarySort>
                     if let Some(none) = none {
                         ui.selectable_value(key, None, none);
                     }
-                    for f in SortField::ALL {
+                    for f in SortField::ALL.into_iter().filter(|f| !used.contains(f)) {
                         let descending = key.is_some_and(|k| k.descending);
                         let selected = key.is_some_and(|k| k.field == f);
                         if ui.selectable_label(selected, f.label()).clicked() {

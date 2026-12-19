@@ -93,7 +93,8 @@ impl SortKey {
         Self { field, descending }
     }
 
-    /// Photos without a value come last in either direction, as they do in the catalog.
+    /// Photos without a value (no capture time, no camera) come last in either direction, as
+    /// they do in the catalog. No stars and no label are values: the lowest ones.
     fn compare(self, a: &CatalogPhoto, b: &CatalogPhoto) -> Ordering {
         match (self.field.has_value(a), self.field.has_value(b)) {
             (true, false) => Ordering::Less,
@@ -138,7 +139,7 @@ impl LibrarySort {
         self
     }
 
-    pub fn compare(&self, a: &CatalogPhoto, b: &CatalogPhoto) -> Ordering {
+    fn compare(&self, a: &CatalogPhoto, b: &CatalogPhoto) -> Ordering {
         self.keys
             .iter()
             .map(|k| k.compare(a, b))
@@ -146,49 +147,49 @@ impl LibrarySort {
             .unwrap_or_else(|| natural(&a.file_name, &b.file_name).then(a.id.cmp(&b.id)))
     }
 
-    pub fn sort(&self, photos: &mut [CatalogPhoto]) {
+    pub(super) fn sort(&self, photos: &mut [CatalogPhoto]) {
         photos.sort_by(|a, b| self.compare(a, b));
     }
 
     /// Whether setting a mark can move photos in this order.
-    pub fn follows_marks(&self) -> bool {
+    pub(super) fn follows_marks(&self) -> bool {
         self.keys.iter().any(|k| k.field.follows_marks())
     }
 }
 
+fn trim_zeros(s: &[u8]) -> &[u8] {
+    let z = s.iter().take_while(|&&c| c == b'0').count();
+    &s[z..]
+}
+
 /// Text order that ignores case and reads digit runs as numbers (`DSC9` before `DSC10`).
+/// Compares in place, without allocating: it runs for every pair a sort compares.
 fn natural(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let take = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
-                    let mut s = String::new();
-                    while let Some(c) = it.next_if(char::is_ascii_digit) {
-                        s.push(c);
-                    }
-                    s
-                };
-                let (n, m) = (take(&mut x), take(&mut y));
-                let (nt, mt) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
-                let o = nt.len().cmp(&mt.len()).then_with(|| nt.cmp(mt));
-                if o.is_ne() {
-                    return o;
-                }
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    let digits_end =
+        |s: &[u8], from: usize| from + s[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    while i < x.len() && j < y.len() {
+        if x[i].is_ascii_digit() && y[j].is_ascii_digit() {
+            let (ie, je) = (digits_end(x, i), digits_end(y, j));
+            let (n, m) = (trim_zeros(&x[i..ie]), trim_zeros(&y[j..je]));
+            let o = n.len().cmp(&m.len()).then_with(|| n.cmp(m));
+            if o.is_ne() {
+                return o;
             }
-            (Some(c), Some(d)) => {
-                let o = c.to_lowercase().cmp(d.to_lowercase());
-                if o.is_ne() {
-                    return o;
-                }
-                x.next();
-                y.next();
-            }
+            (i, j) = (ie, je);
+            continue;
         }
+        // Whole characters, so a multi-byte letter compares by its lowercase form.
+        let c = a[i..].chars().next().unwrap_or_default();
+        let d = b[j..].chars().next().unwrap_or_default();
+        let o = c.to_lowercase().cmp(d.to_lowercase());
+        if o.is_ne() {
+            return o;
+        }
+        (i, j) = (i + c.len_utf8(), j + d.len_utf8());
     }
+    (x.len() - i).cmp(&(y.len() - j)).then_with(|| a.cmp(b))
 }
 
 #[cfg(test)]

@@ -1599,6 +1599,11 @@ mod libraries {
         assert_eq!(Settings::from_json("not json"), Settings::default());
         // Settings written by a build with fewer fields still load.
         assert_eq!(Settings::from_json("{}"), Settings::default());
+        // A sort field from a newer build resets only the sort.
+        let newer = s.to_json().replace("\"rating\"", "\"faces\"");
+        let read = Settings::from_json(&newer);
+        assert_eq!(read.library_sort, LibrarySort::default());
+        assert_eq!(read.recent, s.recent);
     }
 
     #[test]
