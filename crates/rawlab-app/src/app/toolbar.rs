@@ -55,6 +55,16 @@ impl RawlabApp {
             {
                 self.pick_and_import(true, ctx);
             }
+            if ui
+                .add_enabled(can_import, egui::Button::new("Import Lightroom catalog..."))
+                .on_hover_text(
+                    "Add the photos of a Lightroom Classic catalog with their edits, ratings, flags \
+                     and color labels. The catalog is only read.",
+                )
+                .clicked()
+            {
+                self.pick_lightroom_catalog(ctx);
+            }
             let to_export = self.export_sources().len();
             let label = match (self.module, to_export) {
                 (Module::Library, n) if n > 1 => format!("Export {n} photos..."),

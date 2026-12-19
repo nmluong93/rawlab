@@ -4,6 +4,7 @@
 //! - `card_import`: the import window: source, ticked photos, copy or add, destination.
 //! - `settings_copy`: Copy / Paste, Sync and preset dialogs.
 //! - `preset_import`: Import Lightroom presets: names and the status line.
+//! - `lightroom_catalog`: Import Lightroom catalog: the status line.
 //! - `shortcuts`: the list of keyboard shortcuts.
 //! - `slider`: the Develop controls and the recipe field each one edits.
 //! - `editor`: the recipe being edited and its undo history.
@@ -48,6 +49,7 @@ mod launch;
 mod lens;
 mod library;
 mod library_filter;
+mod lightroom_catalog;
 mod loupe;
 mod mask_edit;
 mod mask_refine;
@@ -90,6 +92,7 @@ pub use library::{
     import_status,
 };
 pub use library_filter::{FlagFilter, LibraryFilter, Mark, count_label, stars};
+pub use lightroom_catalog::catalog_import_status;
 pub use loupe::{Loupe, advance_target};
 pub use mask_edit::{
     BrushSettings, MaskDrag, MaskHandle, MaskMode, MaskParam, MaskTool, can_add_mask, hit_mask_handle,

@@ -1,4 +1,9 @@
-//! Synthetic RAW frames for tests and benchmarks, so they run without sample files.
+//! Synthetic RAW frames, DCP profiles and Lightroom catalogs for tests and benchmarks, so
+//! they run without sample files.
+
+use std::path::Path;
+
+use rusqlite::{Connection, params};
 
 use crate::color;
 use crate::decode::{Orientation, RawFrame};
@@ -78,6 +83,67 @@ pub fn gradient_frame(w: u32, h: u32) -> RawFrame {
         }
     }
     frame(w, h, data)
+}
+
+/// One photo row: folder under the root, file base name, extension, rating, pick, label,
+/// master image (virtual copy), settings text, has adjustments.
+pub type LrcatRow<'a> = (
+    &'a str,
+    &'a str,
+    &'a str,
+    f64,
+    f64,
+    &'a str,
+    Option<i64>,
+    Option<&'a str>,
+    i64,
+);
+
+/// Write a minimal Lightroom catalog (`.lrcat`, the tables import reads) at `path`, whose one
+/// root folder is `root` (absolute, ending in `/`) and `relative` from the catalog.
+pub fn lightroom_catalog(
+    path: &Path,
+    root: &str,
+    relative: Option<&str>,
+    photos: &[LrcatRow],
+) -> rusqlite::Result<()> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "CREATE TABLE AgLibraryRootFolder (id_local INTEGER PRIMARY KEY, absolutePath TEXT,
+             name TEXT, relativePathFromCatalog TEXT);
+         CREATE TABLE AgLibraryFolder (id_local INTEGER PRIMARY KEY, rootFolder INTEGER,
+             pathFromRoot TEXT);
+         CREATE TABLE AgLibraryFile (id_local INTEGER PRIMARY KEY, folder INTEGER,
+             baseName TEXT, extension TEXT);
+         CREATE TABLE Adobe_images (id_local INTEGER PRIMARY KEY, rootFile INTEGER,
+             rating REAL, pick REAL, colorLabels TEXT, masterImage INTEGER);
+         CREATE TABLE Adobe_imageDevelopSettings (id_local INTEGER PRIMARY KEY,
+             image INTEGER, text TEXT, hasDevelopAdjustmentsEx INTEGER);",
+    )?;
+    conn.execute(
+        "INSERT INTO AgLibraryRootFolder VALUES (1, ?1, 'root', ?2)",
+        params![root, relative],
+    )?;
+    for (i, (folder, base, ext, rating, pick, label, master, text, adjusted)) in photos.iter().enumerate() {
+        let id = i as i64 + 1;
+        conn.execute(
+            "INSERT INTO AgLibraryFolder VALUES (?1, 1, ?2)",
+            params![id, folder],
+        )?;
+        conn.execute(
+            "INSERT INTO AgLibraryFile VALUES (?1, ?1, ?2, ?3)",
+            params![id, base, ext],
+        )?;
+        conn.execute(
+            "INSERT INTO Adobe_images VALUES (?1, ?1, ?2, ?3, ?4, ?5)",
+            params![id, rating, pick, label, master],
+        )?;
+        conn.execute(
+            "INSERT INTO Adobe_imageDevelopSettings VALUES (?1, ?1, ?2, ?3)",
+            params![id, text, adjusted],
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

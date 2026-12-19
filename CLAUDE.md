@@ -74,7 +74,10 @@ crates/
     src/lightroom/  import from Lightroom (read only): settings (Camera Raw key and value),
                   xmp (small XML reader for .xmp presets), lua (small reader for .lrtemplate
                   and catalog settings tables), mapping (key to recipe field and group),
-                  preset (a preset file to a rawlab Preset that applies key by key)
+                  crop (Lightroom crop on the stored image to a rawlab crop), preset (a preset
+                  file to a rawlab Preset that applies key by key), catalog (reading a .lrcat
+                  through a copy), import (its photos, marks and edits into a rawlab catalog;
+                  photos already there are left alone), error
     src/          history (EditHistory), histogram, straighten (auto angle), naming
                   (export file name templates)
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
@@ -87,14 +90,15 @@ crates/
                   develop: open photo, preview; view: zoom, Before/After; export: batch
                   export queue; library: grid and loupe; compare: two photos side by side;
                   marks: ratings, flags, color labels, auto-advance; library_folder: open,
-                  create, close a library, its lock; profiles: the library's DCP camera
+                  create, close a library, its lock; lightroom_catalog: Import Lightroom
+                  catalog on a worker; profiles: the library's DCP camera
                   profiles; card_import: the import window and copy; settings: Copy/Paste,
                   Sync, presets; history; masks; spots: the Spot Removal tool; crop;
                   white_balance; histogram; thumbnails; save: autosave), jobs (background
                   work), state/ (testable logic: slider, editor, auto, history, view,
                   crop_edit, mask_edit, mask_refine, spot_edit, curve_edit, export_dialog, batch_export,
                   files, library, library_filter, loupe, compare, settings_copy, shortcuts,
-                  white_balance, pending_saves, prefetch, preset_import, thumb_cache, settings, gate,
+                  white_balance, pending_saves, prefetch, preset_import, lightroom_catalog, thumb_cache, settings, gate,
                   card_import),
                   ui/ (panels and widgets)
 ```
