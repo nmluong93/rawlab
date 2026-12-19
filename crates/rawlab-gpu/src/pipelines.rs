@@ -86,8 +86,10 @@ pub(crate) struct Pipelines {
     pub(crate) downsample: wgpu::RenderPipeline,
     pub(crate) develop: wgpu::RenderPipeline,
     /// The develop pass writing 16 bits per channel (packed in [`OUTPUT16_FORMAT`]), for
-    /// 16-bit TIFF export.
-    pub(crate) develop16: wgpu::RenderPipeline,
+    /// 16-bit TIFF export. Compiled on the first such export, so launches do not pay for it.
+    develop16: std::sync::OnceLock<wgpu::RenderPipeline>,
+    /// The develop shader, kept to build `develop16`.
+    develop_module: wgpu::ShaderModule,
     pub(crate) linear_sampler: wgpu::Sampler,
     pub(crate) trilinear_sampler: wgpu::Sampler,
     pub(crate) extract_clarity: wgpu::RenderPipeline,
@@ -153,13 +155,7 @@ impl Pipelines {
             demosaic: fullscreen_pipeline(device, "demosaic", &demosaic, BASE_FORMAT),
             downsample: fullscreen_pipeline(device, "downsample", &downsample, BASE_FORMAT),
             develop: fullscreen_pipeline(device, "develop", &develop, OUTPUT_FORMAT),
-            develop16: fullscreen_pipeline_at(
-                device,
-                "develop 16-bit",
-                &develop,
-                "fs_main16",
-                OUTPUT16_FORMAT,
-            ),
+            develop16: std::sync::OnceLock::new(),
             linear_sampler: sampler("linear", wgpu::MipmapFilterMode::Nearest),
             trilinear_sampler: sampler("trilinear", wgpu::MipmapFilterMode::Linear),
             extract_clarity: fullscreen_pipeline(device, "extract clarity", &extract, CLARITY_GUIDE_FORMAT),
@@ -174,6 +170,7 @@ impl Pipelines {
                 chroma: guide_texture(device, "placeholder chroma guide", (1, 1), CLARITY_GUIDE_FORMAT),
             },
             previews_in_flight: Default::default(),
+            develop_module: develop,
         }
     }
 
@@ -256,8 +253,6 @@ impl Pipelines {
         DevelopUniform::new(params, image.orientation, lod, &to_display, view.show_clipping)
     }
 
-    /// Encode the develop pass into `target` with `binding`. The pipeline follows the target's
-    /// format: [`OUTPUT_FORMAT`] or [`OUTPUT16_FORMAT`].
     pub(crate) fn encode_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -265,22 +260,20 @@ impl Pipelines {
         target: &wgpu::Texture,
     ) {
         let view = target.create_view(&Default::default());
-        run_pass(
-            encoder,
-            "develop",
-            &view,
-            self.develop_for(target.format()),
-            &binding.bind,
-        );
+        run_pass(encoder, "develop", &view, &self.develop, &binding.bind);
     }
 
-    /// The develop pipeline that renders into `format`.
-    pub(crate) fn develop_for(&self, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
-        if format == OUTPUT16_FORMAT {
-            &self.develop16
-        } else {
-            &self.develop
-        }
+    /// The 16-bit develop pipeline, compiled on first use.
+    pub(super) fn develop16(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        self.develop16.get_or_init(|| {
+            fullscreen_pipeline_at(
+                device,
+                "develop 16-bit",
+                &self.develop_module,
+                "fs_main16",
+                OUTPUT16_FORMAT,
+            )
+        })
     }
 }
 

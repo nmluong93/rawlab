@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::write::write_replacing;
 use super::{ExportError, FileSettings, is_raw_path};
 
 /// Lightroom groups its 0..100 quality slider into 13 levels (0-7, 8-15, ..., 93-100): moving
@@ -133,27 +134,6 @@ pub fn write_jpeg_with_settings(
     let (bytes, q) = encode_with_settings(width, height, pixels, layout, settings, embedded)?;
     write_replacing(path, &bytes)?;
     Ok(q)
-}
-
-/// Write `bytes` to `path` through a temporary file next to it, then rename it into place. If
-/// the write fails part way (a full disk), a file already at `path` is left as it was.
-pub(super) fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = path.with_file_name(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
 }
 
 /// Pixel layout of the buffer passed to [`write_jpeg`].

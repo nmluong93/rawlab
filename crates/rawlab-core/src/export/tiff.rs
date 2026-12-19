@@ -1,14 +1,15 @@
 //! TIFF files: uncompressed baseline RGB at 8 or 16 bits per channel, with the color profile
 //! and the same EXIF metadata as a JPEG.
 
+use std::io::Write;
 use std::path::Path;
 
 use super::exif::{EXIF_IFD, Fields, TIFF_HEADER, Value, exif_fields, ifd_bytes};
-use super::jpeg::write_replacing;
+use super::write::write_replacing_with;
 use super::{ExportError, MetadataOptions, OutputSpace, is_raw_path};
 use crate::decode::PhotoMetadata;
 
-/// Developed pixels read back from the GPU: RGBA, 8 or 16 bits per channel, rows top first.
+/// Developed RGBA pixels, 8 or 16 bits per channel, rows top first.
 #[derive(Debug, Clone, Copy)]
 pub enum Pixels<'a> {
     Rgba8(&'a [u8]),
@@ -28,9 +29,19 @@ pub struct TiffInfo<'a> {
 /// Rows per strip are chosen so a strip holds about this many bytes, as readers expect.
 const STRIP_BYTES: usize = 64 * 1024;
 
-/// The TIFF file for `width` x `height` `pixels` (alpha is dropped), in memory.
-pub fn encode_tiff(width: u32, height: u32, pixels: Pixels, info: &TiffInfo) -> Result<Vec<u8>, ExportError> {
-    let (w, h) = (width.max(1) as usize, height.max(1) as usize);
+/// Write the TIFF file for `width` x `height` `pixels` (alpha is dropped) to `out`, row by
+/// row, without holding the file in memory.
+pub(crate) fn write_tiff_to(
+    out: &mut dyn Write,
+    width: u32,
+    height: u32,
+    pixels: Pixels,
+    info: &TiffInfo,
+) -> Result<(), ExportError> {
+    if width == 0 || height == 0 {
+        return Err(ExportError::PixelCount);
+    }
+    let (w, h) = (width as usize, height as usize);
     let (bits, len) = match pixels {
         Pixels::Rgba8(p) => (8u16, p.len()),
         Pixels::Rgba16(p) => (16, p.len()),
@@ -84,29 +95,36 @@ pub fn encode_tiff(width: u32, height: u32, pixels: Pixels, info: &TiffInfo) -> 
     let exif_bytes = ifd_bytes(&exif, exif_at);
     let data_at = (exif_at + exif_bytes.len() as u32).next_multiple_of(2);
 
-    let mut out = Vec::with_capacity(data_at as usize + data_len as usize);
-    out.extend_from_slice(TIFF_HEADER);
-    out.extend(ifd_bytes(&ifd0(data_at, exif_at), 8));
-    out.extend(exif_bytes);
-    out.resize(data_at as usize, 0);
-    match pixels {
-        Pixels::Rgba8(p) => {
-            for px in p.as_chunks::<4>().0 {
-                out.extend_from_slice(&px[..3]);
+    let mut head = Vec::with_capacity(data_at as usize);
+    head.extend_from_slice(TIFF_HEADER);
+    head.extend(ifd_bytes(&ifd0(data_at, exif_at), 8));
+    head.extend(exif_bytes);
+    head.resize(data_at as usize, 0);
+    out.write_all(&head)?;
+    let mut row = Vec::with_capacity(row_bytes);
+    for y in 0..h {
+        row.clear();
+        match pixels {
+            Pixels::Rgba8(p) => {
+                for px in p[y * w * 4..(y + 1) * w * 4].as_chunks::<4>().0 {
+                    row.extend_from_slice(&px[..3]);
+                }
             }
-        }
-        Pixels::Rgba16(p) => {
-            for px in p.as_chunks::<4>().0 {
-                for c in &px[..3] {
-                    out.extend_from_slice(&c.to_le_bytes());
+            Pixels::Rgba16(p) => {
+                for px in p[y * w * 4..(y + 1) * w * 4].as_chunks::<4>().0 {
+                    for c in &px[..3] {
+                        row.extend_from_slice(&c.to_le_bytes());
+                    }
                 }
             }
         }
+        out.write_all(&row)?;
     }
-    Ok(out)
+    Ok(())
 }
 
-/// Encode and write a TIFF file. Refuses RAW extensions; never leaves a half-written file.
+/// Write a TIFF file through a temporary file. Refuses RAW extensions; never leaves a
+/// half-written file.
 pub fn write_tiff(
     path: &Path,
     width: u32,
@@ -117,7 +135,18 @@ pub fn write_tiff(
     if is_raw_path(path) {
         return Err(ExportError::WouldOverwriteRaw(path.display().to_string()));
     }
-    let bytes = encode_tiff(width, height, pixels, info)?;
-    write_replacing(path, &bytes)?;
-    Ok(())
+    // A TIFF error other than IO (a wrong pixel count) stops the write and is returned as is.
+    let mut failure = None;
+    let written = write_replacing_with(path, |w| match write_tiff_to(w, width, height, pixels, info) {
+        Ok(()) => Ok(()),
+        Err(ExportError::Io(e)) => Err(e),
+        Err(e) => {
+            failure = Some(e);
+            Err(std::io::Error::other("the TIFF could not be encoded"))
+        }
+    });
+    match (failure, written) {
+        (Some(e), _) => Err(e),
+        (None, written) => Ok(written?),
+    }
 }

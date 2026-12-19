@@ -1,8 +1,11 @@
-//! Writing developed images to disk: the export size, JPEG encoding, and what is embedded
-//! beside the pixels (an ICC color profile and the photo's metadata).
+//! Writing developed images to disk: the export size, JPEG and TIFF encoding, and what is
+//! embedded beside the pixels (an ICC color profile and the photo's metadata).
 //!
+//! - `settings`: [`FileSettings`]: format, bit depth, quality, sizing, color space.
 //! - `size`: [`Resize`] and the export size.
-//! - `jpeg`: [`FileSettings`], quality levels, size limits and writing the file.
+//! - `jpeg`: quality levels, size limits and writing a JPEG.
+//! - `tiff`: writing a TIFF, 8 or 16 bits per channel.
+//! - `write`: writing a file through a temporary file, so a failure leaves no half file.
 //! - `icc`: the ICC profile of the output color space.
 //! - `exif`: the EXIF block (camera, lens, exposure, capture time, creator and copyright).
 
@@ -12,6 +15,7 @@ mod jpeg;
 mod settings;
 mod size;
 mod tiff;
+mod write;
 
 pub use crate::decode::is_raw_path;
 pub use crate::develop::OutputSpace;
@@ -23,7 +27,7 @@ pub use jpeg::{
 };
 pub use settings::{BitDepth, FileFormat, FileSettings};
 pub use size::{MEGAPIXELS_RANGE, PERCENTAGE_RANGE, Resize, export_size, output_size};
-pub use tiff::{Pixels, TiffInfo, encode_tiff, write_tiff};
+pub use tiff::{Pixels, TiffInfo, write_tiff};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {

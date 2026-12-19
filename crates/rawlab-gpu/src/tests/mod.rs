@@ -25,7 +25,7 @@ mod spots;
 mod view;
 use crate::device::Headless;
 use crate::pipelines::{MAX_PREVIEWS_IN_FLIGHT, Pipelines, create_output_texture};
-use crate::readback::{EXPORT_ATTEMPTS, readback_is_complete, retry_incomplete};
+use crate::readback::{EXPORT_ATTEMPTS, band_rows, readback_is_complete, retry_incomplete};
 
 struct Gpu {
     h: Headless,
@@ -1120,4 +1120,19 @@ fn preview_renders_never_queue_more_than_the_limit() {
         assert!(p.previews_in_flight() <= MAX_PREVIEWS_IN_FLIGHT);
     }
     assert_eq!(p.previews_in_flight(), MAX_PREVIEWS_IN_FLIGHT);
+}
+
+#[test]
+fn readback_bands_fit_the_buffer_limit() {
+    // 61 MP at 16 bits: 9504 px rows of 76032 bytes; a 64 MB band holds 882 rows.
+    let row = 9504 * 8;
+    let rows = band_rows(row, 6336, 64 << 20).unwrap();
+    assert_eq!(rows, 882);
+    assert!(row * rows as u64 <= 64 << 20);
+    assert_eq!(
+        band_rows(1024, 10, 1 << 30),
+        Some(10),
+        "a small image is one band"
+    );
+    assert_eq!(band_rows(1 << 20, 10, 1000), None, "not even one row fits");
 }
