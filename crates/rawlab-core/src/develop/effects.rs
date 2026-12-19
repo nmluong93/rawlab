@@ -7,10 +7,10 @@ use super::geometry::{self, Affine};
 use super::smoothstep;
 
 /// Grain size 0..100 maps to a noise cell of 1..4 output pixels.
-pub const GRAIN_CELL_MIN: f32 = 1.0;
-pub const GRAIN_CELL_RANGE: f32 = 3.0;
+const GRAIN_CELL_MIN: f32 = 1.0;
+const GRAIN_CELL_RANGE: f32 = 3.0;
 /// Grain amount 100 changes brightness by up to this many stops.
-pub const GRAIN_STOPS: f32 = 0.5;
+const GRAIN_STOPS: f32 = 0.5;
 /// Luma (linear sRGB) above which Highlights starts sparing bright areas from a dark vignette.
 const VIGNETTE_HIGHLIGHT_START: f32 = 0.5;
 const SRGB_LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];

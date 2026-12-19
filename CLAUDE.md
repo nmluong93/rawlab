@@ -259,7 +259,9 @@ Follow these in every change. A PR that breaks one says why in its description.
   one ends) or owns an `Engine` of its own. Never put a device, `Engine` or pipeline in a
   `OnceLock`/`static`: Mesa's software driver (lavapipe, used in Linux CI) compiles shaders on
   its own threads, and a process that exits while one is compiling crashes (SIGSEGV) after
-  the tests passed.
+  the tests passed. For the same reason a whole-app test waits for the app's background jobs
+  before it ends (`AppHarness` in `app/tests.rs`, `Jobs::wait_idle`), since a job may still
+  hold the GPU.
 
 ## Workflow
 
