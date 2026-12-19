@@ -13,6 +13,9 @@ use super::settings::LrSettings;
 use crate::decode::Orientation;
 use crate::recipe::Crop;
 
+/// The stored image's width / height when it is not known (most cameras are 3:2).
+pub(super) const DEFAULT_ASPECT: f32 = 1.5;
+
 /// The keys that make up a crop, read here rather than by the slider mapping.
 pub(super) const CROP_KEYS: [&str; 10] = [
     "HasCrop",
@@ -29,7 +32,7 @@ pub(super) const CROP_KEYS: [&str; 10] = [
 
 /// The crop in `lr`, for a photo whose file has `orientation` and whose stored image is
 /// `aspect` (width / height, before orientation) wide. `None` when the settings have no crop.
-pub(crate) fn crop_from_lightroom(lr: &LrSettings, orientation: Orientation, aspect: f32) -> Option<Crop> {
+pub(super) fn crop_from_lightroom(lr: &LrSettings, orientation: Orientation, aspect: f32) -> Option<Crop> {
     if lr.number("HasCrop") == Some(0.0) {
         return None;
     }
@@ -242,6 +245,40 @@ mod tests {
         let c = crop_from_lightroom(&s, Orientation::Normal, w / h).unwrap();
         assert!((c.top + c.bottom) / 2.0 < 0.5, "{c:?}");
         assert!(((c.right - c.left) - 0.2).abs() < 1e-4, "{c:?}");
+    }
+
+    #[test]
+    fn an_angled_crop_on_a_turned_photo_swaps_its_sides_and_keeps_its_turn() {
+        // A centred rectangle, 0.6 of the stored width by 0.3 of its height, turned 8 degrees,
+        // on a photo stored sideways (shown turned 90 degrees clockwise).
+        let (w, h) = (1.5f32, 1.0f32);
+        let half = [0.3 * w, 0.15 * h];
+        let a = 8f32.to_radians();
+        let tl = rotate([-half[0], -half[1]], a);
+        let br = rotate([half[0], half[1]], a);
+        let s = crop_settings(
+            0.5 + tl[0] / w,
+            0.5 + tl[1] / h,
+            0.5 + br[0] / w,
+            0.5 + br[1] / h,
+            8.0,
+        );
+        let c = crop_from_lightroom(&s, Orientation::Rotate90, w / h).unwrap();
+        // Upright, the photo is 1.0 wide by 1.5 tall: the rectangle's long side (0.9) runs
+        // down, so it spans 0.15 / 1.0 across and 0.9 / 1.5 down. Turning keeps its direction.
+        let want = Crop {
+            left: 0.5 - 0.15,
+            top: 0.5 - 0.3,
+            right: 0.5 + 0.15,
+            bottom: 0.5 + 0.3,
+            angle: -8.0,
+        };
+        assert!(close(c, want), "{c:?}");
+        let t = crop_from_lightroom(&s, Orientation::Transpose, w / h).unwrap();
+        assert!(
+            close(t, Crop { angle: 8.0, ..want }),
+            "a mirror turns the other way: {t:?}"
+        );
     }
 
     #[test]

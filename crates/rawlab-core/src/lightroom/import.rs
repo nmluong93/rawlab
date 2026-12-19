@@ -5,13 +5,17 @@
 //! Photos already in the rawlab catalog are left exactly as they are, so importing again never
 //! overwrites work done in rawlab. Originals are only read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::catalog::{LrCatalog, LrPhoto};
-use super::crop::crop_from_lightroom;
+use rayon::prelude::*;
+
+use super::crop::{DEFAULT_ASPECT, crop_from_lightroom};
 use super::mapping::map_settings;
-use crate::catalog::{Catalog, ColorLabel, Flag, import_files_while};
+use crate::catalog::{
+    Catalog, CatalogError, ColorLabel, Flag, PhotoShape, ReadPhoto, in_import_pool, read_photo_shaped,
+};
 use crate::decode::RawDecoder;
 use crate::recipe::EditRecipe;
 
@@ -40,8 +44,12 @@ pub struct CatalogImport {
     pub stopped: bool,
 }
 
+/// New photos read at once: read in parallel, then written one by one.
+const CHUNK: usize = 32;
+
 /// Import the Lightroom catalog `lr`, read from a file in `catalog_dir`, into `catalog`.
-/// Nothing more is written once `keep_going` turns false.
+/// Nothing more is written once `keep_going` turns false. Each photo is added together with
+/// its marks and edits before the next one, so a stopped import leaves no photo half done.
 pub fn import_catalog(
     catalog: &mut Catalog,
     lr: &LrCatalog,
@@ -54,7 +62,8 @@ pub fn import_catalog(
         ..Default::default()
     };
     // Each original once, with the photo that holds its edits (not a virtual copy).
-    let mut found: Vec<(PathBuf, &LrPhoto)> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut new: Vec<(PathBuf, &LrPhoto)> = Vec::new();
     for photo in &lr.photos {
         if photo.virtual_copy {
             report.virtual_copies += 1;
@@ -69,80 +78,82 @@ pub fn import_catalog(
             continue;
         }
         let path = path.canonicalize().unwrap_or(path);
-        if !found.iter().any(|(p, _)| *p == path) {
-            found.push((path, photo));
+        if !seen.insert(path.clone()) {
+            continue;
         }
-    }
-
-    let mut new = Vec::new();
-    for (path, photo) in found {
         match catalog.find(&path) {
             Ok(Some(_)) => report.already += 1,
             Ok(None) => new.push((path, photo)),
             Err(e) => report.failed.push((path, e.to_string())),
         }
     }
-    let files: Vec<PathBuf> = new.iter().map(|(p, _)| p.clone()).collect();
-    let imported = import_files_while(catalog, &files, decoder, &keep_going);
-    report.failed.extend(imported.failed);
 
-    for (path, photo) in new {
+    for chunk in new.chunks(CHUNK) {
         if !keep_going() {
             report.stopped = true;
             break;
         }
-        let Ok(Some(id)) = catalog.find(&path) else {
-            continue; // Failed above, already reported.
-        };
-        report.added += 1;
-        let marks = (|| {
-            if photo.rating > 0 {
-                catalog.set_rating(&[id], photo.rating)?;
+        let read: Vec<_> = in_import_pool(|| {
+            chunk
+                .par_iter()
+                .map(|(path, _)| read_photo_shaped(path, decoder))
+                .collect()
+        });
+        for ((path, photo), read) in chunk.iter().zip(read) {
+            if !keep_going() {
+                report.stopped = true;
+                return report;
             }
-            if photo.flag != Flag::Unflagged {
-                catalog.set_flag(&[id], photo.flag)?;
-            }
-            if photo.label != ColorLabel::None {
-                catalog.set_label(&[id], photo.label)?;
-            }
-            Ok::<_, crate::catalog::CatalogError>(())
-        })();
-        if let Err(e) = marks {
-            report.failed.push((path.clone(), e.to_string()));
-        }
-        let Some(settings) = &photo.settings else {
-            continue;
-        };
-        let mapped = map_settings(settings, &EditRecipe::default());
-        let mut recipe = mapped.recipe;
-        if settings.number("HasCrop") == Some(1.0) {
-            // The crop is stored on the sensor's pixels; the summary tells their orientation
-            // and shape.
-            match decoder.read_summary(&path) {
-                Ok(summary) => {
-                    let aspect = summary
-                        .preview
-                        .as_ref()
-                        .filter(|p| p.height > 0)
-                        .map_or(1.5, |p| p.width as f32 / p.height as f32);
-                    if let Some(crop) = crop_from_lightroom(settings, summary.orientation, aspect) {
-                        recipe.crop = crop;
-                    }
-                }
-                Err(_) => *report.unmapped.entry("Crop".into()).or_default() += 1,
-            }
-        }
-        for key in mapped.unmapped {
-            *report.unmapped.entry(key).or_default() += 1;
-        }
-        if recipe != EditRecipe::default() {
-            match catalog.save_recipe(id, &recipe) {
-                Ok(()) => report.edited += 1,
-                Err(e) => report.failed.push((path, e.to_string())),
+            match read.and_then(|r| add_photo(catalog, photo, r, &mut report).map_err(|e| e.to_string())) {
+                Ok(()) => {}
+                Err(e) => report.failed.push((path.clone(), e)),
             }
         }
     }
     report
+}
+
+/// Add one read photo with its marks and edits.
+fn add_photo(
+    catalog: &mut Catalog,
+    photo: &LrPhoto,
+    ((new, thumb), shape): (ReadPhoto, PhotoShape),
+    report: &mut CatalogImport,
+) -> Result<(), CatalogError> {
+    let (id, added) = catalog.add(&new, thumb.as_deref())?;
+    if !added {
+        report.already += 1;
+        return Ok(());
+    }
+    report.added += 1;
+    if photo.rating > 0 {
+        catalog.set_rating(&[id], photo.rating)?;
+    }
+    if photo.flag != Flag::Unflagged {
+        catalog.set_flag(&[id], photo.flag)?;
+    }
+    if photo.label != ColorLabel::None {
+        catalog.set_label(&[id], photo.label)?;
+    }
+    let Some(settings) = &photo.settings else {
+        return Ok(());
+    };
+    let mapped = map_settings(settings, &EditRecipe::default());
+    let mut recipe = mapped.recipe;
+    // The crop is stored on the sensor's pixels; the shape says how they lie. Without a
+    // preview the shape is taken as 3:2, which matters only for a turned crop.
+    let aspect = shape.aspect.unwrap_or(DEFAULT_ASPECT);
+    if let Some(crop) = crop_from_lightroom(settings, shape.orientation, aspect) {
+        recipe.crop = crop;
+    }
+    for key in mapped.unmapped {
+        *report.unmapped.entry(key).or_default() += 1;
+    }
+    if recipe != EditRecipe::default() {
+        catalog.save_recipe(id, &recipe)?;
+        report.edited += 1;
+    }
+    Ok(())
 }
 
 /// Whether `decoder` opens files like `path` (by extension).
@@ -292,23 +303,50 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_written_once_told_to_stop() {
+    fn a_stopped_import_leaves_no_photo_half_done_and_the_next_one_finishes() {
         let dir = temp("stop");
-        std::fs::write(dir.join("A.ARW"), b"raw").unwrap();
+        for f in ["A.ARW", "B.ARW", "C.ARW"] {
+            std::fs::write(dir.join(f), b"raw").unwrap();
+        }
         let root = format!("{}/", dir.display());
         let lrcat = dir.join("c.lrcat");
+        let edit = Some("s = { Exposure2012 = 1 }");
         crate::synthetic::lightroom_catalog(
             &lrcat,
             &root,
             None,
-            &[("", "A", "ARW", 4.0, 0.0, "", None, None, 0)],
+            &[
+                ("", "A", "ARW", 4.0, 0.0, "", None, edit, 1),
+                ("", "B", "ARW", 2.0, 0.0, "", None, edit, 1),
+                ("", "C", "ARW", 1.0, 0.0, "", None, edit, 1),
+            ],
         )
         .unwrap();
         let lr = read_catalog(&lrcat, &dir.join("scratch")).unwrap();
         let mut catalog = Catalog::open_in_memory().unwrap();
-        let r = import_catalog(&mut catalog, &lr, &dir, &FakeDecoder, || false);
-        assert_eq!(r.added, 0);
+        // Allowed to go on for the chunk and the first photo only.
+        let calls = std::cell::Cell::new(0);
+        let keep_going = || {
+            calls.set(calls.get() + 1);
+            calls.get() <= 2
+        };
+        let r = import_catalog(&mut catalog, &lr, &dir, &FakeDecoder, keep_going);
         assert!(r.stopped);
+        assert_eq!((r.added, r.edited), (1, 1));
+        let photos = catalog.photos().unwrap();
+        assert_eq!(photos.len(), 1);
+        assert_eq!(photos[0].rating, 4, "the photo added has its marks");
+        assert_eq!(
+            catalog.recipe(photos[0].id).unwrap().exposure,
+            1.0,
+            "and its edits"
+        );
+
+        let r = import_catalog(&mut catalog, &lr, &dir, &FakeDecoder, || true);
+        assert_eq!((r.added, r.already, r.edited, r.stopped), (2, 1, 2, false));
+        for p in catalog.photos().unwrap() {
+            assert_eq!(catalog.recipe(p.id).unwrap().exposure, 1.0, "{:?}", p.path);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

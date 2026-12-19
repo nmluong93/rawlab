@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use crate::decode::{PhotoSummary, RawDecoder};
+use crate::decode::{Orientation, PhotoSummary, RawDecoder};
 use crate::export::PixelLayout;
 
 use super::thumbnail::{THUMBNAIL_SIDE, encode_thumbnail, preview_thumbnail};
@@ -136,7 +136,7 @@ pub fn import_files_while(
 
 /// Run `work` on the import thread pool: a few files at a time, since each read holds the
 /// whole RAW and its decoded preview in memory.
-pub(super) fn in_import_pool<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+pub(crate) fn in_import_pool<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     match rayon::ThreadPoolBuilder::new()
         .num_threads(IMPORT_THREADS)
         .build()
@@ -154,22 +154,49 @@ enum Found {
 }
 
 /// Catalog facts and an encoded thumbnail (JPEG) for one file.
-pub(super) type ReadPhoto = (NewPhoto, Option<Vec<u8>>);
+pub(crate) type ReadPhoto = (NewPhoto, Option<Vec<u8>>);
+
+/// How a photo's stored image lies: its orientation and its width / height before turning
+/// (from the embedded preview; `None` without one).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PhotoShape {
+    pub orientation: Orientation,
+    pub aspect: Option<f32>,
+}
 
 pub(super) fn read_photo(file: &Path, decoder: &dyn RawDecoder) -> Result<ReadPhoto, String> {
+    read_photo_shaped(file, decoder).map(|(photo, _)| photo)
+}
+
+/// [`read_photo`], and the photo's [`PhotoShape`] from the same read.
+pub(crate) fn read_photo_shaped(
+    file: &Path,
+    decoder: &dyn RawDecoder,
+) -> Result<(ReadPhoto, PhotoShape), String> {
     let file_size = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
     let mut summary = decoder.read_summary(file).map_err(|e| e.to_string())?;
+    let shape = PhotoShape {
+        orientation: summary.orientation,
+        aspect: summary
+            .preview
+            .as_ref()
+            .filter(|p| p.width > 0 && p.height > 0)
+            .map(|p| p.width as f32 / p.height as f32),
+    };
     let thumb = summary_thumbnail(&mut summary);
     let camera = Some(summary.camera_name()).filter(|c| !c.is_empty());
     Ok((
-        NewPhoto {
-            path: file.to_path_buf(),
-            file_size,
-            camera,
-            lens: summary.lens,
-            captured: summary.captured,
-        },
-        thumb,
+        (
+            NewPhoto {
+                path: file.to_path_buf(),
+                file_size,
+                camera,
+                lens: summary.lens,
+                captured: summary.captured,
+            },
+            thumb,
+        ),
+        shape,
     ))
 }
 

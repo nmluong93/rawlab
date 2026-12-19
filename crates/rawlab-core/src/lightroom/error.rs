@@ -19,4 +19,6 @@ pub enum LightroomError {
     Empty,
     #[error("not a Lightroom catalog (expected a .lrcat file)")]
     NotCatalog,
+    #[error("Lightroom has this catalog open; quit Lightroom and import again")]
+    InUse,
 }

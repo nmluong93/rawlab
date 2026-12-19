@@ -35,7 +35,8 @@ impl LrPhoto {
     /// Where the original is now: the recorded path, else the path relative to the catalog
     /// folder `catalog_dir`. `None` when neither exists.
     pub fn locate(&self, catalog_dir: &Path) -> Option<PathBuf> {
-        if self.path.is_file() {
+        // A relative path would resolve against the working directory (`/` from Finder).
+        if self.path.is_absolute() && self.path.is_file() {
             return Some(self.path.clone());
         }
         let moved = catalog_dir.join(self.relative.as_ref()?);
@@ -60,6 +61,11 @@ pub fn read_catalog(lrcat: &Path, scratch: &Path) -> Result<LrCatalog, Lightroom
         .is_some_and(|e| e.eq_ignore_ascii_case("lrcat"));
     if !is_lrcat {
         return Err(LightroomError::NotCatalog);
+    }
+    // Lightroom keeps this file while the catalog is open and may be writing to it; a copy
+    // taken then can be inconsistent.
+    if PathBuf::from(format!("{}.lock", lrcat.display())).exists() {
+        return Err(LightroomError::InUse);
     }
     std::fs::create_dir_all(scratch)?;
     let copy = scratch.join(format!(
@@ -316,6 +322,13 @@ mod tests {
         std::fs::create_dir_all(dir.join("gone")).unwrap();
         std::fs::write(dir.join("gone/DSC01.ARW"), b"raw").unwrap();
         assert_eq!(photo.locate(&dir), Some(dir.join("gone/DSC01.ARW")));
+        // A relative recorded path is never resolved against the working directory.
+        let relative = LrPhoto {
+            path: PathBuf::from("Cargo.toml"),
+            relative: None,
+            ..photo
+        };
+        assert_eq!(relative.locate(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -325,6 +338,13 @@ mod tests {
         assert!(matches!(
             read_catalog(&dir.join("x.db"), &dir),
             Err(LightroomError::NotCatalog)
+        ));
+        let open = dir.join("open.lrcat");
+        std::fs::write(&open, b"x").unwrap();
+        std::fs::write(dir.join("open.lrcat.lock"), b"").unwrap();
+        assert!(matches!(
+            read_catalog(&open, &dir.join("s")),
+            Err(LightroomError::InUse)
         ));
         let not_sqlite = dir.join("broken.lrcat");
         std::fs::write(&not_sqlite, b"not a database").unwrap();
