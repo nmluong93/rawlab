@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use super::error::LightroomError;
 use super::lua::{self, Lua};
 use super::mapping::map_settings;
 use super::settings::LrSettings;
@@ -16,24 +17,6 @@ pub const PRESET_EXTENSIONS: [&str; 2] = ["xmp", "lrtemplate"];
 
 /// Largest preset file read; real ones are a few kilobytes.
 const MAX_PRESET_BYTES: u64 = 4 * 1024 * 1024;
-
-#[derive(Debug, thiserror::Error)]
-pub enum LightroomError {
-    #[error("could not read the file: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("not a Lightroom preset file (expected .xmp or .lrtemplate)")]
-    UnknownKind,
-    #[error("the file is too large to be a preset")]
-    TooLarge,
-    #[error("the file could not be read as a preset: {0}")]
-    Malformed(String),
-    #[error("this is a Lightroom profile, not a Develop preset")]
-    Profile,
-    #[error("this preset is not a Develop preset")]
-    NotDevelop,
-    #[error("the preset has no Develop settings")]
-    Empty,
-}
 
 /// A preset read from a Lightroom file, and the settings in it rawlab cannot use.
 #[derive(Debug, Clone, PartialEq)]
@@ -89,7 +72,12 @@ pub fn read_preset_text(
     if settings.is_empty() {
         return Err(LightroomError::Empty);
     }
-    let mapped = map_settings(&settings, &EditRecipe::default());
+    let mut mapped = map_settings(&settings, &EditRecipe::default());
+    // A crop depends on each photo's shape, so presets do not carry one.
+    if settings.number("HasCrop") == Some(1.0) {
+        mapped.unmapped.push("Crop".into());
+        mapped.unmapped.sort();
+    }
     let name = name
         .map(|n| display_name(&n))
         .filter(|n| !n.is_empty())
@@ -185,6 +173,15 @@ mod tests {
             (30.0, -10.0)
         );
         assert_eq!(p.preset.groups, [SettingGroup::Presence]);
+    }
+
+    #[test]
+    fn a_crop_in_a_preset_is_reported_not_applied() {
+        let src = r#"<rdf:RDF><rdf:Description crs:HasCrop="True" crs:CropLeft="0.1"
+            crs:CropTop="0" crs:CropRight="1" crs:CropBottom="1" crs:Exposure2012="1"/></rdf:RDF>"#;
+        let p = read_preset_text(src, "xmp", "x").unwrap();
+        assert_eq!(p.unmapped, ["Crop"]);
+        assert!(p.preset.settings.crop.is_identity());
     }
 
     #[test]

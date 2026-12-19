@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use super::crop::CROP_KEYS;
 use super::settings::{LrSettings, LrValue};
 use crate::recipe::{CurvePoint, EditRecipe, HSL_BANDS, Profile, SettingGroup, WhiteBalance};
 
@@ -240,7 +241,8 @@ pub(crate) struct Mapped {
 pub(crate) fn map_settings(lr: &LrSettings, onto: &EditRecipe) -> Mapped {
     let mut r = onto.clone();
     let mut groups = HashSet::new();
-    let mut used: BTreeSet<String> = METADATA.iter().map(|k| k.to_string()).collect();
+    // The crop needs the photo's orientation and shape, so it is read by `crop`, not here.
+    let mut used: BTreeSet<String> = METADATA.iter().chain(&CROP_KEYS).map(|k| k.to_string()).collect();
 
     for &(key, group, set) in NUMBERS {
         if let Some(v) = lr.number(key) {

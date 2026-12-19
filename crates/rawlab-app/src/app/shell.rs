@@ -224,6 +224,7 @@ impl RawlabApp {
                     self.importing = None;
                     self.import_finished(open_first, result, ctx);
                 }
+                Job::LightroomImported(result) => self.lightroom_catalog_imported(result),
                 Job::Thumbnails(thumbs) => self.thumbnails_loaded(thumbs, ctx),
                 Job::ThumbnailRendered(id, result) => self.thumbnail_rendered(id, result),
                 Job::CompareRendered(load, result) => self.compare_rendered(load, result, ctx),

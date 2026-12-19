@@ -814,3 +814,37 @@ fn imported_lightroom_presets_are_saved_and_apply_only_their_sliders() {
     let r = app.photo.as_ref().unwrap().state.recipe();
     assert_eq!((r.exposure, r.contrast), (1.0, 30.0));
 }
+
+#[test]
+fn a_lightroom_catalog_imports_in_the_background_and_reports_what_it_skipped() {
+    let catalog = TempCatalog::new("import-lrcat");
+    let Some(mut h) = app(&catalog) else { return };
+    h.get_by_label("Import Lightroom catalog...");
+    let dir = catalog.0.join("lightroom");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("scan.JPG"), b"jpeg").unwrap();
+    let lrcat = dir.join("Lightroom Catalog.lrcat");
+    let root = format!("{}/", dir.display());
+    rawlab_core::synthetic::lightroom_catalog(
+        &lrcat,
+        &root,
+        None,
+        &[
+            ("", "scan", "JPG", 0.0, 0.0, "", None, None, 0),
+            ("", "gone", "ARW", 3.0, 0.0, "", None, None, 0),
+        ],
+    )
+    .unwrap();
+    let before = std::fs::read(&lrcat).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().import_lightroom_catalog(lrcat.clone(), &ctx);
+    assert!(h.state().importing.is_some());
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(60)));
+    h.run();
+    let status = h.state().status.clone();
+    assert!(h.state().importing.is_none(), "{status}");
+    assert!(status.starts_with("No photos were added"), "{status}");
+    assert!(status.contains("1 file that is not RAW"), "{status}");
+    assert!(status.contains("1 original was not found"), "{status}");
+    assert_eq!(std::fs::read(&lrcat).unwrap(), before, "the catalog is only read");
+}

@@ -49,6 +49,8 @@ pub enum Job {
         open_first: bool,
         result: Result<ImportReport, String>,
     },
+    /// A Lightroom catalog import finished.
+    LightroomImported(Result<rawlab_core::lightroom::CatalogImport, String>),
     /// Decoded grid thumbnails; `None` for one that could not be read.
     Thumbnails(Vec<(ThumbLoad, Option<Thumbnail>)>),
     /// A thumbnail rendered from the developed photo, as JPEG bytes for the catalog.

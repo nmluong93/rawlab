@@ -119,7 +119,7 @@ impl Catalog {
     }
 
     fn update_each(&mut self, ids: &[PhotoId], sql: &str, value: i64) -> Result<(), CatalogError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         {
             let mut stmt = tx.prepare(sql)?;
             for id in ids {

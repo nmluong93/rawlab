@@ -259,7 +259,7 @@ impl Catalog {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.clone());
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let added = tx.execute(
             "INSERT INTO photos (path, file_name, file_size, camera, lens, captured_at, imported_at,
                  source_name)
