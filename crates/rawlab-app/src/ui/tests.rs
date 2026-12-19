@@ -1149,3 +1149,39 @@ fn the_info_panel_says_which_version_a_photo_is() {
     h.run();
     h.get_by_label("Virtual copy: Copy 2");
 }
+
+#[test]
+fn the_grid_menu_makes_a_virtual_copy() {
+    use crate::state::{LibraryState, ThumbCache};
+
+    use super::LibraryAction;
+    struct Grid {
+        library: LibraryState,
+        thumbs: ThumbCache<egui::TextureHandle>,
+        action: Option<LibraryAction>,
+    }
+    let mut library = LibraryState::default();
+    library.set_photos(vec![library_photo()], |_| true);
+    let mut h = Harness::builder().with_size([600.0, 500.0]).build_ui_state(
+        |ui, s: &mut Grid| {
+            let out = super::library_grid(ui, &s.library, &mut s.thumbs, true);
+            if out.action.is_some() {
+                s.action = out.action;
+            }
+        },
+        Grid {
+            library,
+            thumbs: ThumbCache::new(4),
+            action: None,
+        },
+    );
+    h.run();
+    h.get_by_label("DSC00001.ARW").click_secondary();
+    h.run();
+    h.get_by_label("Create virtual copy (Cmd+')").click();
+    h.run();
+    assert_eq!(
+        h.state().action,
+        Some(LibraryAction::VirtualCopy(rawlab_core::PhotoId(1)))
+    );
+}

@@ -100,7 +100,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // original's path instead), so `path` stays unique for originals.
     "ALTER TABLE photos ADD COLUMN copy_of INTEGER REFERENCES photos (id) ON DELETE CASCADE;
     ALTER TABLE photos ADD COLUMN copy_name TEXT;
-    CREATE INDEX photos_copy_of ON photos (copy_of);",
+    CREATE UNIQUE INDEX photos_copy_of ON photos (copy_of, copy_name);",
 ];
 
 /// The schema version this build writes.

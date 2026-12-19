@@ -114,6 +114,8 @@ fn cell(
     want: &mut Vec<PhotoId>,
 ) -> Option<LibraryAction> {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(GRID_CELL.0, GRID_CELL.1), egui::Sense::click());
+    // Screen readers (and UI tests) find a cell by its photo's name.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, photo.display_name()));
     let visuals = ui.visuals();
     let painter = ui.painter_at(rect);
     let frame = rect.shrink(4.0);
@@ -273,12 +275,17 @@ fn cell(
 
 /// Ask before removing a photo from the catalog. `Some(true)`: remove, `Some(false)`: cancel,
 /// `None`: still asking.
-pub fn confirm_remove(ctx: &egui::Context, file_name: &str) -> Option<bool> {
+pub fn confirm_remove(ctx: &egui::Context, file_name: &str, copies: usize) -> Option<bool> {
     let mut answer = None;
     let modal = egui::Modal::new(egui::Id::unique("confirm-remove")).show(ctx, |ui| {
         ui.heading("Remove from catalog?");
+        let what = match copies {
+            0 => format!("{file_name} and its edits are"),
+            1 => format!("{file_name}, its edits and its virtual copy are"),
+            n => format!("{file_name}, its edits and its {n} virtual copies are"),
+        };
         ui.label(format!(
-            "{file_name} and its edits are removed from the catalog. The original file stays on disk."
+            "{what} removed from the catalog. The original file stays on disk."
         ));
         ui.horizontal(|ui| {
             if ui.button("Remove").clicked() {
