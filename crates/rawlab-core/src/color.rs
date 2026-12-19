@@ -35,6 +35,16 @@ pub const BRADFORD_D65_TO_D50: Mat3 = [
 /// Luminance weights of Rec.2020 primaries.
 pub const REC2020_LUMA: [f32; 3] = [0.262_700_2, 0.677_998_1, 0.059_301_7];
 
+/// Linear RGB to CIE XYZ for a space given by the (x, y) chromaticities of its red, green and
+/// blue primaries and its white point (white maps to Y = 1).
+pub fn rgb_to_xyz(primaries: [[f32; 2]; 3], white: [f32; 2]) -> Mat3 {
+    let xyz = |[x, y]: [f32; 2]| [x / y, 1.0, (1.0 - x - y) / y];
+    let p = primaries.map(xyz);
+    let cols: Mat3 = std::array::from_fn(|r| std::array::from_fn(|c| p[c][r]));
+    let s = mul_vec(&invert3(&cols).expect("primaries span the plane"), xyz(white));
+    std::array::from_fn(|r| std::array::from_fn(|c| cols[r][c] * s[c]))
+}
+
 pub fn mul(a: &Mat3, b: &Mat3) -> Mat3 {
     let mut out = [[0.0; 3]; 3];
     for i in 0..3 {
@@ -250,6 +260,16 @@ pub fn oklab_to_srgb(lab: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgb_to_xyz_from_primaries_matches_srgb() {
+        let m = rgb_to_xyz([[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]], [0.3127, 0.3290]);
+        for r in 0..3 {
+            for c in 0..3 {
+                assert!((m[r][c] - SRGB_TO_XYZ[r][c]).abs() < 1e-3, "{m:?}");
+            }
+        }
+    }
 
     fn close(a: f32, b: f32, tol: f32) -> bool {
         (a - b).abs() <= tol

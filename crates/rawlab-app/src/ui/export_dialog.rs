@@ -1,7 +1,7 @@
 //! The Export JPEG window, laid out like Lightroom's export dialog: presets, location, file
 //! naming, file settings, image sizing and metadata.
 
-use rawlab_core::export::{MEGAPIXELS_RANGE, MetadataInclude, PERCENTAGE_RANGE, Resize};
+use rawlab_core::export::{MEGAPIXELS_RANGE, MetadataInclude, OutputSpace, PERCENTAGE_RANGE, Resize};
 use rawlab_core::naming::{TEMPLATES, TOKENS};
 use rawlab_core::presets::{ExportFolder, ExportOptions, ExportPreset};
 
@@ -156,6 +156,18 @@ pub fn export_dialog(
                     .labelled_by(label.id);
             });
             ui.horizontal(|ui| {
+                let label = ui.label("Color Space:");
+                egui::ComboBox::from_id_salt("color space")
+                    .selected_text(s.color_space.label())
+                    .show_ui(ui, |ui| {
+                        for space in OutputSpace::ALL {
+                            ui.selectable_value(&mut s.color_space, space, space.label());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
+            ui.horizontal(|ui| {
                 let mut limit = s.limit_kb.is_some();
                 let label = ui.checkbox(&mut limit, "Limit File Size To:");
                 let mut kb = s.limit_kb.unwrap_or(100);
@@ -289,7 +301,7 @@ fn metadata_section(ui: &mut egui::Ui, m: &mut rawlab_core::export::MetadataOpti
         ui.end_row();
     });
     ui.label(
-        egui::RichText::new("Location data is never written. Files carry an sRGB color profile.")
+        egui::RichText::new("Location data is never written. Files carry their color space's profile.")
             .small()
             .weak(),
     );

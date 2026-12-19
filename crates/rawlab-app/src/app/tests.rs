@@ -1003,7 +1003,7 @@ fn a_copy_made_in_develop_takes_unsaved_edits_and_goes_with_its_original() {
 }
 
 #[test]
-fn an_exported_jpeg_carries_the_srgb_profile_and_typed_copyright() {
+fn an_exported_jpeg_carries_its_color_space_profile_and_typed_copyright() {
     use rawlab_core::presets::ExportFolder;
 
     let catalog = TempCatalog::new("export-metadata");
@@ -1016,6 +1016,8 @@ fn an_exported_jpeg_carries_the_srgb_profile_and_typed_copyright() {
     std::fs::create_dir_all(&out).unwrap();
     h.state_mut().export_options.folder = ExportFolder::Folder(out.clone());
     h.state_mut().export_options.metadata.copyright = "© 2026 Test".into();
+    let p3 = rawlab_core::export::OutputSpace::DisplayP3;
+    h.state_mut().export_options.settings.color_space = p3;
     let ctx = h.ctx.clone();
     assert!(h.state_mut().start_export(&ctx));
     assert!(h.state().jobs.wait_idle(Duration::from_secs(60)));
@@ -1025,7 +1027,10 @@ fn an_exported_jpeg_carries_the_srgb_profile_and_typed_copyright() {
     let has = |part: &[u8]| bytes.windows(part.len()).any(|w| w == part);
     // The profile fits in one APP2 segment, so it appears whole.
     assert!(has(b"ICC_PROFILE\0\x01\x01"));
-    assert!(has(rawlab_core::export::srgb_profile()), "sRGB profile embedded");
+    assert!(
+        has(rawlab_core::export::icc_profile(p3)),
+        "Display P3 profile embedded"
+    );
     assert!(has(b"Exif\0\0II*\0"), "an EXIF block");
     assert!(has("© 2026 Test".as_bytes()), "copyright written");
     assert!(has(b"rawlab\0"), "software written");

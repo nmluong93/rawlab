@@ -56,7 +56,9 @@ crates/
                   tone, color_adjust, color_grade (Color Grading wheels in Oklab, and the
                   Calibration shadows tint), calibration (primaries, folded into the color
                   matrix), effects (post-crop vignetting and grain, after the clamp),
-                  geometry (crop, straighten, zoom window), view (preview overlays),
+                  output (export color space: sRGB, Display P3, Adobe RGB; matrix from
+                  sRGB and transfer curve), geometry (crop, straighten, zoom window), view
+                  (preview overlays),
                   white_balance (presets, eyedropper), pixel (one pixel + CPU render),
                   tests; src/local.rs builds their guide images
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
@@ -128,7 +130,9 @@ crates/
      tone, curves, HSL, color grading, masks) are fused into one shader; Color Grading runs
      last, in Oklab after the color mixer (`shaders/color_grade.wgsl`), then Effects
      (post-crop vignetting and grain, placed in cropped-picture coordinates, after the clamp;
-     `shaders/effects.wgsl`). The camera profile's
+     `shaders/effects.wgsl`). An export in a wide color space (Display P3, Adobe RGB) runs
+     Effects before the output matrix and clamps after it, so colors outside sRGB survive;
+     previews are always sRGB (`develop/output.rs`). The camera profile's
      lookup table runs before exposure and its base curve after the Tone sliders
      (`shaders/profile.wgsl`, table in a storage buffer). A DCP profile can add a look table
      after exposure and replace the camera matrix with its forward matrix; its two

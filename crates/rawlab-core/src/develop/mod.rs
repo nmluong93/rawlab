@@ -13,6 +13,7 @@
 //! lookup table before exposure, base curve after `tone`), `tone`, `color_adjust`,
 //! `color_grade` (Color Grading wheels and the shadows tint), `calibration` (the primaries,
 //! folded into the color matrix), `effects` (post-crop vignetting and grain, after the clamp),
+//! `output` (the export's color space: matrix from sRGB and transfer curve),
 //! `geometry` (crop, straighten and the zoomed window), `view` (preview-only options: window,
 //! clipping overlay), `white_balance` (presets and the eyedropper), and `pixel` (the chain for
 //! one pixel and the full CPU render).
@@ -29,6 +30,7 @@ mod lens;
 mod local_adjust;
 mod local_tone;
 mod masks;
+mod output;
 mod params;
 mod pixel;
 mod profile;
@@ -51,8 +53,9 @@ pub use local_adjust::apply_local;
 pub use local_tone::apply_local_tone;
 pub(crate) use local_tone::tone_for_histogram;
 pub use masks::{MASK_ROWS, MaskParams, MaskSum, apply_masks, mask_weight, range_weight};
+pub use output::{ADOBE_RGB_GAMMA, OutputParams, OutputSpace};
 pub use params::{DevelopParams, as_shot_temp_tint};
-pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_view};
+pub use pixel::{Rgb8Image, develop_pixel, develop_pixel_local, render_cpu, render_cpu_in, render_cpu_view};
 pub(crate) use pixel::{luma, working_rgb};
 pub use profile::{
     BaseCurve, PROFILE_MAX_ENTRIES, ProfileParams, ProfileTable, apply_base_curve, apply_profile_look,

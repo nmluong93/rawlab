@@ -18,6 +18,7 @@ mod effects;
 mod grading;
 mod local_tone;
 mod masks;
+mod output;
 mod profile;
 mod sample;
 mod spots;

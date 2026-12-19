@@ -4,19 +4,33 @@
 
 use std::sync::OnceLock;
 
-use crate::color::{BRADFORD_D65_TO_D50, Mat3, SRGB_TO_XYZ, mul};
+use crate::color::{BRADFORD_D65_TO_D50, Mat3, mul};
+use crate::develop::OutputSpace;
 
 /// The transfer curve from encoded values to linear light.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Trc {
     /// The sRGB curve (linear toe, then a 2.4 power).
     Srgb,
+    /// A pure power.
+    Gamma(f32),
 }
 
-/// The ICC profile for sRGB output, built once.
+/// The ICC profile of an output color space, built once per space.
+pub fn icc_profile(space: OutputSpace) -> &'static [u8] {
+    static PROFILES: [OnceLock<Vec<u8>>; 3] = [const { OnceLock::new() }; 3];
+    let (i, name) = match space {
+        OutputSpace::Srgb => (0, "sRGB IEC61966-2.1 (rawlab)"),
+        OutputSpace::DisplayP3 => (1, "Display P3 (rawlab)"),
+        OutputSpace::AdobeRgb => (2, "Adobe RGB (1998) compatible (rawlab)"),
+    };
+    let trc = space.gamma().map_or(Trc::Srgb, Trc::Gamma);
+    PROFILES[i].get_or_init(|| build_profile(name, &space.to_xyz(), trc))
+}
+
+/// The ICC profile for sRGB output.
 pub fn srgb_profile() -> &'static [u8] {
-    static PROFILE: OnceLock<Vec<u8>> = OnceLock::new();
-    PROFILE.get_or_init(|| build_profile("sRGB IEC61966-2.1 (rawlab)", &SRGB_TO_XYZ, Trc::Srgb))
+    icc_profile(OutputSpace::Srgb)
 }
 
 /// The CIE D50 white of the ICC profile connection space.
@@ -132,16 +146,22 @@ fn desc_tag(text: &str) -> Vec<u8> {
     t
 }
 
-/// `curveType`: the transfer curve sampled at evenly spaced encoded values.
+/// `curveType`: a pure power as one u8Fixed8Number, or the sRGB curve sampled at evenly
+/// spaced encoded values.
 fn curve_tag(trc: Trc) -> Vec<u8> {
     let mut t = b"curv\0\0\0\0".to_vec();
-    t.extend_from_slice(&(CURVE_POINTS as u32).to_be_bytes());
-    for i in 0..CURVE_POINTS {
-        let x = i as f32 / (CURVE_POINTS - 1) as f32;
-        let y = match trc {
-            Trc::Srgb => crate::color::srgb_decode(x),
-        };
-        t.extend_from_slice(&((y.clamp(0.0, 1.0) * 65535.0).round() as u16).to_be_bytes());
+    match trc {
+        Trc::Gamma(g) => {
+            t.extend_from_slice(&1u32.to_be_bytes());
+            t.extend_from_slice(&((g * 256.0).round() as u16).to_be_bytes());
+        }
+        Trc::Srgb => {
+            t.extend_from_slice(&(CURVE_POINTS as u32).to_be_bytes());
+            for i in 0..CURVE_POINTS {
+                let y = crate::color::srgb_decode(i as f32 / (CURVE_POINTS - 1) as f32);
+                t.extend_from_slice(&((y.clamp(0.0, 1.0) * 65535.0).round() as u16).to_be_bytes());
+            }
+        }
     }
     t
 }

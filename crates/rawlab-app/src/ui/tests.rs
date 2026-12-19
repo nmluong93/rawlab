@@ -390,7 +390,7 @@ fn export_quality_and_resize_edit_the_settings() {
 }
 
 #[test]
-fn export_metadata_section_sets_copyright_and_include() {
+fn export_color_space_and_metadata_edit_the_options() {
     let mut h = export(false);
     h.run();
     h.get_by_role_and_label(Role::TextInput, "Copyright:").focus();
@@ -399,6 +399,15 @@ fn export_metadata_section_sets_copyright_and_include() {
         .type_text("© 2026 Luong");
     h.run();
     assert_eq!(h.state().options.metadata.copyright, "© 2026 Luong");
+
+    h.get_by_label("Color Space:").click();
+    h.run();
+    h.get_by_label("Display P3").click();
+    h.run();
+    assert_eq!(
+        h.state().options.settings.color_space,
+        rawlab_core::export::OutputSpace::DisplayP3
+    );
 
     h.get_by_label("Include:").click();
     h.run();

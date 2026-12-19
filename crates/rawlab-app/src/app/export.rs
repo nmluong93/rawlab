@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rawlab_core::export::{
-    Embedded, JpegSettings, MetadataOptions, PixelLayout, exif_block, export_size,
-    lightroom_quality_to_encoder, srgb_profile, write_jpeg_with_settings,
+    Embedded, JpegSettings, MetadataOptions, PixelLayout, exif_block, export_size, icc_profile,
+    lightroom_quality_to_encoder, write_jpeg_with_settings,
 };
 use rawlab_core::presets::{
     EXPORT_PRESETS_DIR, ExportFolder, ExportPreset, delete_preset, load_presets, save_preset,
@@ -273,8 +273,8 @@ impl RawlabApp {
     }
 }
 
-/// Decode (when needed), render at the export size and write one JPEG with the sRGB profile
-/// and the photo's metadata. Returns the file and the encoder quality when a size limit
+/// Decode (when needed), render at the export size in the chosen color space and write one
+/// JPEG with that space's profile and the photo's metadata. Returns the file and the encoder quality when a size limit
 /// lowered it.
 fn export_one(
     engine: &Engine,
@@ -292,6 +292,7 @@ fn export_one(
             (Arc::new(image), DevelopParams::resolve(&frame, &recipe))
         }
     };
+    let params = params.in_space(settings.color_space);
     let size = export_size(params.output_size, settings).map_err(|e| e.to_string())?;
     let (w, h, px) = engine
         .render_rgba(&image, &params, size)
@@ -300,9 +301,9 @@ fn export_one(
     let photo = rawlab_core::decode::default_decoder()
         .read_metadata(&item.source)
         .unwrap_or_default();
-    let exif = exif_block(&photo, metadata, (w, h));
+    let exif = exif_block(&photo, metadata, (w, h), settings.color_space);
     let embedded = Embedded {
-        icc: Some(srgb_profile()),
+        icc: Some(icc_profile(settings.color_space)),
         exif: Some(&exif),
     };
     let q = write_jpeg_with_settings(&item.target, w, h, &px, PixelLayout::Rgba8, settings, embedded)

@@ -14,6 +14,7 @@ use super::geometry::{Affine, crop_output_size, crop_to_display};
 use super::lens::{LensParams, resolve_lens};
 use super::local_adjust::{CLARITY_STRENGTH, TEXTURE_STRENGTH};
 use super::masks::MaskParams;
+use super::output::{OutputParams, OutputSpace};
 use super::profile::ProfileParams;
 use super::spots::SpotParams;
 
@@ -72,6 +73,8 @@ pub struct DevelopParams {
     /// Local adjustments.
     pub masks: MaskParams,
     pub spots: SpotParams,
+    /// The output color space: sRGB for previews, the export's choice for export.
+    pub output: OutputParams,
 }
 
 impl DevelopParams {
@@ -79,6 +82,12 @@ impl DevelopParams {
     /// reduction (process version 6), which reads the chroma guide.
     pub fn needs_guides(&self) -> bool {
         self.local_on || self.detail.color_coarse > 0.0
+    }
+
+    /// These parameters rendering into `space` (an export's color space).
+    pub fn in_space(mut self, space: OutputSpace) -> Self {
+        self.output = OutputParams::resolve(space);
+        self
     }
 
     /// Resolve `recipe` for `frame` with the develop math the recipe's process version asks for.
@@ -165,6 +174,7 @@ impl DevelopParams {
             output_size: crop_output_size(&r.crop, frame.display_size()),
             masks: MaskParams::resolve(&r.masks, frame.display_size()),
             spots: SpotParams::resolve(&r.spots, frame.display_size()),
+            output: OutputParams::default(),
             profile,
         }
     }
