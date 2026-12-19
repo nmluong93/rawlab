@@ -1,8 +1,10 @@
 //! Collections in the Library: which one the grid shows, how many photos each holds, the
 //! names being typed, and mirroring the catalog's changes on the photo list.
 
-use rawlab_core::catalog::{Collection, CollectionId};
+use rawlab_core::catalog::{Collection, CollectionId, CollectionKind, SmartRules};
 use rawlab_core::{CatalogPhoto, PhotoId};
+
+use super::smart_rules::SmartDraft;
 
 /// What the user asked for in the Collections panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +23,13 @@ pub enum CollectionAction {
     AddSelected(CollectionId),
     /// Take the selected photos out of the collection.
     RemoveSelected(CollectionId),
+    /// A new smart collection with these rules.
+    CreateSmart {
+        name: String,
+        rules: SmartRules,
+    },
+    /// New rules for a smart collection.
+    SetRules(CollectionId, SmartRules),
 }
 
 /// The names being typed in the Collections panel: a new collection, or a new name for one.
@@ -34,6 +43,8 @@ pub struct CollectionDraft {
     pub renaming: Option<(CollectionId, String)>,
     /// The collection whose deletion waits for a yes.
     pub deleting: Option<CollectionId>,
+    /// The smart collection editor, while open.
+    pub smart: Option<SmartDraft>,
 }
 
 impl CollectionDraft {
@@ -48,6 +59,19 @@ impl CollectionDraft {
     pub fn start_rename(&mut self, c: &Collection) {
         *self = Self::default();
         self.renaming = Some((c.id, c.name.clone()));
+    }
+
+    /// Open the smart collection editor: a new one, or the rules of `c`.
+    pub fn start_smart(&mut self, c: Option<&Collection>) {
+        *self = Self::default();
+        self.smart = Some(match c {
+            Some(Collection {
+                id,
+                name,
+                kind: CollectionKind::Smart(rules),
+            }) => SmartDraft::edit(*id, name, rules),
+            _ => SmartDraft::new(),
+        });
     }
 
     /// Ask before deleting `id`.
@@ -66,17 +90,52 @@ impl CollectionDraft {
         if self.deleting.is_some_and(|id| !known(id)) {
             self.deleting = None;
         }
+        if self
+            .smart
+            .as_ref()
+            .and_then(|s| s.editing)
+            .is_some_and(|id| !known(id))
+        {
+            self.smart = None;
+        }
     }
+}
+
+/// How many of `photos` are in `c`.
+fn count_in(c: &Collection, photos: &[CatalogPhoto]) -> usize {
+    let test = c.member_test();
+    photos.iter().filter(|p| test(p)).count()
 }
 
 /// Each collection with how many of `photos` are in it, in the catalog's order.
 pub fn collection_counts(list: Vec<Collection>, photos: &[CatalogPhoto]) -> Vec<(Collection, usize)> {
     list.into_iter()
         .map(|c| {
-            let n = photos.iter().filter(|p| p.collections.contains(&c.id)).count();
+            let n = count_in(&c, photos);
             (c, n)
         })
         .collect()
+}
+
+/// Count again the collections `which` picks (after a change that only they can feel).
+pub fn recount(
+    counts: &mut [(Collection, usize)],
+    photos: &[CatalogPhoto],
+    which: impl Fn(&Collection) -> bool,
+) {
+    for (c, n) in counts.iter_mut().filter(|(c, _)| which(c)) {
+        *n = count_in(c, photos);
+    }
+}
+
+/// Whether a collection's rules read marks or keywords (smart collections do).
+pub fn is_smart(c: &Collection) -> bool {
+    matches!(c.kind, CollectionKind::Smart(_))
+}
+
+/// Whether a collection's rules read saved edits.
+pub fn checks_edits(c: &Collection) -> bool {
+    matches!(&c.kind, CollectionKind::Smart(r) if r.checks_edits())
 }
 
 /// Put the photos `ids` in collection `id` (`member`), or take them out, as the catalog did.
@@ -107,6 +166,10 @@ pub fn collection_status(action: &CollectionAction, name: &str, n: usize) -> Str
         }
         CollectionAction::AddSelected(_) => format!("Added {photos} to \"{name}\"."),
         CollectionAction::RemoveSelected(_) => format!("Removed {photos} from \"{name}\"."),
+        CollectionAction::CreateSmart { .. } => {
+            format!("Created the smart collection \"{name}\"; it holds {photos}.")
+        }
+        CollectionAction::SetRules(..) => format!("Changed the rules of \"{name}\"; it holds {photos}."),
     }
 }
 
@@ -137,10 +200,7 @@ mod tests {
     }
 
     fn collection(id: i64, name: &str) -> Collection {
-        Collection {
-            id: CollectionId(id),
-            name: name.into(),
-        }
+        Collection::manual(CollectionId(id), name)
     }
 
     #[test]
@@ -213,9 +273,53 @@ mod tests {
             collection_status(&CollectionAction::RemoveSelected(id), "Alps", 3),
             "Removed 3 photos from \"Alps\"."
         );
+        let rules = SmartRules::default();
+        assert_eq!(
+            collection_status(
+                &CollectionAction::CreateSmart {
+                    name: "x".into(),
+                    rules: rules.clone()
+                },
+                "Picks",
+                1
+            ),
+            "Created the smart collection \"Picks\"; it holds 1 photo."
+        );
+        assert_eq!(
+            collection_status(&CollectionAction::SetRules(id, rules), "Picks", 0),
+            "Changed the rules of \"Picks\"; it holds 0 photos."
+        );
         assert_eq!(
             collection_status(&CollectionAction::Delete(id), "Alps", 0),
             "Deleted the collection \"Alps\"; its photos are still in the catalog."
         );
+    }
+
+    #[test]
+    fn smart_collections_count_the_photos_their_rules_match() {
+        use rawlab_core::catalog::Rule;
+        let photos = [photo(1, &[]), photo(2, &[])];
+        let edited = SmartRules {
+            rules: vec![Rule::Edited { edited: false }],
+            ..SmartRules::default()
+        };
+        let smart = Collection {
+            id: CollectionId(5),
+            name: "Untouched".into(),
+            kind: CollectionKind::Smart(edited.clone()),
+        };
+        let unreadable = Collection {
+            kind: CollectionKind::Unreadable,
+            ..collection(6, "Future")
+        };
+        let counts = collection_counts(vec![smart.clone(), unreadable], &photos);
+        assert_eq!((counts[0].1, counts[1].1), (2, 0));
+        let mut d = CollectionDraft::default();
+        d.start_smart(Some(&smart));
+        assert_eq!(d.smart.as_ref().unwrap().editing, Some(CollectionId(5)));
+        d.keep_known(&[]);
+        assert_eq!(d.smart, None, "rules of a collection no longer listed");
+        d.start_smart(None);
+        assert_eq!(d.smart.as_ref().unwrap().editing, None);
     }
 }

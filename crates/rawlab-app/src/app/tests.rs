@@ -850,3 +850,50 @@ fn a_lightroom_catalog_imports_in_the_background_and_reports_what_it_skipped() {
     assert!(status.contains("1 original was not found"), "{status}");
     assert_eq!(std::fs::read(&lrcat).unwrap(), before, "the catalog is only read");
 }
+
+#[test]
+fn a_new_smart_collection_is_stored_shown_and_counted() {
+    use rawlab_core::catalog::{Rule, SmartRules};
+    use rawlab_core::{Flag, PhotoId};
+
+    use crate::state::{CollectionAction, Mark};
+    let catalog = TempCatalog::new("smart-collection");
+    let Some(mut h) = app(&catalog) else { return };
+    let app = h.state_mut();
+    app.library.set_photos(listed_photos(3), |_| true);
+    app.library.set_mark(&[PhotoId(2)], Mark::Flag(Flag::Pick));
+    app.library.collection_draft_mut().start_smart(None);
+    let picks = SmartRules {
+        rules: vec![Rule::Flag { flag: Flag::Pick }],
+        ..SmartRules::default()
+    };
+    app.collection_action(CollectionAction::CreateSmart {
+        name: "Picks".into(),
+        rules: picks,
+    });
+    assert_eq!(
+        app.library.collection_draft_mut().smart,
+        None,
+        "the editor closes"
+    );
+    let id = app.library.source().expect("the new collection is shown");
+    let shown: Vec<PhotoId> = app.library.photos().iter().map(|p| p.id).collect();
+    assert_eq!(shown, [PhotoId(2)]);
+    assert_eq!(
+        app.status,
+        "Created the smart collection \"Picks\"; it holds 1 photo."
+    );
+    let stored = app.catalog.as_ref().unwrap().collections().unwrap();
+    assert_eq!(stored.len(), 1);
+
+    let any_flag = SmartRules {
+        rules: vec![Rule::Flag {
+            flag: Flag::Unflagged,
+        }],
+        ..SmartRules::default()
+    };
+    app.collection_action(CollectionAction::SetRules(id, any_flag));
+    assert_eq!(app.library.photos().len(), 2);
+    assert_eq!(app.status, "Changed the rules of \"Picks\"; it holds 2 photos.");
+    h.run();
+}

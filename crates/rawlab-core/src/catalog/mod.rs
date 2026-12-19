@@ -7,7 +7,8 @@
 //! - `copy`: copy import from a card into the library's dated folders, verified.
 //! - `sources`: camera cards among the mounted drives.
 //! - `photo`: the photo row types and the query that reads them.
-//! - `collections`: collections, sets of photos gathered by hand.
+//! - `collections`: collections, sets of photos gathered by hand or picked by rules.
+//! - `smart`: smart collection rules and matching a photo against them.
 //! - `history`: each photo's edit history and snapshots.
 //! - `keywords`: keywords and the photos that carry them.
 //! - `marks`: star ratings, pick/reject flags and color labels.
@@ -28,11 +29,12 @@ mod marks;
 mod paths;
 mod photo;
 mod schema;
+mod smart;
 mod sources;
 mod store;
 mod thumbnail;
 
-pub use collections::{Collection, CollectionId};
+pub use collections::{Collection, CollectionId, CollectionKind};
 pub use copy::{
     CardPhoto, CopyProgress, CopyReport, CopyTarget, copy_photos, copy_verified, date_folder, day_of,
     free_name, scan_card,
@@ -51,6 +53,7 @@ pub use lock::{
 };
 pub use marks::{ColorLabel, Flag, MAX_RATING};
 pub use photo::{CatalogPhoto, NewPhoto, PhotoId};
+pub use smart::{Compare, Matching, Rule, SmartMatcher, SmartRules, TextMatch};
 pub use sources::{CAMERA_FOLDER, card_volumes, is_card};
 pub use store::{Catalog, CatalogError};
 pub use thumbnail::{

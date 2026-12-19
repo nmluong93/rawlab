@@ -48,6 +48,18 @@ pub struct NewPhoto {
     pub captured: Option<String>,
 }
 
+/// The capture day `YYYY-MM-DD` from a capture time as cameras write it
+/// (`YYYY:MM:DD HH:MM:SS`), or `None` when it is not a real date (a camera with no clock set
+/// writes `0000:00:00 00:00:00`).
+pub(crate) fn capture_day(captured: &str) -> Option<String> {
+    let parts: Vec<&str> = captured.get(..10)?.split(':').collect();
+    let ok = parts.len() == 3
+        && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()))
+        && parts.iter().map(|p| p.len()).eq([4, 2, 2])
+        && parts[0] != "0000";
+    ok.then(|| parts.join("-"))
+}
+
 /// The start of a photo query: every column [`photo_from_row`] reads, from `photos p`. Its
 /// last two columns list the photo's keyword names (see `keywords.rs`) and collection ids.
 pub(super) const PHOTO_SELECT: &str = "SELECT p.id, p.path, p.file_name, p.camera, p.lens, \
@@ -76,4 +88,18 @@ pub(super) fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogP
         keywords: split_keywords(r.get::<_, Option<String>>(11)?),
         collections: split_collections(r.get::<_, Option<String>>(12)?),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_days_are_read_and_blank_dates_are_not() {
+        assert_eq!(capture_day("2024:06:15 18:30:00").as_deref(), Some("2024-06-15"));
+        assert_eq!(capture_day("0000:00:00 00:00:00"), None);
+        assert_eq!(capture_day("2024-06-15"), None);
+        assert_eq!(capture_day("2024:6:15"), None);
+        assert_eq!(capture_day(""), None);
+    }
 }

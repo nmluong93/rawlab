@@ -5,6 +5,7 @@
 //! - `card_import`: the import window: source, ticked photos, copy or add, destination.
 //! - `settings_copy`: Copy / Paste, Sync and preset dialogs.
 //! - `collections`: the Library's collections: which one shows, counts, names being typed.
+//! - `smart_rules`: the smart collection editor: rule rows, their menus, saving.
 //! - `keywords`: adding and removing keywords in the Library, and the filter's list.
 //! - `preset_import`: Import Lightroom presets: names and the status line.
 //! - `lightroom_catalog`: Import Lightroom catalog: the status line.
@@ -67,6 +68,7 @@ mod settings;
 mod settings_copy;
 mod shortcuts;
 mod slider;
+mod smart_rules;
 mod spot_edit;
 mod thumb_cache;
 mod view;
@@ -115,6 +117,7 @@ pub use settings::{
 pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use slider::{CurveChannel, GradeRange, HslChannel, Slider, is_widget_snap};
+pub use smart_rules::{RuleField, SmartDraft, compare_label, matching_label, text_match_label};
 pub use spot_edit::{SpotDrag, SpotTool, can_add_spot, drag_part, hit_spot, part_at};
 pub use thumb_cache::{THUMB_CACHE_CAPACITY, ThumbCache, ThumbLoad};
 pub use view::{ViewLayout, ViewState, Zoom, before_recipe, fit_inside, picture_point, view_point};

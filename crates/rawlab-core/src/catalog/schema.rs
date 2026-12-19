@@ -92,6 +92,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (collection_id, photo_id)
     ) WITHOUT ROWID;
     CREATE INDEX collection_photos_photo ON collection_photos (photo_id);",
+    // 8 -> 9: smart collections: their rules as versioned JSON (NULL: filled by hand).
+    "ALTER TABLE collections ADD COLUMN rules TEXT;",
 ];
 
 /// The schema version this build writes.

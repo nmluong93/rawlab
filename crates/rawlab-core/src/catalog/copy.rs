@@ -69,15 +69,7 @@ pub enum CopyTarget {
 /// when there is none.
 pub fn date_folder(captured: Option<&str>, import_day: &str) -> PathBuf {
     let day = captured
-        .and_then(|c| {
-            let date = c.get(..10)?;
-            let parts: Vec<&str> = date.split(':').collect();
-            let ok = parts.len() == 3
-                && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()))
-                && parts.iter().map(|p| p.len()).eq([4, 2, 2])
-                && parts[0] != "0000";
-            ok.then(|| parts.join("-"))
-        })
+        .and_then(super::photo::capture_day)
         .unwrap_or_else(|| import_day.to_string());
     let year = day.get(..4).unwrap_or("0000").to_string();
     PathBuf::from(year).join(day)

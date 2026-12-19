@@ -1336,10 +1336,7 @@ mod selection {
     fn a_collection_shows_its_photos_and_follows_changes() {
         use rawlab_core::catalog::{Collection, CollectionId};
         let id = CollectionId(7);
-        let alps = Collection {
-            id,
-            name: "Alps".into(),
-        };
+        let alps = Collection::manual(id, "Alps");
         let mut l = library(4);
         l.set_source(Some(id));
         assert_eq!(l.source(), None, "an unknown collection shows every photo");
@@ -1374,6 +1371,87 @@ mod selection {
         assert_eq!(l.source(), None, "a deleted collection shows every photo");
         assert_eq!(l.photos().len(), 4);
         assert!(l.photos().iter().all(|p| p.collections.is_empty()));
+    }
+
+    #[test]
+    fn a_smart_collection_follows_marks_as_they_change() {
+        use rawlab_core::catalog::{Collection, CollectionId, CollectionKind, Rule, SmartRules};
+        let id = CollectionId(9);
+        let picks = Collection {
+            kind: CollectionKind::Smart(SmartRules {
+                rules: vec![Rule::Flag {
+                    flag: rawlab_core::Flag::Pick,
+                }],
+                ..SmartRules::default()
+            }),
+            ..Collection::manual(id, "Picks")
+        };
+        let mut l = library(3);
+        l.set_collections(vec![picks]);
+        l.set_source(Some(id));
+        assert!(l.photos().is_empty());
+        l.set_mark(&[PhotoId(1), PhotoId(3)], Mark::Flag(rawlab_core::Flag::Pick));
+        let shown: Vec<PhotoId> = l.photos().iter().map(|p| p.id).collect();
+        assert_eq!(shown, vec![PhotoId(1), PhotoId(3)]);
+        assert_eq!(l.collection_count(id), 2);
+        l.set_mark(&[PhotoId(1)], Mark::Flag(rawlab_core::Flag::Reject));
+        assert_eq!(l.photos().len(), 1);
+        assert_eq!(l.collection_count(id), 1);
+    }
+
+    #[test]
+    fn smart_collections_follow_saved_edits_and_keywords() {
+        use rawlab_core::catalog::{Collection, CollectionId, CollectionKind, Rule, SmartRules, TextMatch};
+        let smart = |id, rule| Collection {
+            kind: CollectionKind::Smart(SmartRules {
+                rules: vec![rule],
+                ..SmartRules::default()
+            }),
+            ..Collection::manual(CollectionId(id), "Smart")
+        };
+        let mut l = library(3);
+        l.set_collections(vec![
+            smart(1, Rule::Edited { edited: true }),
+            smart(
+                2,
+                Rule::Keyword {
+                    text: TextMatch::Is,
+                    value: "beach".into(),
+                },
+            ),
+        ]);
+        l.set_source(Some(CollectionId(1)));
+        l.set_edited(PhotoId(2), true);
+        let shown: Vec<PhotoId> = l.photos().iter().map(|p| p.id).collect();
+        assert_eq!(shown, vec![PhotoId(2)]);
+        l.set_edited_many(&[(PhotoId(1), true), (PhotoId(2), false)]);
+        assert_eq!(l.photos()[0].id, PhotoId(1));
+        assert_eq!(l.collection_count(CollectionId(1)), 1);
+
+        l.set_source(Some(CollectionId(2)));
+        l.edit_keywords(&[PhotoId(3)], &KeywordEdit::Add(vec!["Beach".into()]));
+        assert_eq!(l.photos()[0].id, PhotoId(3));
+        assert_eq!(l.collection_count(CollectionId(2)), 1);
+    }
+
+    #[test]
+    fn an_unchanged_save_leaves_the_grid_alone() {
+        let mut l = library(3);
+        l.set_filter(LibraryFilter {
+            edited_only: true,
+            ..LibraryFilter::default()
+        });
+        l.set_edited(PhotoId(2), true);
+        l.select(Some(PhotoId(2)));
+        // Hidden behind a filter change, a refilter would move the selection; none happens.
+        l.set_edited(PhotoId(2), true);
+        assert_eq!(l.selected(), Some(PhotoId(2)));
+        assert_eq!(l.photos().len(), 1);
+        // Without the Edited filter or an edits rule, only the badge changes.
+        l.set_filter(LibraryFilter::default());
+        l.set_edited(PhotoId(1), true);
+        assert!(l.photos()[0].edited);
+        assert_eq!(l.photos().len(), 3);
     }
 }
 

@@ -235,6 +235,7 @@ impl RawlabApp {
             if let Some(action) = collections {
                 self.collection_action(action);
             }
+            self.smart_editor_window(ui.ctx());
             let changed = egui::Panel::top("library filter")
                 .show(ui, |ui| {
                     filter_bar(ui, self.library.filter(), self.library.keywords())
