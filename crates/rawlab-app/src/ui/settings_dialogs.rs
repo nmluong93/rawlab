@@ -72,6 +72,8 @@ pub enum PresetAction {
     Apply(usize),
     Delete(usize),
     New,
+    /// Import Lightroom presets (.xmp or .lrtemplate files).
+    ImportLightroom,
 }
 
 pub fn presets_section(ui: &mut egui::Ui, presets: &[Preset]) -> Option<PresetAction> {
@@ -84,9 +86,15 @@ pub fn presets_section(ui: &mut egui::Ui, presets: &[Preset]) -> Option<PresetAc
             }
             for (i, p) in presets.iter().enumerate() {
                 let groups: Vec<&str> = p.groups.iter().map(|g| g.label()).collect();
-                let r = ui
-                    .selectable_label(false, &p.name)
-                    .on_hover_text(format!("Sets: {}\nRight-click to delete.", groups.join(", ")));
+                let source = if p.lightroom.is_some() {
+                    "\nImported from Lightroom."
+                } else {
+                    ""
+                };
+                let r = ui.selectable_label(false, &p.name).on_hover_text(format!(
+                    "Sets: {}{source}\nRight-click to delete.",
+                    groups.join(", ")
+                ));
                 if r.clicked() {
                     action = Some(PresetAction::Apply(i));
                 }
@@ -99,6 +107,9 @@ pub fn presets_section(ui: &mut egui::Ui, presets: &[Preset]) -> Option<PresetAc
             }
             if ui.button("New preset from these settings...").clicked() {
                 action = Some(PresetAction::New);
+            }
+            if ui.button("Import Lightroom presets...").clicked() {
+                action = Some(PresetAction::ImportLightroom);
             }
         });
     action

@@ -3,6 +3,7 @@
 //! - `auto`: Auto requests, running them and applying the result.
 //! - `card_import`: the import window: source, ticked photos, copy or add, destination.
 //! - `settings_copy`: Copy / Paste, Sync and preset dialogs.
+//! - `preset_import`: Import Lightroom presets: names and the status line.
 //! - `shortcuts`: the list of keyboard shortcuts.
 //! - `slider`: the Develop controls and the recipe field each one edits.
 //! - `editor`: the recipe being edited and its undo history.
@@ -52,6 +53,7 @@ mod mask_edit;
 mod mask_refine;
 mod pending_saves;
 mod prefetch;
+mod preset_import;
 mod profile_menu;
 mod settings;
 mod settings_copy;
@@ -96,6 +98,7 @@ pub use mask_edit::{
 pub use mask_refine::{RangeKind, RefineParam};
 pub use pending_saves::{PendingSaves, SaveTicket};
 pub use prefetch::Prefetch;
+pub use preset_import::{plan_preset_import, preset_import_status};
 pub use profile_menu::{missing_profile_note, profile_choices};
 pub use settings::{
     Settings, Startup, legacy_library_folder, settings_file, startup, suggested_library_parent,

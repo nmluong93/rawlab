@@ -1,14 +1,18 @@
 //! Copy / Paste and Sync of Develop settings, and presets: the keys, the dialogs and the
 //! background Sync that writes other photos' recipes to the catalog.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use rawlab_core::lightroom::{PRESET_EXTENSIONS, read_preset};
 use rawlab_core::presets::{PRESETS_DIR, delete_preset, load_presets, save_preset};
 use rawlab_core::{Catalog, PhotoId};
 
 use super::RawlabApp;
 use crate::jobs::Job;
-use crate::state::{CopiedSettings, GroupChoice, Module, SettingsDialog, new_preset, sync_status};
+use crate::state::{
+    CopiedSettings, GroupChoice, Module, SettingsDialog, new_preset, plan_preset_import,
+    preset_import_status, sync_status,
+};
 use crate::ui::{DialogResult, PresetAction, settings_dialog};
 
 impl RawlabApp {
@@ -183,6 +187,40 @@ impl RawlabApp {
                     groups: GroupChoice::default(),
                 });
             }
+            PresetAction::ImportLightroom => {
+                let Some(files) = rfd::FileDialog::new()
+                    .set_title("Import Lightroom presets")
+                    .add_filter("Lightroom presets", &PRESET_EXTENSIONS)
+                    .pick_files()
+                else {
+                    return;
+                };
+                self.import_lightroom_presets(&files);
+            }
         }
+    }
+
+    /// Read the Lightroom preset files and save them as presets of the open library. The
+    /// files are only read; a preset never replaces one already saved.
+    pub(super) fn import_lightroom_presets(&mut self, files: &[PathBuf]) {
+        let Some(dir) = self.presets_dir() else {
+            self.status = "Open a library first to import presets into it.".into();
+            return;
+        };
+        let read = files
+            .iter()
+            .map(|f| (f.clone(), read_preset(Path::new(f))))
+            .collect();
+        let existing: Vec<&str> = self.presets.iter().map(|p| p.name.as_str()).collect();
+        let mut import = plan_preset_import(read, &existing);
+        let mut saved = 0;
+        for preset in &import.presets {
+            match save_preset(&dir, preset) {
+                Ok(_) => saved += 1,
+                Err(e) => import.failed.push((preset.name.clone(), e.to_string())),
+            }
+        }
+        self.reload_presets();
+        self.status = preset_import_status(&import, saved);
     }
 }

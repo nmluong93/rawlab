@@ -71,6 +71,10 @@ crates/
     src/camera_profile/  the user's DCP camera profiles: dcp (reading a file), library (the
                   library's Profiles folder, import, matching a profile to a camera)
     src/presets/  preset files: store (shared), develop presets, export presets
+    src/lightroom/  import from Lightroom (read only): settings (Camera Raw key and value),
+                  xmp (small XML reader for .xmp presets), lua (small reader for .lrtemplate
+                  and catalog settings tables), mapping (key to recipe field and group),
+                  preset (a preset file to a rawlab Preset that applies key by key)
     src/          history (EditHistory), histogram, straighten (auto angle), naming
                   (export file name templates)
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
@@ -90,7 +94,7 @@ crates/
                   work), state/ (testable logic: slider, editor, auto, history, view,
                   crop_edit, mask_edit, mask_refine, spot_edit, curve_edit, export_dialog, batch_export,
                   files, library, library_filter, loupe, compare, settings_copy, shortcuts,
-                  white_balance, pending_saves, prefetch, thumb_cache, settings, gate,
+                  white_balance, pending_saves, prefetch, preset_import, thumb_cache, settings, gate,
                   card_import),
                   ui/ (panels and widgets)
 ```

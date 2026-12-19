@@ -13,6 +13,7 @@ pub mod export;
 pub mod histogram;
 pub mod history;
 pub mod lens;
+pub mod lightroom;
 pub mod local;
 pub mod naming;
 pub mod presets;
