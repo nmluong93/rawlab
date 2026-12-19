@@ -553,6 +553,7 @@ fn listed_photos(n: i64) -> Vec<rawlab_core::CatalogPhoto> {
             label: rawlab_core::ColorLabel::None,
             keywords: Vec::new(),
             collections: Vec::new(),
+            copy: None,
         })
         .collect()
 }
@@ -896,4 +897,107 @@ fn a_new_smart_collection_is_stored_shown_and_counted() {
     assert_eq!(app.library.photos().len(), 2);
     assert_eq!(app.status, "Changed the rules of \"Picks\"; it holds 2 photos.");
     h.run();
+}
+
+#[test]
+fn cmd_quote_makes_a_virtual_copy_with_its_own_edits() {
+    use rawlab_core::EditRecipe;
+    use rawlab_core::catalog::NewPhoto;
+    let catalog = TempCatalog::new("virtual-copy");
+    let Some(mut h) = app(&catalog) else { return };
+    let app = h.state_mut();
+    let c = app.catalog.as_mut().unwrap();
+    let photo = NewPhoto {
+        path: std::path::PathBuf::from("/photos/DSC01.ARW"),
+        file_size: 1,
+        ..Default::default()
+    };
+    let id = c.add(&photo, None).unwrap().0;
+    let bright = EditRecipe {
+        exposure: 1.0,
+        ..EditRecipe::default()
+    };
+    c.save_recipe(id, &bright).unwrap();
+    app.refresh_library();
+    app.library.select(Some(id));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Quote);
+    h.run();
+    let app = h.state_mut();
+    let copy = app.library.selected().expect("the copy is selected");
+    assert_ne!(copy, id);
+    let listed = app.library.photo(copy).unwrap();
+    assert_eq!(listed.copy, Some((id, "Copy 1".to_string())));
+    assert_eq!(listed.path, app.library.photo(id).unwrap().path);
+    assert!(app.status.contains("DSC01.ARW (Copy 1)"), "{}", app.status);
+    let c = app.catalog.as_ref().unwrap();
+    assert_eq!(c.recipe(copy).unwrap().exposure, 1.0);
+    assert_eq!(app.library.photos().len(), 2);
+}
+
+/// A catalog photo opened in Develop from a synthetic decode, with its id.
+fn open_catalog_photo(h: &mut Harness<'_, RawlabApp>, id: rawlab_core::PhotoId) {
+    let path = h.state().library.photo(id).unwrap().path.clone();
+    let request = OpenRequest {
+        path,
+        id: Some(id),
+        recipe: EditRecipe::default(),
+        history: None,
+    };
+    let frame = flat_frame(240, 160, [0.18, 0.18, 0.18]);
+    let proxy = std::sync::Arc::new(rawlab_core::AnalysisProxy::from_frame(&frame));
+    let ctx = h.ctx.clone();
+    h.state_mut().photo_decoded(
+        Box::new(request),
+        Ok((Box::new(frame), proxy, Duration::ZERO)),
+        &ctx,
+    );
+    h.run();
+}
+
+#[test]
+fn a_copy_made_in_develop_takes_unsaved_edits_and_goes_with_its_original() {
+    use rawlab_core::catalog::NewPhoto;
+    let catalog = TempCatalog::new("virtual-copy-develop");
+    let Some(mut h) = app(&catalog) else { return };
+    let app = h.state_mut();
+    let photo = NewPhoto {
+        path: std::path::PathBuf::from("/photos/DSC02.ARW"),
+        file_size: 1,
+        ..Default::default()
+    };
+    let id = app.catalog.as_mut().unwrap().add(&photo, None).unwrap().0;
+    app.refresh_library();
+    open_catalog_photo(&mut h, id);
+    h.state_mut().show_develop();
+    let unsaved = EditRecipe {
+        exposure: 2.0,
+        ..EditRecipe::default()
+    };
+    h.state_mut()
+        .photo
+        .as_mut()
+        .unwrap()
+        .state
+        .apply_recipe(unsaved, "Brighter");
+    // Cmd+' at once, before the autosave.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Quote);
+    h.run();
+    let copy = h.state().library.copies_of(id)[0];
+    assert_eq!(h.state().library.selected(), Some(copy));
+    // Develop moves on to the copy (here its synthetic original is not on disk).
+    assert!(h.state().status.contains("missing"), "{}", h.state().status);
+    assert_eq!(
+        h.state().catalog.as_ref().unwrap().recipe(copy).unwrap().exposure,
+        2.0,
+        "the copy starts from what is on screen"
+    );
+
+    // Removing the original while its copy is open closes the copy too.
+    open_catalog_photo(&mut h, copy);
+    assert_eq!(h.state().photo.as_ref().and_then(|p| p.id), Some(copy));
+    h.state_mut().remove_photo(id);
+    let app = h.state();
+    assert!(app.photo.is_none(), "the open copy is gone with its original");
+    assert!(app.library.photos().is_empty());
+    assert!(app.catalog.as_ref().unwrap().photos().unwrap().is_empty());
 }

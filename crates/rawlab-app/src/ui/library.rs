@@ -1,17 +1,9 @@
-//! The Library module's widgets: the thumbnail grid, the photo info panel and the remove
-//! confirmation.
+//! The Library module's widgets: the thumbnail grid and the remove confirmation.
 
 use rawlab_core::{CatalogPhoto, ColorLabel, Flag, PhotoId};
 
-use super::library_filter::{label_color, label_key, mark_row};
-use crate::state::{GRID_CELL, KeywordEdit, LibraryState, Mark, ThumbCache, grid_columns, stars};
-
-/// What the user did in the info panel.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InfoAction {
-    Mark(Mark),
-    Keywords(KeywordEdit),
-}
+use super::library_filter::{label_color, label_key};
+use crate::state::{GRID_CELL, LibraryState, Mark, ThumbCache, grid_columns, stars};
 
 /// What the user did in the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +23,8 @@ pub enum LibraryAction {
     /// Esc or E in the loupe, Esc or C in the compare view: back to the grid.
     Grid,
     Remove(PhotoId),
+    /// Make a virtual copy of the photo.
+    VirtualCopy(PhotoId),
     /// A mark from the context menu: the photo joins the selection if it is not in it, then
     /// the mark goes to the selection.
     Mark(PhotoId, Mark),
@@ -120,6 +114,8 @@ fn cell(
     want: &mut Vec<PhotoId>,
 ) -> Option<LibraryAction> {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(GRID_CELL.0, GRID_CELL.1), egui::Sense::click());
+    // Screen readers (and UI tests) find a cell by its photo's name.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, photo.display_name()));
     let visuals = ui.visuals();
     let painter = ui.painter_at(rect);
     let frame = rect.shrink(4.0);
@@ -192,7 +188,7 @@ fn cell(
         );
     }
 
-    let mut name = photo.file_name.clone();
+    let mut name = photo.display_name();
     if photo.edited {
         name.push_str("  ✏");
     }
@@ -265,6 +261,10 @@ fn cell(
             }
         });
         ui.separator();
+        if ui.button("Create virtual copy (Cmd+')").clicked() {
+            action = Some(LibraryAction::VirtualCopy(photo.id));
+            ui.close();
+        }
         if ui.button("Remove from catalog...").clicked() {
             action = Some(LibraryAction::Remove(photo.id));
             ui.close();
@@ -273,114 +273,19 @@ fn cell(
     action
 }
 
-/// The info panel for the active photo. Marks and keyword changes apply to the `targets`
-/// selected photos; `keyword_input` holds the keywords being typed.
-pub fn photo_info(
-    ui: &mut egui::Ui,
-    photo: Option<&CatalogPhoto>,
-    missing: bool,
-    keyword_input: &mut String,
-    targets: usize,
-) -> Option<InfoAction> {
-    ui.heading("Info");
-    ui.add_space(4.0);
-    let Some(p) = photo else {
-        ui.label("Select a photo. Double-click opens it in Develop.");
-        return None;
-    };
-    let mut action = mark_row(ui, p.rating, p.flag, p.label).map(InfoAction::Mark);
-    ui.add_space(4.0);
-    egui::Grid::new("photo-info")
-        .num_columns(2)
-        .spacing([8.0, 4.0])
-        .show(ui, |ui| {
-            let none = "—".to_string();
-            let rows = [
-                ("File", p.file_name.clone()),
-                ("Captured", p.captured.clone().unwrap_or_else(|| none.clone())),
-                ("Camera", p.camera.clone().unwrap_or_else(|| none.clone())),
-                ("Lens", p.lens.clone().unwrap_or_else(|| none.clone())),
-                ("Edits", if p.edited { "Edited" } else { "None" }.to_string()),
-            ];
-            for (k, v) in rows {
-                ui.label(k);
-                ui.label(v);
-                ui.end_row();
-            }
-        });
-    ui.add_space(6.0);
-    ui.label(egui::RichText::new(p.path.display().to_string()).small().weak());
-    if missing {
-        ui.colored_label(ui.visuals().error_fg_color, "The original file is missing.");
-    }
-    ui.add_space(8.0);
-    if let Some(edit) = keyword_section(ui, &p.keywords, keyword_input, targets) {
-        action = Some(InfoAction::Keywords(edit));
-    }
-    action
-}
-
-/// The active photo's keywords, each with a button that removes it, and a field to add more
-/// (separated by commas).
-fn keyword_section(
-    ui: &mut egui::Ui,
-    keywords: &[String],
-    input: &mut String,
-    targets: usize,
-) -> Option<KeywordEdit> {
-    let mut edit = None;
-    let label = ui.strong("Keywords");
-    let photos = if targets > 1 {
-        format!("the {targets} selected photos")
-    } else {
-        "this photo".to_string()
-    };
-    ui.horizontal_wrapped(|ui| {
-        if keywords.is_empty() {
-            ui.weak("None");
-        }
-        for k in keywords {
-            let button = ui.button(format!("{k} ✖"));
-            // Read out as words, not as the ✖ symbol.
-            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {k}")));
-            if button
-                .on_hover_text(format!("Remove \"{k}\" from {photos}"))
-                .clicked()
-            {
-                edit = Some(KeywordEdit::Remove(k.clone()));
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        let field = ui
-            .add(
-                egui::TextEdit::singleline(input)
-                    .hint_text("Add keywords, separated by commas")
-                    .desired_width(180.0),
-            )
-            .labelled_by(label.id);
-        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let names = rawlab_core::catalog::parse_keywords(input);
-        let add = ui
-            .add_enabled(!names.is_empty(), egui::Button::new("Add"))
-            .on_hover_text(format!("Add to {photos}"))
-            .clicked();
-        if (add || entered) && !names.is_empty() {
-            edit = Some(KeywordEdit::Add(names));
-            input.clear();
-        }
-    });
-    edit
-}
-
 /// Ask before removing a photo from the catalog. `Some(true)`: remove, `Some(false)`: cancel,
 /// `None`: still asking.
-pub fn confirm_remove(ctx: &egui::Context, file_name: &str) -> Option<bool> {
+pub fn confirm_remove(ctx: &egui::Context, file_name: &str, copies: usize) -> Option<bool> {
     let mut answer = None;
     let modal = egui::Modal::new(egui::Id::unique("confirm-remove")).show(ctx, |ui| {
         ui.heading("Remove from catalog?");
+        let what = match copies {
+            0 => format!("{file_name} and its edits are"),
+            1 => format!("{file_name}, its edits and its virtual copy are"),
+            n => format!("{file_name}, its edits and its {n} virtual copies are"),
+        };
         ui.label(format!(
-            "{file_name} and its edits are removed from the catalog. The original file stays on disk."
+            "{what} removed from the catalog. The original file stays on disk."
         ));
         ui.horizontal(|ui| {
             if ui.button("Remove").clicked() {

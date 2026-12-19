@@ -104,7 +104,7 @@ pub fn compare_pane(
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(title).strong());
         if let Some(p) = photo {
-            ui.label(&p.file_name);
+            ui.label(p.display_name());
             ui.label(egui::RichText::new(stars(p.rating)).color(egui::Color32::from_rgb(240, 200, 80)));
             if let Some(color) = label_color(p.label) {
                 ui.colored_label(color, p.label.name());

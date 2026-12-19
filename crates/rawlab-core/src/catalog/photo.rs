@@ -34,6 +34,19 @@ pub struct CatalogPhoto {
     pub keywords: Vec<String>,
     /// The collections the photo is in, by id, ascending.
     pub collections: Vec<CollectionId>,
+    /// For a virtual copy: the photo it copies and its name ("Copy 1"). `path` is then the
+    /// original's.
+    pub copy: Option<(PhotoId, String)>,
+}
+
+impl CatalogPhoto {
+    /// The name to show: the file name, and for a virtual copy its copy name too.
+    pub fn display_name(&self) -> String {
+        match &self.copy {
+            Some((_, name)) => format!("{} ({name})", self.file_name),
+            None => self.file_name.clone(),
+        }
+    }
 }
 
 /// What import knows about a photo it adds.
@@ -61,15 +74,17 @@ pub(crate) fn capture_day(captured: &str) -> Option<String> {
 }
 
 /// The start of a photo query: every column [`photo_from_row`] reads, from `photos p`. Its
-/// last two columns list the photo's keyword names (see `keywords.rs`) and collection ids.
-pub(super) const PHOTO_SELECT: &str = "SELECT p.id, p.path, p.file_name, p.camera, p.lens, \
+/// last columns list the photo's keyword names (see `keywords.rs`) and collection ids, and
+/// what a virtual copy copies. A virtual copy reads its original's path (`m`).
+pub(super) const PHOTO_SELECT: &str = "SELECT p.id, COALESCE(m.path, p.path), p.file_name, p.camera, p.lens, \
      p.captured_at, p.recipe IS NOT NULL, \
      EXISTS (SELECT 1 FROM thumbnails t WHERE t.photo_id = p.id), p.rating, p.flag, p.label, \
      (SELECT group_concat(k.name, char(31)) \
       FROM photo_keywords pk JOIN keywords k ON k.id = pk.keyword_id WHERE pk.photo_id = p.id), \
      (SELECT group_concat(cp.collection_id) \
-      FROM collection_photos cp WHERE cp.photo_id = p.id) \
-     FROM photos p";
+      FROM collection_photos cp WHERE cp.photo_id = p.id), \
+     p.copy_of, p.copy_name \
+     FROM photos p LEFT JOIN photos m ON m.id = p.copy_of";
 
 /// A photo read from a row of [`PHOTO_SELECT`], with its path as stored.
 pub(super) fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPhoto> {
@@ -87,6 +102,10 @@ pub(super) fn photo_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogP
         label: ColorLabel::from_db(r.get(10)?),
         keywords: split_keywords(r.get::<_, Option<String>>(11)?),
         collections: split_collections(r.get::<_, Option<String>>(12)?),
+        copy: match r.get::<_, Option<i64>>(13)? {
+            Some(of) => Some((PhotoId(of), r.get::<_, Option<String>>(14)?.unwrap_or_default())),
+            None => None,
+        },
     })
 }
 

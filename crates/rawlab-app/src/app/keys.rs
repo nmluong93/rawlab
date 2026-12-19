@@ -54,7 +54,7 @@ impl RawlabApp {
         let compare = !typing
             && !self.panel.crop.active
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::C));
-        let (help, technical, prev, next) = ctx.input_mut(|i| {
+        let (help, technical, prev, next, virtual_copy) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             let cmd = Modifiers::COMMAND;
             (
@@ -64,10 +64,27 @@ impl RawlabApp {
                 i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::D)),
                 i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::ArrowLeft)),
                 i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::ArrowRight)),
+                // Cmd+' as in Lightroom.
+                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Quote)),
             )
         });
         if help {
             self.show_shortcuts = !self.show_shortcuts;
+        }
+        if virtual_copy {
+            // The active photo: the one in Develop, or the Library's.
+            let id = match self.module {
+                Module::Develop => self.photo.as_ref().and_then(|p| p.id),
+                Module::Library => self.library.selected(),
+            };
+            if let Some(id) = id {
+                self.create_virtual_copy(id);
+                if self.module == Module::Develop
+                    && let Some(copy) = self.library.selected()
+                {
+                    self.open_photo(copy, ctx);
+                }
+            }
         }
         if technical {
             self.panel.technical = !self.panel.technical;

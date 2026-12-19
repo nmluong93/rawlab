@@ -223,6 +223,7 @@ mod tests {
             label: ColorLabel::None,
             keywords: Vec::new(),
             collections: Vec::new(),
+            copy: None,
         }
     }
 

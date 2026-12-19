@@ -865,6 +865,7 @@ mod library {
             label: rawlab_core::ColorLabel::None,
             keywords: Vec::new(),
             collections: Vec::new(),
+            copy: None,
         }
     }
 
@@ -1185,6 +1186,7 @@ mod selection {
                 label: rawlab_core::ColorLabel::None,
                 keywords: Vec::new(),
                 collections: Vec::new(),
+                copy: None,
             })
             .collect();
         let mut l = LibraryState::default();

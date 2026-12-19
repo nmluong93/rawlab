@@ -569,17 +569,11 @@ fn a_library_keeps_its_id_and_is_found_under_another_name() {
 #[test]
 fn a_catalog_from_before_libraries_gets_an_id() {
     let file = temp_dir("v1-catalog").join(CATALOG_FILE_NAME);
-    Catalog::open(&file).unwrap();
-    // Turn it back into a schema 1 catalog, as PR 14 wrote them.
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // A schema 1 catalog, as PR 14 wrote them: the first migration only.
     let conn = rusqlite::Connection::open(&file).unwrap();
-    conn.execute_batch(
-        "DROP TABLE collection_photos; DROP TABLE collections; DROP TABLE photo_keywords; DROP TABLE keywords; \
-         ALTER TABLE photos DROP COLUMN label; DROP TABLE snapshots; DROP TABLE history; \
-         ALTER TABLE photos DROP COLUMN flag; \
-         ALTER TABLE photos DROP COLUMN rating; DROP INDEX photos_same; \
-         ALTER TABLE photos DROP COLUMN source_name; DROP TABLE library; PRAGMA user_version = 1;",
-    )
-    .unwrap();
+    conn.execute_batch(super::schema::MIGRATIONS[0]).unwrap();
+    conn.execute_batch("PRAGMA user_version = 1;").unwrap();
     drop(conn);
     assert_eq!(Catalog::read_library_id(&file), None);
     let id = Catalog::open(&file).unwrap().library_id().unwrap();

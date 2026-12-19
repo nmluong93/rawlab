@@ -24,7 +24,7 @@ pub fn loupe_bar(
         }
         ui.separator();
         if let Some(p) = photo {
-            ui.label(egui::RichText::new(&p.file_name).strong());
+            ui.label(egui::RichText::new(p.display_name()).strong());
             ui.label(egui::RichText::new(stars(p.rating)).color(egui::Color32::from_rgb(240, 200, 80)));
             if let Some(color) = label_color(p.label) {
                 ui.colored_label(color, p.label.name());

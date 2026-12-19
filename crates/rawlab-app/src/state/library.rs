@@ -74,6 +74,15 @@ impl LibraryState {
         self.all.len()
     }
 
+    /// The virtual copies of photo `id`, shown or not.
+    pub fn copies_of(&self, id: PhotoId) -> Vec<PhotoId> {
+        self.all
+            .iter()
+            .filter(|p| p.copy.as_ref().is_some_and(|(of, _)| *of == id))
+            .map(|p| p.id)
+            .collect()
+    }
+
     /// Any photo in the catalog, shown or not.
     pub fn photo(&self, id: PhotoId) -> Option<&CatalogPhoto> {
         self.all.iter().find(|p| p.id == id)

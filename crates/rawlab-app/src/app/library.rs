@@ -327,6 +327,7 @@ impl RawlabApp {
                     self.close_compare();
                 }
                 Some(LibraryAction::Remove(id)) => self.confirm_remove = Some(id),
+                Some(LibraryAction::VirtualCopy(id)) => self.create_virtual_copy(id),
                 Some(LibraryAction::Mark(id, mark)) => {
                     if !self.library.is_selected(id) {
                         self.library.select(Some(id));
@@ -340,9 +341,9 @@ impl RawlabApp {
             let name = self
                 .library
                 .photo(id)
-                .map(|p| p.file_name.clone())
+                .map(|p| p.display_name())
                 .unwrap_or_default();
-            match confirm_remove(ctx, &name) {
+            match confirm_remove(ctx, &name, self.library.copies_of(id).len()) {
                 Some(true) => {
                     self.confirm_remove = None;
                     self.remove_photo(id);
@@ -353,18 +354,51 @@ impl RawlabApp {
         }
     }
 
+    /// Make a virtual copy of a photo, list it and select it.
+    pub(super) fn create_virtual_copy(&mut self, id: PhotoId) {
+        // The edits as the user sees them: the open photo's, or ones still being saved.
+        let edits = match self.photo.as_ref().filter(|p| p.id == Some(id)) {
+            Some(p) => Some(p.state.recipe().clone()),
+            None => self.pending_recipe(id),
+        };
+        let Some(catalog) = &mut self.catalog else { return };
+        match catalog.create_virtual_copy(id, edits.as_ref()) {
+            Ok(copy) => {
+                self.refresh_library();
+                self.library.select(Some(copy));
+                let name = self
+                    .library
+                    .photo(copy)
+                    .map(|p| p.display_name())
+                    .unwrap_or_default();
+                self.status = format!("Made the virtual copy {name}. It renders from the same original.");
+            }
+            Err(e) => self.status = format!("Could not make a virtual copy: {e}"),
+        }
+    }
+
     /// Remove a photo from the catalog. Its original stays where it is.
-    fn remove_photo(&mut self, id: PhotoId) {
+    /// Removing a photo also removes its virtual copies.
+    pub(super) fn remove_photo(&mut self, id: PhotoId) {
         let Some(catalog) = &self.catalog else { return };
-        if self.photo.as_ref().is_some_and(|p| p.id == Some(id)) {
+        let gone: Vec<PhotoId> = std::iter::once(id).chain(self.library.copies_of(id)).collect();
+        if self
+            .photo
+            .as_ref()
+            .is_some_and(|p| p.id.is_some_and(|open| gone.contains(&open)))
+        {
             self.photo = None;
         }
-        self.pending_saves.forget(id);
+        for &g in &gone {
+            self.pending_saves.forget(g);
+        }
         match catalog.remove(id) {
             Ok(()) => self.status = "Removed from the catalog; the original file was not touched.".into(),
             Err(e) => self.status = format!("Could not remove the photo: {e}"),
         }
-        self.thumbs.invalidate(id);
+        for &g in &gone {
+            self.thumbs.invalidate(g);
+        }
         self.refresh_library();
     }
 }

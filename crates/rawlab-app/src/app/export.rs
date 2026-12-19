@@ -13,7 +13,7 @@ use rawlab_core::export::{
 use rawlab_core::presets::{
     EXPORT_PRESETS_DIR, ExportFolder, ExportPreset, delete_preset, load_presets, save_preset,
 };
-use rawlab_core::{DevelopParams, EditRecipe};
+use rawlab_core::{DevelopParams, EditRecipe, PhotoId};
 use rawlab_gpu::{Engine, GpuImage};
 
 use super::{RawlabApp, file_name};
@@ -140,11 +140,12 @@ impl RawlabApp {
 
     fn export_task(&self, source: &ExportSource) -> Result<ExportTask, String> {
         // The open photo is reused only while its base image matches the recipe's demosaic
-        // (it is being loaded again right after a process version change).
+        // (it is being loaded again right after a process version change). It is matched by
+        // catalog id: an original and its virtual copies share one path but not their edits.
         if let Some(p) = self
             .photo
             .as_ref()
-            .filter(|p| p.path == source.path && p.demosaic_current())
+            .filter(|p| same_photo(p.id, &p.path, source) && p.demosaic_current())
         {
             return Ok(ExportTask::Loaded {
                 image: p.image.clone(),
@@ -293,4 +294,40 @@ fn export_one(
         .map_err(|e| e.to_string())?;
     let lowered = q < lightroom_quality_to_encoder(settings.quality);
     Ok((item.target, lowered.then_some(q)))
+}
+
+/// Whether the open photo (`id`, `path`) is the export source: the same catalog photo, or
+/// for a photo outside the catalog the same file.
+fn same_photo(id: Option<PhotoId>, path: &Path, source: &ExportSource) -> bool {
+    match (id, source.id) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => path == source.path,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn a_virtual_copy_is_not_its_original() {
+        let source = |id: Option<i64>| ExportSource {
+            id: id.map(PhotoId),
+            path: PathBuf::from("/p/DSC01.ARW"),
+            captured: None,
+            camera: None,
+            rating: 0,
+        };
+        let path = PathBuf::from("/p/DSC01.ARW");
+        assert!(same_photo(Some(PhotoId(1)), &path, &source(Some(1))));
+        assert!(
+            !same_photo(Some(PhotoId(1)), &path, &source(Some(2))),
+            "copy of the same file"
+        );
+        assert!(same_photo(None, &path, &source(None)));
+        assert!(!same_photo(None, &path, &source(Some(1))));
+    }
 }

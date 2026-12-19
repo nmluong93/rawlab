@@ -82,7 +82,7 @@ impl RawlabApp {
                 let name = self
                     .library
                     .photo(id)
-                    .map(|p| p.file_name.clone())
+                    .map(|p| p.display_name())
                     .unwrap_or_default();
                 self.status = format!("Edits for {name} could not be saved: {e}");
             }

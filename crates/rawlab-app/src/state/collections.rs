@@ -196,6 +196,7 @@ mod tests {
             label: ColorLabel::None,
             keywords: Vec::new(),
             collections: collections.iter().map(|&c| CollectionId(c)).collect(),
+            copy: None,
         }
     }
 

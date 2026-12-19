@@ -261,6 +261,7 @@ mod tests {
             label: ColorLabel::Red,
             keywords: vec!["Beach".into(), "Élan".into()],
             collections: Vec::new(),
+            copy: None,
         }
     }
 

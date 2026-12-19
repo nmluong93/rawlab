@@ -94,6 +94,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
     CREATE INDEX collection_photos_photo ON collection_photos (photo_id);",
     // 8 -> 9: smart collections: their rules as versioned JSON (NULL: filled by hand).
     "ALTER TABLE collections ADD COLUMN rules TEXT;",
+    // 9 -> 10: virtual copies: a second photo row with its own edits and marks for the same
+    // original. `copy_of` is the photo it copies (deleting that deletes its copies); its
+    // `path` is a unique placeholder that is never read as a file (the query reads the
+    // original's path instead), so `path` stays unique for originals.
+    "ALTER TABLE photos ADD COLUMN copy_of INTEGER REFERENCES photos (id) ON DELETE CASCADE;
+    ALTER TABLE photos ADD COLUMN copy_name TEXT;
+    CREATE UNIQUE INDEX photos_copy_of ON photos (copy_of, copy_name);",
 ];
 
 /// The schema version this build writes.
