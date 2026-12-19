@@ -463,6 +463,7 @@ fn library_photo() -> rawlab_core::CatalogPhoto {
         label: rawlab_core::ColorLabel::None,
         keywords: Vec::new(),
         collections: Vec::new(),
+        copy: None,
     }
 }
 
@@ -1135,4 +1136,16 @@ fn a_smart_collection_offers_its_rules_not_add_and_remove() {
     h.get_by_label("New smart collection...").click();
     h.run();
     assert_eq!(h.state().draft.smart.as_ref().map(|d| d.editing), Some(None));
+}
+
+#[test]
+fn the_info_panel_says_which_version_a_photo_is() {
+    let mut photo = library_photo();
+    photo.copy = Some((rawlab_core::PhotoId(1), "Copy 2".into()));
+    let mut input = String::new();
+    let mut h = Harness::builder().with_size([320.0, 600.0]).build_ui(move |ui| {
+        super::photo_info(ui, Some(&photo), false, &mut input, 1);
+    });
+    h.run();
+    h.get_by_label("Virtual copy: Copy 2");
 }

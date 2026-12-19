@@ -553,6 +553,7 @@ fn listed_photos(n: i64) -> Vec<rawlab_core::CatalogPhoto> {
             label: rawlab_core::ColorLabel::None,
             keywords: Vec::new(),
             collections: Vec::new(),
+            copy: None,
         })
         .collect()
 }
@@ -896,4 +897,39 @@ fn a_new_smart_collection_is_stored_shown_and_counted() {
     assert_eq!(app.library.photos().len(), 2);
     assert_eq!(app.status, "Changed the rules of \"Picks\"; it holds 2 photos.");
     h.run();
+}
+
+#[test]
+fn cmd_quote_makes_a_virtual_copy_with_its_own_edits() {
+    use rawlab_core::EditRecipe;
+    use rawlab_core::catalog::NewPhoto;
+    let catalog = TempCatalog::new("virtual-copy");
+    let Some(mut h) = app(&catalog) else { return };
+    let app = h.state_mut();
+    let c = app.catalog.as_mut().unwrap();
+    let photo = NewPhoto {
+        path: std::path::PathBuf::from("/photos/DSC01.ARW"),
+        file_size: 1,
+        ..Default::default()
+    };
+    let id = c.add(&photo, None).unwrap().0;
+    let bright = EditRecipe {
+        exposure: 1.0,
+        ..EditRecipe::default()
+    };
+    c.save_recipe(id, &bright).unwrap();
+    app.refresh_library();
+    app.library.select(Some(id));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Quote);
+    h.run();
+    let app = h.state_mut();
+    let copy = app.library.selected().expect("the copy is selected");
+    assert_ne!(copy, id);
+    let listed = app.library.photo(copy).unwrap();
+    assert_eq!(listed.copy, Some((id, "Copy 1".to_string())));
+    assert_eq!(listed.path, app.library.photo(id).unwrap().path);
+    assert!(app.status.contains("DSC01.ARW (Copy 1)"), "{}", app.status);
+    let c = app.catalog.as_ref().unwrap();
+    assert_eq!(c.recipe(copy).unwrap().exposure, 1.0);
+    assert_eq!(app.library.photos().len(), 2);
 }

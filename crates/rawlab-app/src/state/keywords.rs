@@ -112,6 +112,7 @@ mod tests {
             label: ColorLabel::None,
             keywords: keywords.iter().map(|k| k.to_string()).collect(),
             collections: Vec::new(),
+            copy: None,
         }
     }
 

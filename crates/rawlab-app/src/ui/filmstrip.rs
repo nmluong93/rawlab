@@ -58,7 +58,7 @@ pub fn filmstrip(
                         None if photo.has_thumbnail => out.want_thumbs.push(photo.id),
                         None => {}
                     }
-                    if response.on_hover_text(&photo.file_name).clicked() && current != Some(photo.id) {
+                    if response.on_hover_text(photo.display_name()).clicked() && current != Some(photo.id) {
                         out.open = Some(photo.id);
                     }
                 }

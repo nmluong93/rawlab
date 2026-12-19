@@ -16,6 +16,7 @@
 //! - `library`: the library folder (catalog file and copied photos) and finding it again.
 //! - `paths`: photo paths stored relative to the library folder.
 //! - `lock`: the lock file that keeps two computers from opening one library at once.
+//! - `virtual_copy`: virtual copies, a second version of a photo from the same original.
 //! - `thumbnail`: making, encoding and decoding the stored thumbnails.
 
 mod collections;
@@ -33,6 +34,7 @@ mod smart;
 mod sources;
 mod store;
 mod thumbnail;
+mod virtual_copy;
 
 pub use collections::{Collection, CollectionId, CollectionKind};
 pub use copy::{

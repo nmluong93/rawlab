@@ -327,6 +327,7 @@ impl RawlabApp {
                     self.close_compare();
                 }
                 Some(LibraryAction::Remove(id)) => self.confirm_remove = Some(id),
+                Some(LibraryAction::VirtualCopy(id)) => self.create_virtual_copy(id),
                 Some(LibraryAction::Mark(id, mark)) => {
                     if !self.library.is_selected(id) {
                         self.library.select(Some(id));
@@ -340,7 +341,7 @@ impl RawlabApp {
             let name = self
                 .library
                 .photo(id)
-                .map(|p| p.file_name.clone())
+                .map(|p| p.display_name())
                 .unwrap_or_default();
             match confirm_remove(ctx, &name) {
                 Some(true) => {
@@ -350,6 +351,24 @@ impl RawlabApp {
                 Some(false) => self.confirm_remove = None,
                 None => {}
             }
+        }
+    }
+
+    /// Make a virtual copy of a photo, list it and select it.
+    pub(super) fn create_virtual_copy(&mut self, id: PhotoId) {
+        let Some(catalog) = &mut self.catalog else { return };
+        match catalog.create_virtual_copy(id) {
+            Ok(copy) => {
+                self.refresh_library();
+                self.library.select(Some(copy));
+                let name = self
+                    .library
+                    .photo(copy)
+                    .map(|p| p.display_name())
+                    .unwrap_or_default();
+                self.status = format!("Made the virtual copy {name}. It renders from the same original.");
+            }
+            Err(e) => self.status = format!("Could not make a virtual copy: {e}"),
         }
     }
 

@@ -68,7 +68,8 @@ crates/
                   labels), keywords (shared by name, ignoring case), collections (sets of photos
                   gathered by hand), smart (smart collection rules, AND/OR/NOT), photo (the photo row and its query), history (edit history, snapshots), import, thumbnail, library (the
                   library folder), paths (relative photo paths), lock, sources (camera
-                  cards), copy (verified copy import into dated folders)
+                  cards), copy (verified copy import into dated folders), virtual_copy (a
+                  second version of a photo from the same original)
     src/camera_profile/  the user's DCP camera profiles: dcp (reading a file), library (the
                   library's Profiles folder, import, matching a profile to a camera)
     src/presets/  preset files: store (shared), develop presets, export presets

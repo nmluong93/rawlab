@@ -77,6 +77,7 @@ mod tests {
                 label: rawlab_core::ColorLabel::None,
                 keywords: Vec::new(),
                 collections: Vec::new(),
+                copy: None,
             })
             .collect()
     }

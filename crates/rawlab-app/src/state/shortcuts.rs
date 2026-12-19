@@ -31,6 +31,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Cmd+Shift+D",
         "Show technical info (render time, memory, recipe)",
     ),
+    s("Everywhere", "Cmd+'", "Make a virtual copy of the photo"),
     s("Everywhere", "1-5 / 0", "Rate / clear rating"),
     s("Everywhere", "P / X / U", "Pick / reject / unflag"),
     s(
