@@ -7,6 +7,7 @@
 //! - `copy`: copy import from a card into the library's dated folders, verified.
 //! - `sources`: camera cards among the mounted drives.
 //! - `history`: each photo's edit history and snapshots.
+//! - `keywords`: keywords and the photos that carry them.
 //! - `marks`: star ratings, pick/reject flags and color labels.
 //! - `import`: finding RAW files and adding them to a catalog.
 //! - `library`: the library folder (catalog file and copied photos) and finding it again.
@@ -17,6 +18,7 @@
 mod copy;
 mod history;
 mod import;
+mod keywords;
 mod library;
 mod lock;
 mod marks;
@@ -33,6 +35,8 @@ pub use copy::{
 pub use history::{Snapshot, SnapshotId};
 pub use import::{ImportReport, collect_raw_files, import_files, import_files_while};
 pub(crate) use import::{PhotoShape, ReadPhoto, in_import_pool, read_photo_shaped};
+pub(crate) use keywords::clean_keyword;
+pub use keywords::{MAX_KEYWORD_LEN, keyword_key, parse_keywords};
 pub use library::{
     CATALOG_FILE_NAME, LIBRARY_FOLDER_NAME, PHOTOS_FOLDER_NAME, catalog_file, create_library, find_library,
     is_library, mounted_volumes, open_library,

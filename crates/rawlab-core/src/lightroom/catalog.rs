@@ -5,6 +5,7 @@
 //! one) into a scratch folder, the copy is read, and the copy is deleted, so the original is
 //! only read and Lightroom's own lock is never touched.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
@@ -29,6 +30,8 @@ pub struct LrPhoto {
     pub settings: Option<LrSettings>,
     /// A virtual copy: a second set of edits for the same file.
     pub virtual_copy: bool,
+    /// The photo's keywords (the keyword itself, not its parents in Lightroom's hierarchy).
+    pub keywords: Vec<String>,
 }
 
 impl LrPhoto {
@@ -100,7 +103,7 @@ fn unique_suffix() -> u128 {
 
 /// The columns read per photo, in query order.
 const PHOTO_QUERY: &str = "
-    SELECT root.absolutePath, root.relativePathFromCatalog, folder.pathFromRoot,
+    SELECT image.id_local, root.absolutePath, root.relativePathFromCatalog, folder.pathFromRoot,
            file.baseName, file.extension, image.rating, image.pick, image.colorLabels,
            image.masterImage, settings.text
     FROM Adobe_images image
@@ -128,19 +131,21 @@ fn read_copy(copy: &Path) -> Result<LrCatalog, LightroomError> {
     let rows = stmt
         .query_map([], |r| {
             Ok(Row {
-                absolute: r.get(0)?,
-                relative_root: r.get(1)?,
-                folder: r.get(2)?,
-                base: r.get(3)?,
-                extension: r.get(4)?,
-                rating: r.get(5)?,
-                pick: r.get(6)?,
-                label: r.get(7)?,
-                master: r.get(8)?,
-                settings: r.get(9)?,
+                image: r.get(0)?,
+                absolute: r.get(1)?,
+                relative_root: r.get(2)?,
+                folder: r.get(3)?,
+                base: r.get(4)?,
+                extension: r.get(5)?,
+                rating: r.get(6)?,
+                pick: r.get(7)?,
+                label: r.get(8)?,
+                master: r.get(9)?,
+                settings: r.get(10)?,
             })
         })
         .map_err(sql)?;
+    let mut keywords = read_keywords(&conn);
     let mut out = LrCatalog::default();
     for row in rows {
         let row = row.map_err(sql)?;
@@ -152,9 +157,34 @@ fn read_copy(copy: &Path) -> Result<LrCatalog, LightroomError> {
             }
             None => None,
         };
-        out.photos.push(row.into_photo(settings));
+        let words = keywords.remove(&row.image).unwrap_or_default();
+        out.photos.push(row.into_photo(settings, words));
     }
     Ok(out)
+}
+
+/// Every image's keywords, by image id, cleaned for storing. A catalog without keyword tables
+/// has none.
+fn read_keywords(conn: &Connection) -> HashMap<i64, Vec<String>> {
+    let mut out: HashMap<i64, Vec<String>> = HashMap::new();
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT ki.image, k.name FROM AgLibraryKeywordImage ki
+         JOIN AgLibraryKeyword k ON k.id_local = ki.tag
+         WHERE k.name IS NOT NULL AND k.name != ''
+         ORDER BY ki.image, k.name",
+    ) else {
+        return out;
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) else {
+        return out;
+    };
+    for (image, name) in rows.flatten() {
+        // Cleaned as a typed keyword is (no separator or other control characters).
+        if let Some(name) = crate::catalog::clean_keyword(&name) {
+            out.entry(image).or_default().push(name);
+        }
+    }
+    out
 }
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
@@ -171,6 +201,7 @@ fn parse_settings(text: &str) -> Option<LrSettings> {
 }
 
 struct Row {
+    image: i64,
     absolute: Option<String>,
     relative_root: Option<String>,
     folder: Option<String>,
@@ -184,7 +215,7 @@ struct Row {
 }
 
 impl Row {
-    fn into_photo(self, settings: Option<LrSettings>) -> LrPhoto {
+    fn into_photo(self, settings: Option<LrSettings>, keywords: Vec<String>) -> LrPhoto {
         let folder = self.folder.unwrap_or_default();
         let mut file = self.base.unwrap_or_default();
         if let Some(ext) = self.extension.filter(|e| !e.is_empty()) {
@@ -213,6 +244,7 @@ impl Row {
             },
             settings,
             virtual_copy: self.master.is_some(),
+            keywords,
         }
     }
 }
@@ -277,6 +309,11 @@ mod tests {
             ],
         )
         .unwrap();
+        crate::synthetic::lightroom_keywords(
+            &lrcat,
+            &[(1, "Beach"), (1, "Family"), (1, "   "), (2, " Zo\u{1f}o ")],
+        )
+        .unwrap();
         let before = std::fs::read(&lrcat).unwrap();
         let scratch = dir.join("scratch");
         let cat = read_catalog(&lrcat, &scratch).unwrap();
@@ -298,6 +335,9 @@ mod tests {
         assert_eq!((p[1].flag, p[1].label), (Flag::Reject, ColorLabel::None));
         assert_eq!(p[1].settings, None, "not adjusted");
         assert!(p[2].virtual_copy);
+        assert_eq!(p[0].keywords, ["Beach", "Family"]);
+        assert_eq!(p[1].keywords, ["Zoo"]);
+        assert!(p[2].keywords.is_empty());
         assert_eq!((p[2].rating, p[2].label), (5, ColorLabel::Purple));
         assert_eq!(cat.unreadable_settings, 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -314,6 +354,7 @@ mod tests {
             label: ColorLabel::None,
             settings: None,
             virtual_copy: false,
+            keywords: Vec::new(),
         };
         assert_eq!(photo.locate(&dir), None);
         std::fs::create_dir_all(dir.join("Photos")).unwrap();

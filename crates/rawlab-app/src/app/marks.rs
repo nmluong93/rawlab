@@ -2,7 +2,7 @@
 //! move on) and storing the marks in the catalog.
 
 use super::RawlabApp;
-use crate::state::{Mark, Module, advance_target};
+use crate::state::{KeywordEdit, Mark, Module, advance_target};
 
 impl RawlabApp {
     /// 0-5 rate, 6-9 switch a color label, P picks, X rejects, U unflags: the Library
@@ -114,6 +114,29 @@ impl RawlabApp {
                 self.status = format!("Could not save the mark: {e}");
                 false
             }
+        }
+    }
+
+    /// Store a keyword change for the photos it applies to, then show it.
+    pub(super) fn edit_keywords(&mut self, edit: KeywordEdit) {
+        let ids = self.mark_targets();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(catalog) = &mut self.catalog else {
+            self.status = "There is no catalog, so keywords cannot be kept.".into();
+            return;
+        };
+        let stored = match &edit {
+            KeywordEdit::Add(names) => catalog.add_keywords(&ids, names),
+            KeywordEdit::Remove(name) => catalog.remove_keyword(&ids, name),
+        };
+        match stored {
+            Ok(()) => {
+                self.library.edit_keywords(&ids, &edit);
+                self.status = edit.status(ids.len());
+            }
+            Err(e) => self.status = format!("Could not save the keywords: {e}"),
         }
     }
 }

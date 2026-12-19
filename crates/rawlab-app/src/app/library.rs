@@ -10,8 +10,8 @@ use super::{RawlabApp, file_name};
 use crate::jobs::{Job, OpenRequest};
 use crate::state::{Module, import_status, open_dialog_extensions};
 use crate::ui::{
-    GridOutput, LibraryAction, confirm_remove, filmstrip, filter_bar, library_grid, loupe_bar, loupe_keys,
-    photo_info,
+    GridOutput, InfoAction, LibraryAction, confirm_remove, filmstrip, filter_bar, library_grid, loupe_bar,
+    loupe_keys, photo_info,
 };
 
 impl RawlabApp {
@@ -243,17 +243,27 @@ impl RawlabApp {
     pub(super) fn library_module(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let selected = self.library.selected().and_then(|id| self.library.photo(id));
         let missing = selected.is_some_and(|p| self.library.is_missing(p.id));
-        let info_mark = egui::Panel::right("info")
+        let targets = self.library.mark_targets().len();
+        let info = egui::Panel::right("info")
             .resizable(true)
             .default_size(260.0)
-            .show(ui, |ui| photo_info(ui, selected, missing))
+            .show(ui, |ui| {
+                let input = self.keyword_input.for_photo(selected.map(|p| p.id));
+                photo_info(ui, selected, missing, input, targets)
+            })
             .inner;
-        if let Some(mark) = info_mark {
-            self.mark(mark);
+        match info {
+            Some(InfoAction::Mark(mark)) => {
+                self.mark(mark);
+            }
+            Some(InfoAction::Keywords(edit)) => self.edit_keywords(edit),
+            None => {}
         }
         if self.library.total() > 0 {
             let changed = egui::Panel::top("library filter")
-                .show(ui, |ui| filter_bar(ui, self.library.filter()))
+                .show(ui, |ui| {
+                    filter_bar(ui, self.library.filter(), self.library.keywords())
+                })
                 .inner;
             if let Some(f) = changed {
                 self.library.set_filter(f);

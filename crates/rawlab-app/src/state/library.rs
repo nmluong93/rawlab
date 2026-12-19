@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use rawlab_core::catalog::ImportReport;
 use rawlab_core::{CatalogPhoto, PhotoId};
 
+use super::keywords::{KeywordEdit, keyword_counts};
 use super::library_filter::{LibraryFilter, Mark};
 
 /// The two modules, as in Lightroom: browse the catalog, or edit one photo.
@@ -32,6 +33,8 @@ pub struct LibraryState {
     selected: Option<PhotoId>,
     /// Every selected photo, the active one included, in the order they were picked.
     selection: Vec<PhotoId>,
+    /// Every keyword in the catalog with its photo count, kept with `all`.
+    keywords: Vec<(String, usize)>,
 }
 
 impl LibraryState {
@@ -40,6 +43,7 @@ impl LibraryState {
     /// when the photo is still listed.
     pub fn set_photos(&mut self, photos: Vec<CatalogPhoto>, exists: impl Fn(&Path) -> bool) {
         self.missing = photos.iter().filter(|p| !exists(&p.path)).map(|p| p.id).collect();
+        self.keywords = keyword_counts(&photos);
         self.all = photos;
         if self.selected.is_some_and(|id| self.photo(id).is_none()) {
             self.selected = None;
@@ -82,6 +86,21 @@ impl LibraryState {
             mark.apply(p);
         }
         self.refilter();
+    }
+
+    /// Change the keywords of photos (after the catalog stored the change), then filter
+    /// again.
+    pub fn edit_keywords(&mut self, ids: &[PhotoId], edit: &KeywordEdit) {
+        for p in self.all.iter_mut().filter(|p| ids.contains(&p.id)) {
+            edit.apply(p, &self.keywords);
+        }
+        self.keywords = keyword_counts(&self.all);
+        self.refilter();
+    }
+
+    /// Every keyword in the catalog with how many photos carry it, sorted by name.
+    pub fn keywords(&self) -> &[(String, usize)] {
+        &self.keywords
     }
 
     /// The photos a mark applies to: the selection, or the active photo alone.

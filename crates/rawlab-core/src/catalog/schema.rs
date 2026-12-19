@@ -60,6 +60,25 @@ pub(super) const MIGRATIONS: &[&str] = &[
     CREATE INDEX snapshots_photo ON snapshots (photo_id, id);",
     // 5 -> 6: color label (0 none, 1 red, 2 yellow, 3 green, 4 blue, 5 purple).
     "ALTER TABLE photos ADD COLUMN label INTEGER NOT NULL DEFAULT 0;",
+    // 6 -> 7: keywords, shared by name (case does not matter), and which photos carry them.
+    // `key` is the name folded by `keywords::keyword_key` (all of Unicode, not only ASCII as
+    // SQLite's NOCASE would). A keyword no photo carries any more is deleted by the trigger.
+    "CREATE TABLE keywords (
+        id            INTEGER PRIMARY KEY,
+        name          TEXT NOT NULL,
+        key           TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE photo_keywords (
+        photo_id      INTEGER NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
+        keyword_id    INTEGER NOT NULL REFERENCES keywords (id) ON DELETE CASCADE,
+        PRIMARY KEY (photo_id, keyword_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX photo_keywords_keyword ON photo_keywords (keyword_id);
+    CREATE TRIGGER keywords_unused AFTER DELETE ON photo_keywords
+    WHEN NOT EXISTS (SELECT 1 FROM photo_keywords WHERE keyword_id = OLD.keyword_id)
+    BEGIN
+        DELETE FROM keywords WHERE id = OLD.keyword_id;
+    END;",
 ];
 
 /// The schema version this build writes.

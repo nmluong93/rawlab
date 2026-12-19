@@ -4,7 +4,14 @@
 use rawlab_core::{CatalogPhoto, ColorLabel, Flag, PhotoId};
 
 use super::library_filter::{label_color, label_key, mark_row};
-use crate::state::{GRID_CELL, LibraryState, Mark, ThumbCache, grid_columns, stars};
+use crate::state::{GRID_CELL, KeywordEdit, LibraryState, Mark, ThumbCache, grid_columns, stars};
+
+/// What the user did in the info panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InfoAction {
+    Mark(Mark),
+    Keywords(KeywordEdit),
+}
 
 /// What the user did in the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,15 +273,22 @@ fn cell(
     action
 }
 
-/// Facts about the selected photo, with its rating and flag; returns a mark the user clicked.
-pub fn photo_info(ui: &mut egui::Ui, photo: Option<&CatalogPhoto>, missing: bool) -> Option<Mark> {
+/// The info panel for the active photo. Marks and keyword changes apply to the `targets`
+/// selected photos; `keyword_input` holds the keywords being typed.
+pub fn photo_info(
+    ui: &mut egui::Ui,
+    photo: Option<&CatalogPhoto>,
+    missing: bool,
+    keyword_input: &mut String,
+    targets: usize,
+) -> Option<InfoAction> {
     ui.heading("Info");
     ui.add_space(4.0);
     let Some(p) = photo else {
         ui.label("Select a photo. Double-click opens it in Develop.");
         return None;
     };
-    let mark = mark_row(ui, p.rating, p.flag, p.label);
+    let mut action = mark_row(ui, p.rating, p.flag, p.label).map(InfoAction::Mark);
     ui.add_space(4.0);
     egui::Grid::new("photo-info")
         .num_columns(2)
@@ -299,7 +313,64 @@ pub fn photo_info(ui: &mut egui::Ui, photo: Option<&CatalogPhoto>, missing: bool
     if missing {
         ui.colored_label(ui.visuals().error_fg_color, "The original file is missing.");
     }
-    mark
+    ui.add_space(8.0);
+    if let Some(edit) = keyword_section(ui, &p.keywords, keyword_input, targets) {
+        action = Some(InfoAction::Keywords(edit));
+    }
+    action
+}
+
+/// The active photo's keywords, each with a button that removes it, and a field to add more
+/// (separated by commas).
+fn keyword_section(
+    ui: &mut egui::Ui,
+    keywords: &[String],
+    input: &mut String,
+    targets: usize,
+) -> Option<KeywordEdit> {
+    let mut edit = None;
+    let label = ui.strong("Keywords");
+    let photos = if targets > 1 {
+        format!("the {targets} selected photos")
+    } else {
+        "this photo".to_string()
+    };
+    ui.horizontal_wrapped(|ui| {
+        if keywords.is_empty() {
+            ui.weak("None");
+        }
+        for k in keywords {
+            let button = ui.button(format!("{k} ✖"));
+            // Read out as words, not as the ✖ symbol.
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {k}")));
+            if button
+                .on_hover_text(format!("Remove \"{k}\" from {photos}"))
+                .clicked()
+            {
+                edit = Some(KeywordEdit::Remove(k.clone()));
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        let field = ui
+            .add(
+                egui::TextEdit::singleline(input)
+                    .hint_text("Add keywords, separated by commas")
+                    .desired_width(180.0),
+            )
+            .labelled_by(label.id);
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let names = rawlab_core::catalog::parse_keywords(input);
+        let add = ui
+            .add_enabled(!names.is_empty(), egui::Button::new("Add"))
+            .on_hover_text(format!("Add to {photos}"))
+            .clicked();
+        if (add || entered) && !names.is_empty() {
+            edit = Some(KeywordEdit::Add(names));
+            input.clear();
+        }
+    });
+    edit
 }
 
 /// Ask before removing a photo from the catalog. `Some(true)`: remove, `Some(false)`: cancel,
