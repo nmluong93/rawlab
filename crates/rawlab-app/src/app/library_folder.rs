@@ -165,6 +165,8 @@ impl RawlabApp {
         self.lock.released = Arc::default();
         self.lock.heartbeat = false;
         self.lock.disconnected = false;
+        // Looked at on the next frame, once the library's photos are counted.
+        self.backup.check = true;
         self.gate = None;
         self.reload_camera_profiles();
         self.refresh_library();

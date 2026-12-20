@@ -15,6 +15,7 @@
 //! - `crop_edit`: the Crop & Straighten tool.
 //! - `curve_edit`: point curve editing.
 //! - `export_dialog`: export dialog choices and messages.
+//! - `backup`: the status line of a catalog backup.
 //! - `batch_export`: export targets, file naming and batch progress.
 //! - `files`: export naming, Open dialog formats, preview sizing.
 //! - `launch`: command-line arguments and the smoke test.
@@ -41,6 +42,7 @@
 
 mod auto;
 mod autosave;
+mod backup;
 mod batch_export;
 mod card_import;
 mod collections;
@@ -80,6 +82,7 @@ mod white_balance;
 
 pub use auto::{AutoResult, AutoTarget, run_auto};
 pub use autosave::{AUTOSAVE_RETRY, Autosave, UI_CATALOG_BUSY_WAIT};
+pub use backup::backup_status;
 pub use batch_export::{BatchProgress, ExportSource, naming_example, plan_targets};
 pub use card_import::import_status;
 pub use card_import::{Destination, ImportDialog, ImportMode, copy_fraction, copy_status};

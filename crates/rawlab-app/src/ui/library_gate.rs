@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use rawlab_core::catalog::BackupSchedule;
+
 use crate::state::{Gate, gate_text};
 
 /// What the user chose on the library screen or in the File menu.
@@ -15,6 +17,10 @@ pub enum LibraryChoice {
     /// Open a library that another computer seems to hold, after the user confirmed.
     TakeOver(PathBuf),
     Close,
+    /// Back up the open library's catalog now.
+    BackUpNow,
+    /// Back catalogs up on this schedule from now on.
+    BackupSchedule(BackupSchedule),
 }
 
 /// The full-window screen for `gate`. `recent` lists libraries to reopen in one click.
@@ -97,6 +103,7 @@ pub fn library_menu(
     open: Option<&Path>,
     recent: &[PathBuf],
     busy: bool,
+    backup: BackupSchedule,
 ) -> Option<LibraryChoice> {
     let mut choice = None;
     ui.menu_button("File", |ui| {
@@ -128,6 +135,26 @@ pub fn library_menu(
         if busy {
             ui.label("Wait for the import to finish to switch libraries.");
         }
+        ui.separator();
+        if ui
+            .add_enabled(open.is_some(), egui::Button::new("Back up catalog now"))
+            .on_hover_text("Copy the catalog into the library's Backups folder (the newest 10 are kept)")
+            .clicked()
+        {
+            choice = Some(LibraryChoice::BackUpNow);
+        }
+        ui.menu_button("Back up catalog automatically", |ui| {
+            for schedule in BackupSchedule::ALL {
+                if ui.radio(backup == schedule, schedule.label()).clicked() {
+                    choice = Some(LibraryChoice::BackupSchedule(schedule));
+                }
+            }
+            ui.label(
+                egui::RichText::new("Checked when a library opens.")
+                    .small()
+                    .weak(),
+            );
+        });
     });
     choice
 }

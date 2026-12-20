@@ -11,7 +11,8 @@ use rawlab_core::export::Resize;
 use crate::state::{EditorState, Slider};
 
 use super::{
-    ExportDialogAction, ExportDialogInfo, PanelPhoto, PanelResponse, PanelState, develop_panel, export_dialog,
+    ExportDialogAction, ExportDialogInfo, LibraryChoice, PanelPhoto, PanelResponse, PanelState,
+    develop_panel, export_dialog, library_menu,
 };
 use rawlab_core::presets::ExportOptions;
 
@@ -462,6 +463,52 @@ fn output_sharpening_turns_on_for_matte_paper_at_high() {
         (s.target, s.amount),
         (SharpenFor::MattePaper, SharpenAmount::High)
     );
+}
+
+/// The File menu with a library open at `/lib`, keeping the last choice.
+fn file_menu(open: bool) -> Harness<'static, (rawlab_core::catalog::BackupSchedule, Option<LibraryChoice>)> {
+    Harness::builder().with_size([500.0, 400.0]).build_ui_state(
+        move |ui, (schedule, choice): &mut (rawlab_core::catalog::BackupSchedule, Option<LibraryChoice>)| {
+            let lib = std::path::Path::new("/lib");
+            if let Some(c) = library_menu(ui, open.then_some(lib), &[], false, *schedule) {
+                *choice = Some(c);
+            }
+        },
+        Default::default(),
+    )
+}
+
+#[test]
+fn the_file_menu_backs_up_the_catalog_and_sets_its_schedule() {
+    use rawlab_core::catalog::BackupSchedule;
+    let mut h = file_menu(true);
+    h.run();
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Back up catalog now").click();
+    h.run();
+    assert_eq!(h.state().1, Some(LibraryChoice::BackUpNow));
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Back up catalog automatically").hover();
+    h.run();
+    h.get_by_label("Once a day").click();
+    h.run();
+    assert_eq!(
+        h.state().1,
+        Some(LibraryChoice::BackupSchedule(BackupSchedule::Daily))
+    );
+}
+
+#[test]
+fn backing_up_needs_an_open_library() {
+    let mut h = file_menu(false);
+    h.run();
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Back up catalog now").click();
+    h.run();
+    assert_eq!(h.state().1, None);
 }
 
 #[test]

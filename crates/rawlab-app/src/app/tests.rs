@@ -1128,3 +1128,62 @@ fn output_sharpening_makes_an_exported_edge_crisper() {
         assert!(sharp > plain, "{name} bits: sharpened {sharp}, plain {plain}");
     }
 }
+
+#[test]
+fn a_library_with_photos_is_backed_up_when_it_opens_and_on_request() {
+    use rawlab_core::catalog::{NewPhoto, list_backups};
+    let catalog = TempCatalog::new("backup");
+    let Some(mut h) = app(&catalog) else {
+        eprintln!("skipped: no GPU");
+        return;
+    };
+    let folder = h.state().library_folder.clone().expect("a library is open");
+    // An empty library has nothing to lose, so opening it made no backup.
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(30)));
+    h.run();
+    assert!(list_backups(&folder).is_empty());
+
+    let app = h.state_mut();
+    let photo = NewPhoto {
+        path: PathBuf::from("/photos/DSC01.ARW"),
+        file_size: 1,
+        ..Default::default()
+    };
+    app.catalog.as_mut().unwrap().add(&photo, None).unwrap();
+    // Opening it again: the weekly backup is due, as there is none yet. It runs quietly.
+    app.open_library(&folder, false);
+    let status = app.status.clone();
+    h.run();
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(30)));
+    h.run();
+    let backups = list_backups(&folder);
+    assert_eq!(backups.len(), 1, "{}", h.state().status);
+    assert_eq!(
+        h.state().status,
+        status,
+        "a scheduled backup does not take the status bar"
+    );
+    assert_eq!(
+        rawlab_core::Catalog::read_library_id(&backups[0].0),
+        h.state().catalog.as_ref().unwrap().library_id().ok()
+    );
+
+    // Opening it again within the week makes no other one.
+    h.state_mut().open_library(&folder, false);
+    h.run();
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(30)));
+    h.run();
+    assert_eq!(list_backups(&folder).len(), 1);
+
+    // File > Back up catalog now always makes one, and says where.
+    h.state_mut().back_up_catalog_now();
+    h.run();
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(30)));
+    h.run();
+    assert_eq!(list_backups(&folder).len(), 2);
+    assert!(
+        h.state().status.starts_with("Catalog backed up to"),
+        "{}",
+        h.state().status
+    );
+}

@@ -9,9 +9,13 @@ impl RawlabApp {
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             let busy = self.importing.is_some() || self.copying.is_some();
-            if let Some(choice) =
-                library_menu(ui, self.library_folder.as_deref(), &self.settings.recent, busy)
-            {
+            if let Some(choice) = library_menu(
+                ui,
+                self.library_folder.as_deref(),
+                &self.settings.recent,
+                busy,
+                self.settings.backup,
+            ) {
                 self.library_choice(choice);
             }
             if self.gate.is_some() {

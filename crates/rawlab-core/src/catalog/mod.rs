@@ -3,6 +3,7 @@
 //! folder, which can sit on any drive. Originals are only read.
 //!
 //! - `store`: [`Catalog`], its errors and row types.
+//! - `backup`: catalog backups in the library's `Backups` folder, on a schedule.
 //! - `schema`: the table layout and its migrations.
 //! - `copy`: copy import from a card into the library's dated folders, verified.
 //! - `sources`: camera cards among the mounted drives.
@@ -19,6 +20,7 @@
 //! - `virtual_copy`: virtual copies, a second version of a photo from the same original.
 //! - `thumbnail`: making, encoding and decoding the stored thumbnails.
 
+mod backup;
 mod collections;
 mod copy;
 mod history;
@@ -36,6 +38,9 @@ mod store;
 mod thumbnail;
 mod virtual_copy;
 
+pub use backup::{
+    BACKUPS_FOLDER_NAME, BackupSchedule, KEEP_BACKUPS, backup_due, backups_folder, last_backup, list_backups,
+};
 pub use collections::{Collection, CollectionId, CollectionKind};
 pub use copy::{
     CardPhoto, CopyProgress, CopyReport, CopyTarget, copy_photos, copy_verified, date_folder, day_of,

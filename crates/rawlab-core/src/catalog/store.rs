@@ -41,6 +41,8 @@ pub enum CatalogError {
     SmartCollection,
     #[error("only a smart collection made by this version of rawlab has rules to change")]
     NotSmartCollection,
+    #[error("could not back up the catalog: {0}")]
+    Backup(String),
 }
 
 /// An open catalog. Each thread opens its own (SQLite connections are not shared); the file is

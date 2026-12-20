@@ -17,6 +17,7 @@
 //! - `marks`: star ratings and pick / reject flags.
 //! - `lightroom_catalog`: Import Lightroom catalog, on a worker.
 //! - `card_import`: the import window: read a card, copy photos into the library.
+//! - `backup`: catalog backups, when a library opens and from the File menu.
 //! - `library_folder`: which library is open: launch, open, create, close, its lock.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
 //! - `settings`: Copy / Paste, Sync and presets.
@@ -27,6 +28,7 @@
 //! - `auto`: Auto requests, run on a worker and applied to the open photo.
 
 mod auto;
+mod backup;
 mod card_import;
 mod collections;
 mod compare;

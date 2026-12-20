@@ -1,10 +1,11 @@
 //! Settings that belong to this computer, not to a library: which library was open
-//! last, the recent ones, and how the grid is sorted. Kept in the user's settings folder, never inside the app bundle (an update
+//! last, the recent ones, how the grid is sorted and how often catalogs are backed up. Kept in the user's settings folder, never inside the app bundle (an update
 //! replaces it) and never inside a library (another computer has other settings).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use rawlab_core::catalog::BackupSchedule;
 use serde::{Deserialize, Serialize};
 
 /// Recent libraries kept for the File menu.
@@ -25,11 +26,20 @@ pub struct Settings {
     pub copy_to: Option<PathBuf>,
     /// The Library grid's order. One this build cannot read (from a newer build) falls back
     /// to the default alone, keeping the other settings.
-    #[serde(deserialize_with = "lenient_sort")]
+    #[serde(deserialize_with = "lenient")]
     pub library_sort: super::LibrarySort,
+    /// How often the open library's catalog is backed up when it opens. A choice from a newer
+    /// build falls back to the default alone.
+    #[serde(deserialize_with = "lenient")]
+    pub backup: BackupSchedule,
 }
 
-fn lenient_sort<'de, D: serde::Deserializer<'de>>(d: D) -> Result<super::LibrarySort, D::Error> {
+/// Read a value, or its default when this build cannot read it.
+fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
     let value = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
