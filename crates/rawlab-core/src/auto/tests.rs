@@ -104,6 +104,29 @@ fn proxy_follows_the_cfa_layout_and_black_levels() {
 }
 
 #[test]
+fn an_rgb_frame_gives_the_same_proxy_colors() {
+    let f = crate::synthetic::rgb_frame(64, 48, |_, _| [0.2, 0.5, 0.7]);
+    let p = AnalysisProxy::from_frame(&f);
+    assert!(!p.is_empty());
+    for px in &p.pixels {
+        assert!(
+            px.cam
+                .iter()
+                .zip([0.2, 0.5, 0.7])
+                .all(|(a, b)| (a - b).abs() < 1e-3),
+            "{:?}",
+            px.cam
+        );
+    }
+    let mut short = f.clone();
+    short.data.truncate(64 * 48);
+    assert!(
+        AnalysisProxy::from_frame(&short).is_empty(),
+        "too few samples for RGB"
+    );
+}
+
+#[test]
 fn a_fourth_cfa_color_gives_an_empty_proxy_not_a_panic() {
     let mut f = flat_frame(64, 48, [0.3; 3]);
     f.cfa = [0, 1, 3, 2];

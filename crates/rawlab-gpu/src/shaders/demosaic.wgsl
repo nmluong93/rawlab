@@ -1,13 +1,15 @@
 // Pass 1, once per photo: black/white normalization and demosaic, bilinear (mode 0) or
-// gradient-corrected (mode 1, Malvar-He-Cutler).
+// gradient-corrected (mode 1, Malvar-He-Cutler). Mode 2 is an RGB frame (a linear DNG, in an
+// rgba16uint texture): normalization only, with per-channel black levels.
 // Output: linear camera RGB (before white balance) in an rgba16float texture.
-// Must match rawlab_core::develop::{demosaic_bilinear, demosaic_gradient_corrected}.
+// Must match rawlab_core::develop::{demosaic_bilinear, demosaic_gradient_corrected,
+// normalize_rgb}.
 
 struct DemosaicParams {
     // CFA colors of the 2x2 tile in order (0,0) (1,0) (0,1) (1,1); 0 R, 1 G, 2 B.
     cfa: vec4<u32>,
     black: vec4<f32>,
-    // x = white level, y = width, z = height, w = mode (0 bilinear, 1 gradient-corrected)
+    // x = white level, y = width, z = height, w = mode (0 bilinear, 1 gradient-corrected, 2 RGB)
     info: vec4<f32>,
     // Gradient-corrected only: per-channel gains the mosaic is balanced with (r, g, b, unused).
     gains: vec4<f32>,
@@ -22,6 +24,11 @@ fn tile_index(x: i32, y: i32) -> u32 {
 
 @fragment
 fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    if (P.info.w > 1.5) {
+        let raw = vec3<f32>(textureLoad(raw_tex, vec2<i32>(i32(pos.x), i32(pos.y)), 0).rgb);
+        let v = max((raw - P.black.xyz) / (vec3<f32>(P.info.x) - P.black.xyz), vec3<f32>(0.0));
+        return vec4<f32>(round_to_f16(v.x), round_to_f16(v.y), round_to_f16(v.z), 1.0);
+    }
     if (P.info.w > 0.5) {
         return gradient_corrected(i32(pos.x), i32(pos.y));
     }

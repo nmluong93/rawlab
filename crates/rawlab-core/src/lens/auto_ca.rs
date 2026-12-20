@@ -101,7 +101,13 @@ struct Edge {
 /// should read red at `r * k[0]` and blue at `r * k[1]`. `None` when the photo has too few clear
 /// edges to tell; a channel whose fit is unclear gets 1.
 pub fn estimate_lateral_ca(frame: &RawFrame) -> Option<[f32; 2]> {
-    if frame.width < 64 || frame.height < 64 || frame.data.len() < (frame.width * frame.height) as usize {
+    // Measured on the mosaic. A linear DNG was interpolated (and usually corrected) by the
+    // program that wrote it, so it gets no measurement.
+    if frame.layout != crate::decode::SensorLayout::Bayer
+        || frame.width < 64
+        || frame.height < 64
+        || frame.data.len() < (frame.width * frame.height) as usize
+    {
         return None;
     }
     let planes = [0u8, 1, 2].map(|c| Plane::new(frame, c));

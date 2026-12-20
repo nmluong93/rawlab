@@ -4,7 +4,7 @@
 use crate::color::Mat3;
 use crate::lens::{PhotoLens, estimate_lateral_ca};
 
-use super::{DecodeError, Orientation, RawFrame};
+use super::{DecodeError, Orientation, RawFrame, SensorLayout};
 
 /// Sensor samples as a decoder hands them over.
 pub(crate) enum Samples<'a> {
@@ -12,7 +12,7 @@ pub(crate) enum Samples<'a> {
     Float(&'a [f32]),
 }
 
-/// Everything a backend reports about a Bayer sensor image, in backend-neutral form.
+/// Everything a backend reports about a sensor image, in backend-neutral form.
 /// [`build_frame`] turns it into a [`RawFrame`]; keeping that step separate lets it be tested
 /// without RAW files.
 pub(crate) struct SensorImage<'a> {
@@ -21,9 +21,11 @@ pub(crate) struct SensorImage<'a> {
     /// Full sensor size, including masked borders.
     pub width: usize,
     pub height: usize,
-    /// CFA colors at sensor positions (0,0), (1,0), (0,1), (1,1) as (x, y).
+    /// Bayer, or three samples per pixel (`samples` then holds width * height * 3 values).
+    pub layout: SensorLayout,
+    /// CFA colors at sensor positions (0,0), (1,0), (0,1), (1,1) as (x, y). Unused for RGB.
     pub cfa: [u8; 4],
-    /// Black levels at the same four sensor positions.
+    /// Black levels at the same four sensor positions; for RGB, red, green, blue and unused.
     pub black: [f32; 4],
     pub white: f32,
     /// As-shot multipliers (R, G, B, E); non-finite or non-positive means "not recorded".
@@ -45,7 +47,8 @@ pub(crate) fn build_frame(s: SensorImage<'_>) -> Result<RawFrame, DecodeError> {
             s.width, s.height
         )));
     }
-    let needed = s.width * s.height;
+    let spp = s.layout.samples();
+    let needed = s.width * s.height * spp;
     let have = match s.samples {
         Samples::Integer(v) => v.len(),
         Samples::Float(v) => v.len(),
@@ -55,7 +58,8 @@ pub(crate) fn build_frame(s: SensorImage<'_>) -> Result<RawFrame, DecodeError> {
             "image data is truncated ({have} of {needed} samples)"
         )));
     }
-    if s.cfa.iter().any(|&c| c > 2) {
+    let rgb = s.layout == SensorLayout::Rgb;
+    if !rgb && s.cfa.iter().any(|&c| c > 2) {
         return Err(DecodeError::Unsupported(
             "CFA colors other than red, green and blue".into(),
         ));
@@ -71,24 +75,30 @@ pub(crate) fn build_frame(s: SensorImage<'_>) -> Result<RawFrame, DecodeError> {
         let at = |dx: usize, dy: usize| a[((y0 + dy) % 2) * 2 + (x0 + dx) % 2];
         [at(0, 0), at(1, 0), at(0, 1), at(1, 1)]
     };
-    let cfa = shifted(s.cfa);
-    let black_idx = shifted([0, 1, 2, 3]);
-    let black_raw = black_idx.map(|i| s.black[i as usize]);
+    // RGB has no mosaic: its black levels are per channel, and the CFA is never read.
+    let (cfa, black_raw) = if rgb {
+        ([0, 1, 1, 2], s.black)
+    } else {
+        let black_idx = shifted([0, 1, 2, 3]);
+        (shifted(s.cfa), black_idx.map(|i| s.black[i as usize]))
+    };
+    // The samples of row `row` inside the crop.
+    let row_range = |row: usize| (row * s.width + x0) * spp..(row * s.width + x0 + w) * spp;
 
     let (data, black, white) = match s.samples {
         Samples::Integer(v) => {
-            let mut out = Vec::with_capacity(w * h);
+            let mut out = Vec::with_capacity(w * h * spp);
             for row in y0..y0 + h {
-                out.extend_from_slice(&v[row * s.width + x0..row * s.width + x0 + w]);
+                out.extend_from_slice(&v[row_range(row)]);
             }
             (out, black_raw, s.white)
         }
         Samples::Float(v) => {
             let scale = 65535.0 / s.white;
-            let mut out = Vec::with_capacity(w * h);
+            let mut out = Vec::with_capacity(w * h * spp);
             for row in y0..y0 + h {
                 out.extend(
-                    v[row * s.width + x0..row * s.width + x0 + w]
+                    v[row_range(row)]
                         .iter()
                         .map(|&f| (f * scale).clamp(0.0, 65535.0) as u16),
                 );
@@ -110,6 +120,7 @@ pub(crate) fn build_frame(s: SensorImage<'_>) -> Result<RawFrame, DecodeError> {
         model: s.model,
         width: w as u32,
         height: h as u32,
+        layout: s.layout,
         cfa,
         black,
         white,

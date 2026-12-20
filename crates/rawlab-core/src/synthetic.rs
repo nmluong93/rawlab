@@ -6,7 +6,7 @@ use std::path::Path;
 use rusqlite::{Connection, params};
 
 use crate::color;
-use crate::decode::{Orientation, RawFrame};
+use crate::decode::{Orientation, RawFrame, SensorLayout};
 
 const BLACK: f32 = 512.0;
 const WHITE: f32 = 16383.0;
@@ -18,6 +18,7 @@ fn frame(w: u32, h: u32, data: Vec<u16>) -> RawFrame {
         model: format!("{w}x{h}"),
         width: w,
         height: h,
+        layout: SensorLayout::Bayer,
         cfa: RGGB,
         black: [BLACK; 4],
         white: WHITE,
@@ -57,6 +58,26 @@ pub fn pattern_frame(w: u32, h: u32, f: impl Fn(u32, u32) -> [f32; 3]) -> RawFra
         }
     }
     frame(w, h, data)
+}
+
+/// An RGB frame (a linear DNG) whose camera RGB at (x, y) is `f(x, y)` (0..1), with a
+/// different black level per channel so a mix-up shows.
+pub fn rgb_frame(w: u32, h: u32, f: impl Fn(u32, u32) -> [f32; 3]) -> RawFrame {
+    let black = [BLACK, BLACK + 64.0, BLACK - 64.0];
+    let mut data = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let rgb = f(x, y);
+            for c in 0..3 {
+                data.push((black[c] + rgb[c].clamp(0.0, 1.0) * (WHITE - black[c])).round() as u16);
+            }
+        }
+    }
+    RawFrame {
+        layout: SensorLayout::Rgb,
+        black: [black[0], black[1], black[2], 0.0],
+        ..frame(w, h, data)
+    }
 }
 
 /// A Bayer frame whose camera RGB is `rgb` (0..1) everywhere.

@@ -8,7 +8,7 @@ use crate::lens::{PhotoLens, lens_name, read_sony_profile};
 use super::metadata::text;
 use super::{
     DecodeError, Orientation, PhotoMetadata, PhotoSummary, PreviewImage, Ratio, RawDecoder, RawFrame,
-    Samples, SensorImage, build_frame,
+    Samples, SensorImage, SensorLayout, build_frame,
 };
 
 /// Pure-Rust decoder backed by the `rawler` crate.
@@ -46,7 +46,11 @@ impl RawDecoder for RawlerDecoder {
         // Lens facts are optional: a file whose metadata cannot be read still opens.
         let lens =
             std::panic::catch_unwind(|| lens_from_rawler(&source, &img.clean_make)).unwrap_or_default();
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame_from_rawler(img, lens)))
+        // Only a DNG may hold an RGB image. Other formats with three samples per pixel (Sony
+        // and Nikon small RAWs, Sigma Foveon) arrive white balanced or converted from YCbCr,
+        // which the camera matrix does not describe, so they stay refused.
+        let dng = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dng"));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame_from_rawler(img, lens, dng)))
             .map_err(|_| DecodeError::Corrupt("the decoder failed on this file".into()))?
     }
 
@@ -181,38 +185,31 @@ fn lens_from_rawler(source: &rawler::rawsource::RawSource, make: &str) -> PhotoL
     }
 }
 
-fn frame_from_rawler(img: rawler::RawImage, lens: PhotoLens) -> Result<RawFrame, DecodeError> {
+fn frame_from_rawler(img: rawler::RawImage, lens: PhotoLens, dng: bool) -> Result<RawFrame, DecodeError> {
     use rawler::rawimage::{RawImageData, RawPhotometricInterpretation};
 
-    let cfa = match &img.photometric {
-        RawPhotometricInterpretation::Cfa(cfg) => cfg.cfa.clone(),
-        _ => {
-            return Err(DecodeError::Unsupported(
-                "only Bayer-sensor RAW files are supported in this version".into(),
-            ));
+    let layout = sensor_layout(&img.photometric, img.cpp, dng)?;
+    let cfa_colors = match &img.photometric {
+        RawPhotometricInterpretation::Cfa(cfg) => {
+            let tile = |f: &dyn Fn(usize, usize) -> usize| [f(0, 0), f(1, 0), f(0, 1), f(1, 1)];
+            tile(&|x, y| cfg.cfa.color_at(y, x)).map(|c| c.min(255) as u8)
         }
+        _ => [0, 1, 1, 2],
     };
-    if img.cpp != 1 || cfa.width != 2 || cfa.height != 2 {
-        return Err(DecodeError::Unsupported(format!(
-            "sensor pattern {} ({}x{}) is not a 2x2 Bayer pattern; X-Trans and similar sensors \
-             arrive with the LibRaw backend",
-            cfa.name, cfa.width, cfa.height
-        )));
-    }
-    let tile = |f: &dyn Fn(usize, usize) -> usize| [f(0, 0), f(1, 0), f(0, 1), f(1, 1)];
-    let cfa_colors = tile(&|x, y| cfa.color_at(y, x)).map(|c| c.min(255) as u8);
-    let bl = img.blacklevel.as_bayer_array();
-    let black = if img.blacklevel.levels.len() == 1 {
-        [bl[0]; 4]
-    } else {
-        bl
+    let black = black_levels(
+        &img.blacklevel
+            .levels
+            .iter()
+            .map(|r| r.as_f32())
+            .collect::<Vec<_>>(),
+        layout,
+    );
+    // A linear DNG may give a white level per channel; the highest is the scale.
+    let whites: Vec<f32> = match layout {
+        SensorLayout::Bayer => img.whitelevel.as_bayer_array().to_vec(),
+        SensorLayout::Rgb => img.whitelevel.0.iter().map(|&v| v as f32).collect(),
     };
-    let white = img
-        .whitelevel
-        .as_bayer_array()
-        .iter()
-        .cloned()
-        .fold(0.0f32, f32::max);
+    let white = whites.into_iter().fold(0.0f32, f32::max);
     let crop = img
         .crop_area
         .or(img.active_area)
@@ -226,6 +223,7 @@ fn frame_from_rawler(img: rawler::RawImage, lens: PhotoLens) -> Result<RawFrame,
         model: img.clean_model.clone(),
         width: img.width,
         height: img.height,
+        layout,
         cfa: cfa_colors,
         black,
         white,
@@ -236,6 +234,47 @@ fn frame_from_rawler(img: rawler::RawImage, lens: PhotoLens) -> Result<RawFrame,
         lens,
         samples,
     })
+}
+
+/// How the decoded samples are laid out: a 2x2 Bayer mosaic, or three samples per pixel in a
+/// DNG (a linear DNG). Anything else (X-Trans, monochrome, four-color sensors, the small
+/// RGB RAWs of other formats) is refused.
+pub(super) fn sensor_layout(
+    photometric: &rawler::rawimage::RawPhotometricInterpretation,
+    cpp: usize,
+    dng: bool,
+) -> Result<SensorLayout, DecodeError> {
+    use rawler::rawimage::RawPhotometricInterpretation as P;
+    match (photometric, cpp) {
+        (P::Cfa(cfg), 1) if cfg.cfa.width == 2 && cfg.cfa.height == 2 => Ok(SensorLayout::Bayer),
+        (P::Cfa(cfg), _) => Err(DecodeError::Unsupported(format!(
+            "sensor pattern {} ({}x{}) is not a 2x2 Bayer pattern",
+            cfg.cfa.name, cfg.cfa.width, cfg.cfa.height
+        ))),
+        (P::LinearRaw | P::BlackIsZero, 3) if dng => Ok(SensorLayout::Rgb),
+        (P::LinearRaw | P::BlackIsZero, 3) => Err(DecodeError::Unsupported(
+            "reduced-size RGB RAW files (such as small or medium RAW) are not supported; \
+             shoot full-size RAW"
+                .into(),
+        )),
+        (_, n) => Err(DecodeError::Unsupported(format!(
+            "images with {n} sample(s) per pixel and no color filter (monochrome) are not \
+             supported"
+        ))),
+    }
+}
+
+/// Black levels in [`RawFrame::black`] order from the decoder's list: one value for all,
+/// one per Bayer tile position, or one per RGB channel.
+pub(super) fn black_levels(levels: &[f32], layout: SensorLayout) -> [f32; 4] {
+    match (layout, levels) {
+        (_, []) => [0.0; 4],
+        (SensorLayout::Rgb, [r, g, b, ..]) => [*r, *g, *b, 0.0],
+        // Exactly one per 2x2 tile position. A larger repeat pattern (a 4x4 DNG
+        // BlackLevelRepeatDim gives 16) is not in tile order, so its first level stands for all.
+        (SensorLayout::Bayer, [a, b, c, d]) => [*a, *b, *c, *d],
+        (_, [v, ..]) => [*v; 4],
+    }
 }
 
 fn pick_color_matrix(img: &rawler::RawImage) -> Mat3 {

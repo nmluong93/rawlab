@@ -58,15 +58,39 @@ impl Orientation {
     }
 }
 
-/// A decoded Bayer RAW image plus the metadata the develop pipeline needs.
+/// How the samples in [`RawFrame::data`] are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SensorLayout {
+    /// One sample per photosite under a 2x2 Bayer color filter (`RawFrame::cfa`). The
+    /// pipeline demosaics it.
+    #[default]
+    Bayer,
+    /// Three samples per pixel, camera red, green and blue, already interpolated: a linear
+    /// DNG. `cfa` is unused and `black` holds the red, green and blue black levels.
+    Rgb,
+}
+
+impl SensorLayout {
+    /// Samples per pixel.
+    pub const fn samples(self) -> usize {
+        match self {
+            Self::Bayer => 1,
+            Self::Rgb => 3,
+        }
+    }
+}
+
+/// A decoded RAW image plus the metadata the develop pipeline needs.
 ///
-/// `data` holds the cropped sensor values, one `u16` per photosite, row-major.
+/// `data` holds the cropped sensor values, row-major: one `u16` per photosite for a Bayer
+/// sensor, three per pixel for [`SensorLayout::Rgb`].
 #[derive(Clone)]
 pub struct RawFrame {
     pub make: String,
     pub model: String,
     pub width: u32,
     pub height: u32,
+    pub layout: SensorLayout,
     /// Color of each photosite in the repeating 2x2 tile, in order (0,0), (1,0), (0,1), (1,1)
     /// as (x, y). 0 = red, 1 = green, 2 = blue.
     pub cfa: [u8; 4],
@@ -92,6 +116,7 @@ impl std::fmt::Debug for RawFrame {
         f.debug_struct("RawFrame")
             .field("camera", &self.camera_name())
             .field("size", &(self.width, self.height))
+            .field("layout", &self.layout)
             .field("cfa", &self.cfa)
             .field("black", &self.black)
             .field("white", &self.white)

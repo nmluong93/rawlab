@@ -36,7 +36,9 @@ impl AnalysisProxy {
     /// fourth color.
     pub fn from_frame(frame: &RawFrame) -> Self {
         let (tiles_w, tiles_h) = (frame.width / 2, frame.height / 2);
-        let expected = frame.width as usize * frame.height as usize;
+        let rgb = frame.layout == crate::decode::SensorLayout::Rgb;
+        let spp = frame.layout.samples();
+        let expected = frame.width as usize * frame.height as usize * spp;
         // The decoder rejects non-RGB CFAs, but `RawFrame` is public: never index past blue.
         let rgb_cfa = frame.cfa.iter().all(|&c| c <= 2);
         if tiles_w == 0 || tiles_h == 0 || frame.data.len() < expected || !rgb_cfa {
@@ -61,8 +63,15 @@ impl AnalysisProxy {
                             for (i, &c) in frame.cfa.iter().enumerate() {
                                 let x = tx * 2 + (i as u32 & 1);
                                 let y = ty * 2 + (i as u32 >> 1);
-                                let raw = frame.data[y as usize * frame.width as usize + x as usize] as f32;
-                                let v = ((raw - frame.black[i]) / range[i]).max(0.0);
+                                // An RGB frame reads the tile's channel at each of its four
+                                // pixels (one red, two green, one blue: the same weights).
+                                let at = y as usize * frame.width as usize + x as usize;
+                                let (raw, b) = if rgb {
+                                    (frame.data[at * 3 + c as usize], c as usize)
+                                } else {
+                                    (frame.data[at], i)
+                                };
+                                let v = ((raw as f32 - frame.black[b]) / range[b]).max(0.0);
                                 clipped += (v >= CLIP_LEVEL) as u32;
                                 sum[c as usize] += v.min(1.0);
                                 count[c as usize] += 1;

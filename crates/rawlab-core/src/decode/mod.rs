@@ -18,7 +18,7 @@ mod sensor;
 mod summary;
 
 pub use decoder::{DecodeError, RAW_EXTENSIONS, RawDecoder, decode_file, default_decoder, is_raw_path};
-pub use frame::{Orientation, RawFrame};
+pub use frame::{Orientation, RawFrame, SensorLayout};
 pub use metadata::{PhotoMetadata, Ratio};
 pub use rawler_backend::RawlerDecoder;
 pub(crate) use sensor::{Samples, SensorImage, build_frame};
