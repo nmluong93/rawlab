@@ -1609,6 +1609,20 @@ mod libraries {
     }
 
     #[test]
+    fn the_backup_schedule_is_kept_and_an_unknown_one_resets_alone() {
+        use rawlab_core::catalog::BackupSchedule;
+        let mut s = Settings::default();
+        assert_eq!(s.backup, BackupSchedule::Weekly);
+        s.backup = BackupSchedule::Daily;
+        s.remember(&p("/lib"), None);
+        assert_eq!(Settings::from_json(&s.to_json()).backup, BackupSchedule::Daily);
+        let newer = s.to_json().replace("\"daily\"", "\"hourly\"");
+        let read = Settings::from_json(&newer);
+        assert_eq!(read.backup, BackupSchedule::Weekly);
+        assert_eq!(read.recent, s.recent);
+    }
+
+    #[test]
     fn recent_libraries_are_newest_first_without_repeats() {
         let mut s = Settings::default();
         for i in 0..RECENT_LIBRARIES + 2 {

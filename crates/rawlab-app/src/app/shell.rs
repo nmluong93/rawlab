@@ -91,6 +91,8 @@ pub struct RawlabApp {
     pub(super) library_folder: Option<PathBuf>,
     /// Keeps other computers out of the open library; refreshed by `start_heartbeat`.
     pub(super) lock: super::library_folder::LockState,
+    /// The open library's catalog backups.
+    pub(super) backup: super::backup::BackupState,
     /// Why no library is open, shown instead of the modules; `None` while one is open.
     pub(super) gate: Option<Gate>,
     /// This computer's settings (last and recent libraries) and where they are saved.
@@ -181,6 +183,7 @@ impl RawlabApp {
             catalog_path: None,
             library_folder: None,
             lock: Default::default(),
+            backup: Default::default(),
             gate: None,
             settings: Settings::default(),
             settings_path: None,
@@ -236,6 +239,12 @@ impl RawlabApp {
                 Job::Straightened(generation, angle) => self.straightened(generation, angle),
                 Job::Synced(done, failed) => self.synced(done, failed),
                 Job::LockRefreshed(folder, result) => self.lock_refreshed(folder, result),
+                Job::BackedUp {
+                    run,
+                    folder,
+                    manual,
+                    result,
+                } => self.backed_up(run, &folder, manual, result),
                 Job::Auto {
                     path,
                     revision,
@@ -343,6 +352,11 @@ impl RawlabApp {
             LibraryChoice::TryAgain(folder) => self.find_and_open_library(&folder),
             LibraryChoice::TakeOver(folder) => self.open_library(&folder, true),
             LibraryChoice::Close => self.close_library_and_forget(),
+            LibraryChoice::BackUpNow => self.back_up_catalog_now(),
+            LibraryChoice::BackupSchedule(schedule) => {
+                self.settings.backup = schedule;
+                self.save_settings();
+            }
         }
     }
 
@@ -366,6 +380,7 @@ impl eframe::App for RawlabApp {
         self.autosave(&ctx);
         self.reload_if_demosaic_changed(&ctx);
         self.start_heartbeat(&ctx);
+        self.start_due_backup(&ctx);
 
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &ctx));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
