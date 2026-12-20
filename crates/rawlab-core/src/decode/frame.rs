@@ -66,7 +66,8 @@ pub enum SensorLayout {
     #[default]
     Bayer,
     /// Three samples per pixel, camera red, green and blue, already interpolated: a linear
-    /// DNG. `cfa` is unused and `black` holds the red, green and blue black levels.
+    /// DNG, or a Fujifilm X-Trans mosaic interpolated at decode. `cfa` is
+    /// unused and `black` holds the red, green and blue black levels.
     Rgb,
 }
 
