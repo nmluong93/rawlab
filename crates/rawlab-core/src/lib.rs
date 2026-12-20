@@ -18,6 +18,7 @@ pub mod local;
 pub mod naming;
 pub mod presets;
 pub mod recipe;
+pub mod sidecar;
 pub mod straighten;
 pub mod synthetic;
 

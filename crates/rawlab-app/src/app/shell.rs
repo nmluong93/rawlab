@@ -93,6 +93,10 @@ pub struct RawlabApp {
     pub(super) lock: super::library_folder::LockState,
     /// The open library's catalog backups.
     pub(super) backup: super::backup::BackupState,
+    /// Save metadata to files is running.
+    pub(super) writing_sidecars: bool,
+    /// File > Save metadata to files was chosen; started on the next frame.
+    pub(super) save_metadata_requested: bool,
     /// Why no library is open, shown instead of the modules; `None` while one is open.
     pub(super) gate: Option<Gate>,
     /// This computer's settings (last and recent libraries) and where they are saved.
@@ -184,6 +188,8 @@ impl RawlabApp {
             library_folder: None,
             lock: Default::default(),
             backup: Default::default(),
+            writing_sidecars: false,
+            save_metadata_requested: false,
             gate: None,
             settings: Settings::default(),
             settings_path: None,
@@ -239,6 +245,7 @@ impl RawlabApp {
                 Job::Straightened(generation, angle) => self.straightened(generation, angle),
                 Job::Synced(done, failed) => self.synced(done, failed),
                 Job::LockRefreshed(folder, result) => self.lock_refreshed(folder, result),
+                Job::SidecarsWritten(report) => self.sidecars_written(report),
                 Job::BackedUp {
                     run,
                     folder,
@@ -353,6 +360,7 @@ impl RawlabApp {
             LibraryChoice::TakeOver(folder) => self.open_library(&folder, true),
             LibraryChoice::Close => self.close_library_and_forget(),
             LibraryChoice::BackUpNow => self.back_up_catalog_now(),
+            LibraryChoice::SaveMetadata => self.save_metadata_requested = true,
             LibraryChoice::BackupSchedule(schedule) => {
                 self.settings.backup = schedule;
                 self.save_settings();
@@ -381,6 +389,9 @@ impl eframe::App for RawlabApp {
         self.reload_if_demosaic_changed(&ctx);
         self.start_heartbeat(&ctx);
         self.start_due_backup(&ctx);
+        if std::mem::take(&mut self.save_metadata_requested) {
+            self.save_metadata_to_files(&ctx);
+        }
 
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &ctx));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));

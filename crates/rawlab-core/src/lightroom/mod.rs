@@ -29,3 +29,4 @@ pub use import::{CatalogImport, import_catalog};
 pub(crate) use mapping::map_settings;
 pub use preset::{ImportedPreset, PRESET_EXTENSIONS, read_preset, read_preset_text};
 pub use settings::{LrSettings, LrValue};
+pub(crate) use xmp::decode_entities;

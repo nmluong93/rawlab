@@ -1217,3 +1217,49 @@ fn closing_the_library_stops_its_backup_and_keeps_the_closing_message() {
         .unwrap_or(0);
     assert_eq!(partials, 0);
 }
+
+#[test]
+fn cmd_s_saves_the_selected_photos_metadata_beside_the_original() {
+    use rawlab_core::catalog::NewPhoto;
+    use rawlab_core::sidecar::sidecar_recipe;
+    let catalog = TempCatalog::new("sidecar");
+    let Some(mut h) = app(&catalog) else {
+        eprintln!("skipped: no GPU");
+        return;
+    };
+    let originals = catalog.0.join("originals");
+    std::fs::create_dir_all(&originals).unwrap();
+    let raw = originals.join("DSC01.ARW");
+    std::fs::write(&raw, b"raw").unwrap();
+    let app = h.state_mut();
+    let c = app.catalog.as_mut().unwrap();
+    let id = c
+        .add(
+            &NewPhoto {
+                path: raw.clone(),
+                file_size: 3,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .0;
+    let warm = rawlab_core::EditRecipe {
+        exposure: 0.5,
+        ..Default::default()
+    };
+    c.save_recipe(id, &warm).unwrap();
+    c.set_rating(&[id], 5).unwrap();
+    app.refresh_library();
+    app.library.select(Some(id));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run();
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(30)));
+    h.run();
+    let status = h.state().status.clone();
+    assert_eq!(status, "Saved metadata to 1 XMP file.");
+    let text = std::fs::read_to_string(originals.join("DSC01.xmp")).unwrap();
+    assert!(text.contains("xmp:Rating=\"5\""), "{text}");
+    assert_eq!(sidecar_recipe(&text).unwrap().unwrap(), warm);
+    assert_eq!(std::fs::read(&raw).unwrap(), b"raw");
+}

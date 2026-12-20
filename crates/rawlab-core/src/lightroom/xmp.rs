@@ -248,7 +248,7 @@ const MAX_ENTITY: usize = 10;
 
 /// Replace the XML entities (`&amp;`, `&#10;`, ...) in `s`. An unknown one is kept as is. Each
 /// `&` looks only a few bytes ahead for its `;`, so the time stays linear in the length.
-fn decode_entities(s: &str) -> String {
+pub(crate) fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(amp) = rest.find('&') {
