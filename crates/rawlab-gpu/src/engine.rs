@@ -130,6 +130,11 @@ impl Engine {
             .map(|r| r.total_allocated_bytes)
     }
 
+    /// The longest side of a photo this device can develop (its largest texture).
+    pub fn max_image_side(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
+    }
+
     /// Wait until all submitted GPU work has finished (benchmarks and tests).
     pub fn wait_idle(&self) {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());

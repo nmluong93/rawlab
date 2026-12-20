@@ -239,12 +239,21 @@ mod hex_bytes {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
         let text = String::deserialize(d)?;
-        if text.len() % 2 != 0 {
+        let bytes = text.as_bytes();
+        if bytes.len() % 2 != 0 {
             return Err(D::Error::custom("odd hex length"));
         }
-        (0..text.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(D::Error::custom))
+        // Byte by byte, so any other character is an error, never a bad slice.
+        let digit = |b: u8| {
+            (b as char)
+                .to_digit(16)
+                .ok_or_else(|| D::Error::custom("not a hex digit"))
+        };
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[hi, lo]| Ok((digit(*hi)? * 16 + digit(*lo)?) as u8))
             .collect()
     }
 }
@@ -404,6 +413,9 @@ mod tests {
         let back: Mask = serde_json::from_str(&json).unwrap();
         assert_eq!(back, m);
         assert!(serde_json::from_str::<Mask>(&json.replace("00ff", "0ff")).is_err());
+        // Not hex, and a two-byte character where digits belong: errors, never panics.
+        assert!(serde_json::from_str::<Mask>(&json.replace("00ff", "zz00")).is_err());
+        assert!(serde_json::from_str::<Mask>(&json.replace("00ff", "a\u{e9}0")).is_err());
     }
 
     #[test]

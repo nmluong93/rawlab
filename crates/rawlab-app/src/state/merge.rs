@@ -66,13 +66,14 @@ pub fn merged_path(first: &Path, kind: MergeKind, exists: impl Fn(&Path) -> bool
         .expect("some name is free")
 }
 
-/// The lens's focal length in sensor pixels, for the panorama's projection. The sensor size is
-/// not in the file, so a full-frame sensor (36 mm across its long side) is assumed, which is
-/// right for the Sony A7 series.
-pub fn focal_px(focal_mm: Option<f32>, long_side_px: u32) -> Option<f32> {
+/// The lens's focal length in sensor pixels, for the panorama's projection. The sensor's long
+/// side is 36 mm divided by the camera's crop factor (from lensfun); without one, full frame
+/// is assumed, which is right for the Sony A7 series.
+pub fn focal_px(focal_mm: Option<f32>, long_side_px: u32, crop_factor: Option<f32>) -> Option<f32> {
+    let sensor_mm = 36.0 / crop_factor.filter(|c| *c > 0.0).unwrap_or(1.0);
     focal_mm
         .filter(|f| *f > 0.0)
-        .map(|f| f / 36.0 * long_side_px as f32)
+        .map(|f| f / sensor_mm * long_side_px as f32)
 }
 
 /// The status line after a merge.
@@ -152,10 +153,12 @@ mod tests {
 
     #[test]
     fn focal_length_becomes_pixels_on_a_full_frame_sensor() {
-        assert_eq!(focal_px(Some(36.0), 6000), Some(6000.0));
-        assert_eq!(focal_px(Some(18.0), 6000), Some(3000.0));
-        assert_eq!(focal_px(None, 6000), None);
-        assert_eq!(focal_px(Some(0.0), 6000), None);
+        assert_eq!(focal_px(Some(36.0), 6000, None), Some(6000.0));
+        assert_eq!(focal_px(Some(18.0), 6000, Some(1.0)), Some(3000.0));
+        // APS-C: a 24 mm sensor across, so the same lens spans more pixels.
+        assert_eq!(focal_px(Some(18.0), 6000, Some(1.5)), Some(4500.0));
+        assert_eq!(focal_px(None, 6000, None), None);
+        assert_eq!(focal_px(Some(0.0), 6000, None), None);
     }
 
     #[test]

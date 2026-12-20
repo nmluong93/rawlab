@@ -24,13 +24,19 @@ pub enum MergeError {
     Mismatch(String),
 }
 
-/// Frames to merge must have the same size and sensor layout.
+/// The smallest frame side that can be merged.
+const MIN_SIDE: u32 = 16;
+
+/// Frames to merge must have the same size and sensor layout, and not be tiny.
 fn check_alike(frames: &[RawFrame]) -> Result<(), MergeError> {
     let [first, rest @ ..] = frames else {
         return Err(MergeError::TooFew);
     };
     if rest.is_empty() {
         return Err(MergeError::TooFew);
+    }
+    if first.width.min(first.height) < MIN_SIDE {
+        return Err(MergeError::Mismatch("the photos are too small".into()));
     }
     for f in rest {
         if (f.width, f.height) != (first.width, first.height) {

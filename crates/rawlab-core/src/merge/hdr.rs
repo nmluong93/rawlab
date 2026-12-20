@@ -2,9 +2,11 @@
 //! all of them. The merge happens on the sensor samples (before demosaic), so the result is
 //! an ordinary RAW the pipeline develops like any other, saved as a DNG.
 //!
-//! Frames are lined up to the darkest one by a translation (`align`), in whole 2x2 cells so a
-//! Bayer pattern keeps its phase. Their exposure ratios are measured from the pixels, so no
-//! metadata is needed. Each sample is the weighted mean of the frames' values scaled to the
+//! Frames are sorted from dark to bright, and each is lined up with the next by a translation
+//! (`align`), in whole 2x2 cells so a Bayer pattern keeps its phase; the shifts add up to each
+//! frame's place against the darkest. Exposure ratios are measured between neighbours the same
+//! way and multiplied, so even a wide bracket (8 EV and more) has well exposed pixels to
+//! compare at every step, and no metadata is needed. Each sample is the weighted mean of the frames' values scaled to the
 //! darkest exposure: a frame counts more the longer its exposure (less noise) and not at all
 //! where it is clipped.
 
@@ -35,20 +37,20 @@ pub fn merge_hdr(frames: &[RawFrame]) -> Result<HdrMerge, MergeError> {
     super::check_alike(frames)?;
     let planes: Vec<Plane> = frames.iter().map(Plane::of_frame).collect();
     let mean = |p: &Plane| p.v.iter().sum::<f32>() / p.v.len().max(1) as f32;
-    let reference = (0..frames.len())
-        .min_by(|&a, &b| mean(&planes[a]).total_cmp(&mean(&planes[b])))
-        .expect("at least two frames");
-    // Shifts in full-size pixels, always even.
-    let shifts: Vec<(i32, i32)> = planes
-        .iter()
-        .map(|p| {
-            let (dx, dy) = translation(&planes[reference], p, MAX_SHIFT / 2);
-            (dx * 2, dy * 2)
-        })
-        .collect();
-    let ratios: Vec<f32> = (0..frames.len())
-        .map(|i| exposure_ratio(&frames[reference], &frames[i], shifts[i]))
-        .collect();
+    let mut order: Vec<usize> = (0..frames.len()).collect();
+    order.sort_by(|&a, &b| mean(&planes[a]).total_cmp(&mean(&planes[b])));
+    let reference = order[0];
+    // Shifts against the darkest frame in full-size pixels (always even), and exposure
+    // against it, chained from neighbour to neighbour.
+    let mut shifts = vec![(0i32, 0i32); frames.len()];
+    let mut ratios = vec![1.0f32; frames.len()];
+    for pair in order.windows(2) {
+        let (prev, cur) = (pair[0], pair[1]);
+        let (dx, dy) = translation(&planes[prev], &planes[cur], MAX_SHIFT / 2);
+        let step = (dx * 2, dy * 2);
+        shifts[cur] = (shifts[prev].0 + step.0, shifts[prev].1 + step.1);
+        ratios[cur] = ratios[prev] * exposure_ratio(&frames[prev], &frames[cur], step);
+    }
 
     let base = &frames[reference];
     let (w, h) = (base.width as usize, base.height as usize);
@@ -184,6 +186,33 @@ mod tests {
             }
         }
         assert!(worst < 0.05, "worst relative error {worst}");
+    }
+
+    #[test]
+    fn a_wide_bracket_chains_its_exposures() {
+        // Five frames two stops apart (8 EV): the darkest and brightest share almost no well
+        // exposed pixels, so their ratio must come through the frames between.
+        let wide = |x: u32, y: u32| {
+            let t = (x as f32 / 95.0 + y as f32 / 300.0).min(1.0);
+            let v = 0.002 * 8000f32.powf(t);
+            [v, v * 0.8, v * 0.6]
+        };
+        let gains = [1.0, 16.0, 1.0 / 16.0, 4.0, 0.25];
+        let frames: Vec<RawFrame> = gains
+            .iter()
+            .map(|&g| synthetic::pattern_frame(96, 64, |x, y| wide(x, y).map(|v| v * g)))
+            .collect();
+        let merged = merge_hdr(&frames).unwrap();
+        assert!((merged.exposure_ev - 4.0).abs() < 0.15, "{}", merged.exposure_ev);
+        let mut worst = 0.0f32;
+        for y in (0..64).step_by(2) {
+            for x in (0..96).step_by(2) {
+                let want = (wide(x as u32, y as u32)[0] / 16.0).min(1.0);
+                let got = radiance(&merged.frame, x, y);
+                worst = worst.max((got - want).abs() / want.max(0.002));
+            }
+        }
+        assert!(worst < 0.08, "worst relative error {worst}");
     }
 
     #[test]

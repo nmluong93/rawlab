@@ -162,6 +162,9 @@ fn run(info: &ModelInfo, rgba: &[u8], width: u32, height: u32) -> TractResult<Ma
         )));
     }
     let (mh, mw) = (shape[shape.len() - 2], shape[shape.len() - 1]);
+    if mh == 0 || mw == 0 {
+        return Err(TractError::msg("the model's output is empty"));
+    }
     let mut v: Vec<f32> = view.iter().take(mh * mw).copied().collect();
     if info.output == Output::Logits {
         v.iter_mut().for_each(|x| *x = 1.0 / (1.0 + (-*x).exp()));

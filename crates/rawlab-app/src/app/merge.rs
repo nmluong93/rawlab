@@ -35,8 +35,13 @@ impl RawlabApp {
         }
         self.merging = Some(kind);
         self.status = format!("{}: merging {} photos...", kind.label(), sources.len());
+        let max_side = self.engine.max_image_side();
         self.jobs.spawn(ctx, move || {
-            Job::Merged(kind, run_merge(kind, &sources, &catalog_path))
+            // A panic in the merge must still end it, or no merge could start again.
+            let run = std::panic::AssertUnwindSafe(|| run_merge(kind, &sources, &catalog_path, max_side));
+            let result = std::panic::catch_unwind(run)
+                .unwrap_or_else(|_| Err("the merge failed unexpectedly".to_string()));
+            Job::Merged(kind, result)
         });
     }
 
@@ -56,11 +61,13 @@ impl RawlabApp {
     }
 }
 
-/// Decode, merge, write and import. Runs on a worker with its own catalog connection.
+/// Decode, merge, write and import. Runs on a worker with its own catalog connection. A
+/// panorama is kept within `max_side`, the largest photo the GPU can develop.
 fn run_merge(
     kind: MergeKind,
     sources: &[PathBuf],
     catalog_path: &Path,
+    max_side: u32,
 ) -> Result<(PathBuf, PhotoId), String> {
     let decoder = rawlab_core::decode::default_decoder();
     let name = |p: &Path| {
@@ -81,7 +88,9 @@ fn run_merge(
         MergeKind::Panorama => {
             let focal_mm = metadata.focal_length.map(|r| r.num as f32 / r.den as f32);
             let long_side = frames[0].width.max(frames[0].height);
-            let pano = stitch(&frames, focal_px(focal_mm, long_side)).map_err(|e| e.to_string())?;
+            let crop = frames[0].lens.crop_factor;
+            let focal = focal_px(focal_mm, long_side, crop);
+            let pano = stitch(&frames, focal, max_side).map_err(|e| e.to_string())?;
             (pano.frame, 0.0)
         }
     };

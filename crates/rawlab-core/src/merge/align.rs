@@ -75,9 +75,9 @@ fn bitmaps(p: &Plane) -> (Vec<bool>, Vec<bool>) {
     let counts = p.v.iter().map(|&v| (v - m).abs() > band).collect();
     (above, counts)
 }
+
 /// The share of compared pixels that disagree when `b` is moved by (dx, dy) against `a`. A
 /// share, not a count, so a shift that only shrinks the overlap does not look better.
-/// Pixels that disagree when `b` is moved by (dx, dy) against `a`.
 fn mismatch(
     a: &(Vec<bool>, Vec<bool>),
     b: &(Vec<bool>, Vec<bool>),
