@@ -19,8 +19,8 @@ use crate::state::{
     SettingsDialog, THUMB_CACHE_CAPACITY, ThumbCache, ViewState, dialog_stays_open,
 };
 use crate::ui::{
-    LibraryChoice, PanelPhoto, PanelResponse, PanelState, develop_panel, filmstrip, histogram_view,
-    history_panel, library_gate, presets_section, shortcuts_window, view_bar,
+    LibraryChoice, PanelPhoto, PanelResponse, PanelState, capture_shortcut_key, develop_panel, filmstrip,
+    histogram_view, history_panel, library_gate, presets_section, shortcuts_window, view_bar,
 };
 
 pub struct RawlabApp {
@@ -62,6 +62,8 @@ pub struct RawlabApp {
     pub(super) snapshot_name: String,
     /// The keyboard shortcuts window is open.
     pub(super) show_shortcuts: bool,
+    /// The shortcuts window's key editor.
+    pub(super) shortcut_editor: crate::state::ShortcutEditor,
     /// Time from submitting a render until the GPU finished it.
     pub(super) last_render: Arc<Mutex<Option<Duration>>>,
     pub(super) jobs: Jobs,
@@ -157,6 +159,7 @@ impl RawlabApp {
             histogram: None,
             histogram_requests: HistogramRequests::default(),
             show_shortcuts: false,
+            shortcut_editor: Default::default(),
             copied: None,
             copy_groups: GroupChoice::default(),
             settings_dialog: None,
@@ -384,6 +387,9 @@ impl eframe::App for RawlabApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_jobs(&ctx);
+        if capture_shortcut_key(&ctx, &mut self.settings.shortcuts, &mut self.shortcut_editor) {
+            self.save_settings();
+        }
         self.shortcuts(&ctx);
         self.autosave(&ctx);
         self.reload_if_demosaic_changed(&ctx);
@@ -403,7 +409,14 @@ impl eframe::App for RawlabApp {
             Module::Library => self.library_module(ui, &ctx),
             Module::Develop => self.develop_module(ui),
         }
-        shortcuts_window(&ctx, &mut self.show_shortcuts);
+        if shortcuts_window(
+            &ctx,
+            &mut self.show_shortcuts,
+            &mut self.settings.shortcuts,
+            &mut self.shortcut_editor,
+        ) {
+            self.save_settings();
+        }
         self.show_settings_dialog(&ctx);
         self.import_window(&ctx);
         if self.export_dialog && self.show_export_dialog(&ctx) {

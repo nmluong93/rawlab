@@ -45,7 +45,7 @@ pub use library_gate::{LibraryChoice, library_gate, library_menu};
 pub use loupe::{loupe_bar, loupe_keys};
 pub use photo_info::{InfoAction, photo_info};
 pub use settings_dialogs::{DialogResult, PresetAction, presets_section, settings_dialog};
-pub use shortcuts::shortcuts_window;
+pub use shortcuts::{capture_shortcut_key, shortcuts_window};
 pub use smart_editor::{SmartEditorAnswer, smart_editor};
 pub use view_bar::view_bar;
 

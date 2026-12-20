@@ -445,6 +445,56 @@ fn export_button_opens_the_dialog_and_cancel_closes_it() {
 }
 
 #[test]
+fn a_custom_export_key_opens_the_dialog_and_the_old_one_does_not() {
+    use crate::state::{Command, KeyCombo};
+    let catalog = TempCatalog::new("custom-export-key");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    let custom = KeyCombo::new(true, false, egui::Key::K);
+    h.state_mut()
+        .settings
+        .shortcuts
+        .set(Command::Export, custom)
+        .unwrap();
+    let old = Command::Export.default_combo();
+    h.key_press_modifiers(old.modifiers(), old.key);
+    h.run();
+    assert!(!h.state().export_dialog, "the old key no longer exports");
+    h.key_press_modifiers(custom.modifiers(), custom.key);
+    h.run();
+    assert!(h.state().export_dialog);
+}
+
+#[test]
+fn a_key_pressed_for_the_shortcut_editor_reaches_nothing_else() {
+    use crate::state::Command;
+    let catalog = TempCatalog::new("capture-key");
+    let Some(mut h) = app(&catalog) else { return };
+    let app = h.state_mut();
+    app.library.set_photos(listed_photos(3), |_| true);
+    app.library.select(Some(rawlab_core::PhotoId(1)));
+    h.key_press(egui::Key::E);
+    h.run_steps(2);
+    assert!(h.state().loupe.open);
+    let app = h.state_mut();
+    app.show_shortcuts = true;
+    app.shortcut_editor.start(Command::Export);
+    // Esc would leave the loupe; here it only cancels the key change.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.state().loupe.open, "the loupe did not see Esc");
+    assert_eq!(h.state().shortcut_editor.capturing, None);
+    // A new key goes to the editor, not to the grid's Cmd+A.
+    h.state_mut().shortcut_editor.start(Command::Export);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run();
+    assert_eq!(
+        h.state().settings.shortcuts.combo(Command::Export),
+        crate::state::KeyCombo::new(true, false, egui::Key::K)
+    );
+}
+
+#[test]
 fn library_button_returns_to_the_grid() {
     let catalog = TempCatalog::new("back-to-library");
     let Some(mut h) = app(&catalog) else { return };

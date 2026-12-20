@@ -12,7 +12,7 @@ use crate::state::{EditorState, Slider};
 
 use super::{
     ExportDialogAction, ExportDialogInfo, LibraryChoice, PanelPhoto, PanelResponse, PanelState,
-    develop_panel, export_dialog, library_menu,
+    capture_shortcut_key, develop_panel, export_dialog, library_menu, shortcuts_window,
 };
 use rawlab_core::presets::ExportOptions;
 
@@ -1322,4 +1322,50 @@ fn the_grid_menu_makes_a_virtual_copy() {
         h.state().action,
         Some(LibraryAction::VirtualCopy(rawlab_core::PhotoId(1)))
     );
+}
+
+/// The shortcuts window, open, with its keymap and editor.
+fn shortcuts() -> Harness<'static, (bool, crate::state::Keymap, crate::state::ShortcutEditor, bool)> {
+    Harness::builder().with_size([600.0, 1400.0]).build_ui_state(
+        |ui, (open, keymap, editor, changed)| {
+            let ctx = ui.ctx().clone();
+            *changed |= capture_shortcut_key(&ctx, keymap, editor);
+            *changed |= shortcuts_window(&ctx, open, keymap, editor);
+        },
+        (true, Default::default(), Default::default(), false),
+    )
+}
+
+#[test]
+fn the_shortcuts_window_changes_a_key_and_resets_it() {
+    use crate::state::{Command, KeyCombo};
+    let mut h = shortcuts();
+    h.run();
+    h.get_by_label(Command::Export.label()).click();
+    h.run();
+    assert_eq!(h.state().2.capturing, Some(Command::Export));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run();
+    let wanted = KeyCombo::new(true, false, egui::Key::K);
+    assert_eq!(h.state().1.combo(Command::Export), wanted);
+    assert!(h.state().3, "the change is reported so the app saves it");
+    h.get_by_label("Reset").click();
+    h.run();
+    assert_eq!(h.state().1, crate::state::Keymap::default());
+}
+
+#[test]
+fn the_shortcuts_window_refuses_a_taken_key() {
+    use crate::state::Command;
+    let mut h = shortcuts();
+    h.run();
+    h.get_by_label(Command::Export.label()).click();
+    h.run();
+    let open = Command::Open.default_combo();
+    h.key_press_modifiers(open.modifiers(), open.key);
+    h.run();
+    assert_eq!(h.state().1, crate::state::Keymap::default());
+    let message = h.state().2.message.clone().expect("a refusal is shown");
+    h.get_by_label(&message);
+    assert!(h.query_by_label("Reset all keys").is_some());
 }

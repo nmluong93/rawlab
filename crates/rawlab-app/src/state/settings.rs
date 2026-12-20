@@ -32,6 +32,9 @@ pub struct Settings {
     /// build falls back to the default alone.
     #[serde(deserialize_with = "lenient")]
     pub backup: BackupSchedule,
+    /// The keys the user gave commands (only those changed).
+    #[serde(deserialize_with = "lenient")]
+    pub shortcuts: super::Keymap,
 }
 
 /// Read a value, or its default when this build cannot read it.
