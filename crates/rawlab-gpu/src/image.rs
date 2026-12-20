@@ -2,7 +2,7 @@
 
 use rawlab_core::develop::{Demosaic, PROFILE_MAX_ENTRIES, demosaic_gains};
 use rawlab_core::recipe::{MAX_DABS, MAX_SPOTS};
-use rawlab_core::{Orientation, RawFrame};
+use rawlab_core::{Orientation, RawFrame, SensorLayout};
 use wgpu::util::DeviceExt;
 
 use crate::guides::{Guides, LocalTextures};
@@ -188,6 +188,10 @@ impl DevelopBinding {
     }
 }
 
+/// The demosaic shader's mode for an RGB frame (a linear DNG): normalize only. Modes 0 and 1
+/// are [`Demosaic::shader_mode`].
+const RGB_MODE: u32 = 2;
+
 impl GpuImage {
     /// Upload sensor data and run the once-per-photo passes (demosaic, mip chain).
     pub(crate) fn upload(
@@ -208,6 +212,22 @@ impl GpuImage {
             depth_or_array_layers: 1,
         };
 
+        // A Bayer mosaic is one sample per pixel. A linear DNG has three, padded to four
+        // because GPUs have no three-channel 16-bit texture format.
+        let rgb = frame.layout == SensorLayout::Rgb;
+        let padded: Vec<u16>;
+        let (format, samples): (_, &[u16]) = if rgb {
+            padded = frame
+                .data
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|&[r, g, b]| [r, g, b, 0])
+                .collect();
+            (wgpu::TextureFormat::Rgba16Uint, &padded)
+        } else {
+            (wgpu::TextureFormat::R16Uint, &frame.data)
+        };
         let raw = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
@@ -216,12 +236,12 @@ impl GpuImage {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R16Uint,
+                format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            bytemuck::cast_slice(&frame.data),
+            bytemuck::cast_slice(samples),
         );
 
         let mip_levels = 32 - w.max(h).leading_zeros();
@@ -249,7 +269,12 @@ impl GpuImage {
         let uniform = DemosaicUniform {
             cfa: frame.cfa.map(u32::from),
             black: frame.black,
-            info: [frame.white, w as f32, h as f32, demosaic.shader_mode() as f32],
+            info: [
+                frame.white,
+                w as f32,
+                h as f32,
+                if rgb { RGB_MODE } else { demosaic.shader_mode() } as f32,
+            ],
             gains: {
                 let g = demosaic_gains(frame);
                 [g[0], g[1], g[2], 0.0]

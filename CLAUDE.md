@@ -135,7 +135,10 @@ crates/
      up to version 3, gradient-corrected (Malvar-He-Cutler) from version 4. The
      gradient-corrected one balances the mosaic with the as-shot gains and divides them back
      out, so the base stays camera RGB. A version change that switches the demosaic rebuilds
-     the base image (`app/develop.rs` `reload_if_demosaic_changed`).
+     the base image (`app/develop.rs` `reload_if_demosaic_changed`). A linear DNG (`SensorLayout::Rgb`,
+     three samples per pixel, already interpolated) skips the demosaic: the same pass only
+     normalizes it with per-channel black levels (shader mode 2, `develop::normalize_rgb`).
+     X-Trans and monochrome files are still refused.
   2. Per change: per-pixel adjustments (exposure, white balance, camera profile, contrast,
      tone, curves, HSL, color grading, masks) are fused into one shader; Color Grading runs
      last, in Oklab after the color mixer (`shaders/color_grade.wgsl`), then Effects

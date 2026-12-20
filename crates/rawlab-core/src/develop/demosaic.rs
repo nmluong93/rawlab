@@ -3,7 +3,7 @@
 
 use rayon::prelude::*;
 
-use crate::decode::RawFrame;
+use crate::decode::{RawFrame, SensorLayout};
 use crate::recipe::ProcessVersion;
 
 /// How the base image is interpolated from the sensor's color filter mosaic.
@@ -37,7 +37,12 @@ impl Demosaic {
 }
 
 /// Demosaic the whole frame with `kind` into normalized camera RGB (before white balance).
+/// An RGB frame (a linear DNG) has nothing to interpolate and is only normalized, whatever
+/// `kind` is.
 pub fn demosaic(frame: &RawFrame, kind: Demosaic) -> Vec<[f32; 3]> {
+    if frame.layout == SensorLayout::Rgb {
+        return normalize_rgb(frame);
+    }
     match kind {
         Demosaic::Bilinear => demosaic_bilinear(frame),
         Demosaic::GradientCorrected => demosaic_gradient_corrected(frame),
@@ -149,6 +154,19 @@ pub fn demosaic_bilinear(frame: &RawFrame) -> Vec<[f32; 3]> {
     out
 }
 
+/// Black and white normalization of an RGB frame into camera RGB (before white balance), as
+/// the GPU's mode-2 upload does.
+pub fn normalize_rgb(frame: &RawFrame) -> Vec<[f32; 3]> {
+    let range: [f32; 3] = std::array::from_fn(|c| frame.white - frame.black[c]);
+    frame
+        .data
+        .par_chunks_exact(3)
+        .map(|px| {
+            std::array::from_fn(|c| round_to_f16(((px[c] as f32 - frame.black[c]) / range[c]).max(0.0)))
+        })
+        .collect()
+}
+
 /// Round to the nearest half-float value (10-bit mantissa, round half to even). The GPU keeps
 /// the demosaiced image in a half-float texture; doing the same here keeps the reference in step,
 /// because strong color edits amplify the rounding difference past the test tolerance.
@@ -188,6 +206,21 @@ mod tests {
     fn stripes(x: u32, y: u32) -> [f32; 3] {
         let t = (x as f32 + 0.5 * y as f32) * std::f32::consts::TAU / 6.0;
         [0.5 + 0.3 * t.sin(); 3]
+    }
+
+    #[test]
+    fn an_rgb_frame_is_only_normalized_with_any_demosaic() {
+        let f = crate::synthetic::rgb_frame(9, 7, |x, y| [x as f32 / 8.0, 0.5, y as f32 / 6.0]);
+        for kind in [Demosaic::Bilinear, Demosaic::GradientCorrected] {
+            let px = demosaic(&f, kind);
+            assert_eq!(px.len(), 9 * 7);
+            for (i, p) in px.iter().enumerate() {
+                let (x, y) = ((i % 9) as f32, (i / 9) as f32);
+                for (got, want) in p.iter().zip([x / 8.0, 0.5, y / 6.0]) {
+                    assert!((got - want).abs() < 1e-3, "{kind:?} at {i}: {p:?}");
+                }
+            }
+        }
     }
 
     #[test]

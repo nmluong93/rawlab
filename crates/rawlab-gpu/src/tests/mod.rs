@@ -245,6 +245,26 @@ fn both_demosaics_match_cpu_on_fine_detail_and_borders() {
 }
 
 #[test]
+fn a_linear_dng_matches_cpu_in_old_and_new_process_versions() {
+    // Per-channel black levels and colors up to the clip, through the whole pipeline.
+    let frame = rawlab_core::synthetic::rgb_frame(33, 21, |x, y| {
+        [
+            x as f32 / 32.0,
+            0.4 + 0.02 * (y % 7) as f32,
+            1.0 - y as f32 / 20.0,
+        ]
+    });
+    for process_version in [1, 3, 4, 6] {
+        let r = EditRecipe {
+            process_version,
+            exposure: 0.3,
+            ..Default::default()
+        };
+        assert_matches_cpu(&frame, &r);
+    }
+}
+
+#[test]
 fn highlight_reconstruction_matches_cpu_near_the_clip() {
     // Bright flat patches: below the blend, inside it, and with a channel clipped.
     for cam in [

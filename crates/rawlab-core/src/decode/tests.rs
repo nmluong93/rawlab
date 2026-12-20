@@ -63,6 +63,7 @@ fn sensor(data: &[u16]) -> SensorImage<'_> {
         model: "ILCE-7M2".into(),
         width: 6,
         height: 4,
+        layout: SensorLayout::Bayer,
         cfa: [0, 1, 1, 2], // RGGB at the sensor origin
         black: [100.0, 200.0, 300.0, 400.0],
         white: 4095.0,
@@ -311,4 +312,106 @@ fn reads_sony_exposure_metadata() {
     println!("{m:?}");
     assert!(m.make.eq_ignore_ascii_case("sony"));
     assert!(m.exposure_time.is_some() && m.iso.is_some() && m.captured.is_some());
+}
+
+#[test]
+fn an_rgb_sensor_keeps_three_samples_per_pixel_and_channel_black_levels() {
+    // 6x4 pixels, three samples each: pixel i holds (i, i + 100, i + 200) above 1000.
+    let data: Vec<u16> = (0..24u16).flat_map(|i| [1000 + i, 1100 + i, 1200 + i]).collect();
+    let mut s = sensor(&data);
+    s.layout = SensorLayout::Rgb;
+    s.black = [10.0, 20.0, 30.0, 0.0];
+    s.cfa = [9, 9, 9, 9]; // never read for RGB
+    s.crop = Some((1, 1, 4, 2));
+    let f = build_frame(s).unwrap();
+    assert_eq!(f.layout, SensorLayout::Rgb);
+    assert_eq!((f.width, f.height), (4, 2));
+    assert_eq!(
+        f.black,
+        [10.0, 20.0, 30.0, 0.0],
+        "an odd crop does not shift RGB levels"
+    );
+    assert_eq!(f.data.len(), 4 * 2 * 3);
+    // Row 1, column 1 is pixel 7.
+    assert_eq!(&f.data[..3], &[1007, 1107, 1207]);
+    // Row 2, column 1 is pixel 13.
+    assert_eq!(&f.data[12..15], &[1013, 1113, 1213]);
+    assert_eq!(f.lens.auto_ca, None, "no CA measurement without a mosaic");
+}
+
+#[test]
+fn truncated_rgb_data_is_an_error_not_a_panic() {
+    let data = ramp(); // one sample per pixel, a third of what RGB needs
+    let mut s = sensor(&data);
+    s.layout = SensorLayout::Rgb;
+    assert!(matches!(build_frame(s), Err(DecodeError::Corrupt(_))));
+}
+
+#[test]
+fn linear_dngs_open_and_xtrans_and_monochrome_are_refused() {
+    use rawler::imgop::sensor::SensorType;
+    use rawler::rawimage::{CFAConfig, RawPhotometricInterpretation as P};
+    use rawler_backend::sensor_layout;
+    let cfa = |pattern: &str, sensor| {
+        P::Cfa(CFAConfig {
+            cfa: rawler::CFA::new(pattern),
+            colors: rawler::cfa::PlaneColor::new("RGB"),
+            sensor,
+        })
+    };
+    assert_eq!(
+        sensor_layout(&cfa("RGGB", SensorType::Bayer), 1).unwrap(),
+        SensorLayout::Bayer
+    );
+    assert_eq!(sensor_layout(&P::LinearRaw, 3).unwrap(), SensorLayout::Rgb);
+    assert_eq!(sensor_layout(&P::BlackIsZero, 3).unwrap(), SensorLayout::Rgb);
+    let xtrans = cfa("GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG", SensorType::Xtrans);
+    assert!(matches!(
+        sensor_layout(&xtrans, 1),
+        Err(DecodeError::Unsupported(_))
+    ));
+    assert!(matches!(
+        sensor_layout(&P::BlackIsZero, 1),
+        Err(DecodeError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn black_levels_come_per_tile_per_channel_or_as_one() {
+    use rawler_backend::black_levels;
+    assert_eq!(black_levels(&[], SensorLayout::Bayer), [0.0; 4]);
+    assert_eq!(black_levels(&[5.0], SensorLayout::Rgb), [5.0; 4]);
+    assert_eq!(
+        black_levels(&[1.0, 2.0, 3.0], SensorLayout::Rgb),
+        [1.0, 2.0, 3.0, 0.0]
+    );
+    assert_eq!(
+        black_levels(&[1.0, 2.0, 3.0, 4.0], SensorLayout::Bayer),
+        [1.0, 2.0, 3.0, 4.0]
+    );
+    assert_eq!(black_levels(&[7.0, 8.0], SensorLayout::Bayer), [7.0; 4]);
+}
+
+/// Runs on a linear DNG (a file name containing "linear") when one is present in
+/// `test-images/`.
+#[test]
+#[ignore = "needs a linear DNG in test-images/"]
+fn decodes_a_linear_dng() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-images");
+    let file = std::fs::read_dir(&dir)
+        .expect("test-images/ exists")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| {
+            p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dng"))
+                && p.to_string_lossy().to_lowercase().contains("linear")
+        })
+        .expect("a linear .dng file in test-images/");
+    let frame = decode_file(&file).expect("decodes");
+    println!("{frame:?}");
+    assert_eq!(frame.layout, SensorLayout::Rgb);
+    assert_eq!(frame.data.len(), (frame.width * frame.height * 3) as usize);
+    let px = crate::develop::demosaic(&frame, crate::develop::Demosaic::GradientCorrected);
+    let mid = px[(frame.height / 2 * frame.width + frame.width / 2) as usize];
+    println!("middle pixel {mid:?}");
+    assert!(mid.iter().all(|v| (0.0..=1.0).contains(v)));
 }
