@@ -221,6 +221,8 @@ impl RawlabApp {
             return;
         }
         self.close_photo(None);
+        // A backup still reading the catalog would keep its log from being emptied.
+        self.stop_backup();
         if let Some(catalog) = self.catalog.take()
             && let Err(e) = catalog.checkpoint()
         {
@@ -234,6 +236,7 @@ impl RawlabApp {
     /// workers already running keep their own tickets, so they still finish.
     fn forget_library(&mut self, gate: Gate) {
         self.lock.released.store(true, Ordering::SeqCst);
+        self.stop_backup();
         if let Some(run) = &self.copying {
             run.progress.cancel.store(true, Ordering::Relaxed);
         }

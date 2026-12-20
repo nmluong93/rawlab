@@ -1,10 +1,13 @@
 //! Catalog backups: a checked copy of the catalog file in the library's `Backups` folder,
 //! made on a schedule (daily, weekly, monthly) or on request. The newest [`KEEP_BACKUPS`]
 //! are kept. A backup is written with SQLite's `VACUUM INTO` (a consistent copy even while
-//! the catalog is in use), checked with `PRAGMA quick_check`, and only then given its name,
-//! so a backup that is listed is always whole.
+//! the catalog is in use), checked with `PRAGMA quick_check`, synced to disk, and only then
+//! given its name, so a backup that is listed is always whole. A backup can be stopped while
+//! it runs (the library is closing); it then leaves nothing behind.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -12,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::{Catalog, CatalogError, day_of, free_name};
 
 /// The folder inside a library that holds catalog backups.
-pub const BACKUPS_FOLDER_NAME: &str = "Backups";
+const BACKUPS_FOLDER_NAME: &str = "Backups";
 /// How many backups are kept; older ones are removed after a new one is made.
 pub const KEEP_BACKUPS: usize = 10;
 
@@ -72,35 +75,54 @@ pub fn backup_due(schedule: BackupSchedule, last: Option<i64>, now: i64) -> bool
 }
 
 /// The backups folder of the library at `library`.
-pub fn backups_folder(library: &Path) -> PathBuf {
+fn backups_folder(library: &Path) -> PathBuf {
     library.join(BACKUPS_FOLDER_NAME)
 }
 
-/// The library's backups, oldest first, with the Unix time each was made.
+/// The library's backups, oldest first, with the Unix time each was made. Two made in the
+/// same second are in the order they were made (`…031500.db`, then `…031500-2.db`).
 pub fn list_backups(library: &Path) -> Vec<(PathBuf, i64)> {
     let Ok(entries) = std::fs::read_dir(backups_folder(library)) else {
         return Vec::new();
     };
-    let mut backups: Vec<(PathBuf, i64)> = entries
+    let mut backups: Vec<(PathBuf, (i64, u32))> = entries
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            Some((e.path(), parse_stamp(&name)?))
+            Some((e.path(), parse_name(&name)?))
         })
         .collect();
-    backups.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+    backups.sort_by_key(|a| a.1);
     backups
+        .into_iter()
+        .map(|(path, (time, _))| (path, time))
+        .collect()
 }
 
-/// When the library's newest backup was made, if it has one.
-pub fn last_backup(library: &Path) -> Option<i64> {
-    list_backups(library).last().map(|b| b.1)
+/// When the library's newest backup up to Unix seconds `now` was made. Backups dated later
+/// (made while a clock was wrong) do not count, so they never stop backups.
+pub fn last_backup(library: &Path, now: i64) -> Option<i64> {
+    list_backups(library)
+        .into_iter()
+        .map(|b| b.1)
+        .filter(|&t| t <= now)
+        .max()
 }
 
 impl Catalog {
     /// Back the catalog up into its library's `Backups` folder at Unix seconds `now`, then
     /// remove all but the newest [`KEEP_BACKUPS`]. Returns the new backup's path.
     pub fn back_up(&self, now: i64) -> Result<PathBuf, CatalogError> {
+        self.back_up_while(now, || true)
+    }
+
+    /// [`Catalog::back_up`] that stops as soon as `keep_going` turns false (it is asked about
+    /// every few milliseconds while the copy is written). A stopped backup leaves no file.
+    pub fn back_up_while(
+        &self,
+        now: i64,
+        keep_going: impl Fn() -> bool + Sync,
+    ) -> Result<PathBuf, CatalogError> {
         let root = self
             .root
             .as_deref()
@@ -115,18 +137,57 @@ impl Catalog {
         let path = partial
             .to_str()
             .ok_or_else(|| CatalogError::NonUtf8Path(partial.display().to_string()))?;
+        let stopped = || CatalogError::Backup("stopped".into());
         let written = self
-            .conn
-            .execute("VACUUM INTO ?1", [path])
-            .map_err(CatalogError::from)
-            .and_then(|_| check(&partial))
+            .vacuum_into_while(path, &keep_going)
+            .and_then(|()| check(&partial))
+            .and_then(|()| Ok(std::fs::File::open(&partial)?.sync_all()?))
+            .and_then(|()| if keep_going() { Ok(()) } else { Err(stopped()) })
             .and_then(|()| std::fs::rename(&partial, &target).map_err(CatalogError::from));
         if let Err(e) = written {
             let _ = std::fs::remove_file(&partial);
             return Err(e);
         }
-        prune(root, KEEP_BACKUPS);
+        if let Ok(dir) = std::fs::File::open(&folder) {
+            // Makes the new name last through a power cut; not every system can sync a folder.
+            let _ = dir.sync_all();
+        }
+        prune(root, KEEP_BACKUPS, &target, now);
         Ok(target)
+    }
+
+    /// `VACUUM INTO path`, interrupted when `keep_going` turns false.
+    fn vacuum_into_while(
+        &self,
+        path: &str,
+        keep_going: &(impl Fn() -> bool + Sync),
+    ) -> Result<(), CatalogError> {
+        if !keep_going() {
+            return Err(CatalogError::Backup("stopped".into()));
+        }
+        let interrupt = self.conn.get_interrupt_handle();
+        let finished = AtomicBool::new(false);
+        let stopped = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !finished.load(Ordering::SeqCst) {
+                    if !keep_going() {
+                        stopped.store(true, Ordering::SeqCst);
+                        interrupt.interrupt();
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            let result = self.conn.execute("VACUUM INTO ?1", [path]);
+            finished.store(true, Ordering::SeqCst);
+            result
+        });
+        match result {
+            Ok(_) => Ok(()),
+            Err(_) if stopped.load(Ordering::SeqCst) => Err(CatalogError::Backup("stopped".into())),
+            Err(e) => Err(e.into()),
+        }
     }
 }
 
@@ -143,11 +204,16 @@ fn check(path: &Path) -> Result<(), CatalogError> {
     }
 }
 
-/// Remove all but the newest `keep` backups of the library at `library`.
-fn prune(library: &Path, keep: usize) {
-    let backups = list_backups(library);
-    let extra = backups.len().saturating_sub(keep);
-    for (path, _) in &backups[..extra] {
+/// Remove all but the newest `keep` backups of the library at `library`, never `made` (the one
+/// just made). Backups dated after `now` (a clock that was wrong) count as the oldest, so they
+/// cannot crowd out new ones.
+fn prune(library: &Path, keep: usize, made: &Path, now: i64) {
+    let mut backups = list_backups(library);
+    backups.retain(|(path, _)| path != made);
+    // Stable: the order within the past and within the future stays.
+    backups.sort_by_key(|&(_, time)| time <= now);
+    let extra = (backups.len() + 1).saturating_sub(keep);
+    for (path, _) in &backups[..extra.min(backups.len())] {
         // One that cannot be removed now is removed by a later backup.
         let _ = std::fs::remove_file(path);
     }
@@ -177,10 +243,20 @@ fn stamp(now: i64) -> String {
     )
 }
 
-/// The Unix time in a backup file name `rawlab-catalog-2026-12-20-031500.db` (or with a
-/// `-2` before the extension when two were made in one second).
+/// The Unix time in a backup file name `rawlab-catalog-2026-12-20-031500.db`.
+#[cfg(test)]
 fn parse_stamp(name: &str) -> Option<i64> {
+    parse_name(name).map(|(time, _)| time)
+}
+
+/// The Unix time and same-second number (1, or `n` for `-n` before the extension) of a backup
+/// file name `rawlab-catalog-2026-12-20-031500.db`.
+fn parse_name(name: &str) -> Option<(i64, u32)> {
     let rest = name.strip_prefix(PREFIX)?.strip_suffix(EXTENSION)?;
+    // Byte positions below are only characters in ASCII.
+    if !rest.is_ascii() {
+        return None;
+    }
     let digits = |s: &str| {
         s.parse::<i64>()
             .ok()
@@ -194,16 +270,17 @@ fn parse_stamp(name: &str) -> Option<i64> {
     );
     let ok_seps = [4, 7, 10].iter().all(|&i| rest.as_bytes().get(i) == Some(&b'-'));
     let tail = &rest[17..];
-    let ok_tail = tail.is_empty() || tail.strip_prefix('-').and_then(digits).is_some();
+    let number = match tail {
+        "" => Some(1),
+        _ => tail
+            .strip_prefix('-')
+            .and_then(digits)
+            .and_then(|n| u32::try_from(n).ok()),
+    };
     let (h, m, s) = (digits(&time[0..2])?, digits(&time[2..4])?, digits(&time[4..6])?);
-    let valid = ok_seps
-        && ok_tail
-        && (1..=12).contains(&month)
-        && (1..=31).contains(&day)
-        && h < 24
-        && m < 60
-        && s < 60;
-    valid.then(|| days_from_civil(year, month, day) * 86_400 + h * 3600 + m * 60 + s)
+    let valid = ok_seps && (1..=12).contains(&month) && (1..=31).contains(&day) && h < 24 && m < 60 && s < 60;
+    let time = days_from_civil(year, month, day) * 86_400 + h * 3600 + m * 60 + s;
+    valid.then_some((time, number?))
 }
 
 /// Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm), the inverse of
@@ -264,6 +341,8 @@ mod tests {
             "rawlab-catalog-2026-12-20-031500-x.db",
             "rawlab-catalog-2026-12-20-03150a.db",
             ".partial-rawlab-catalog-2026-12-20-031500.db",
+            "rawlab-catalog-2026-12-20-0é150.db",
+            "rawlab-catalog-2026-12-é0-031500.db",
             "other.db",
         ] {
             assert_eq!(parse_stamp(bad), None, "{bad}");
@@ -283,11 +362,16 @@ mod tests {
                 .join("Backups/rawlab-catalog-2026-12-20-031500.db")
         );
         assert_eq!(Catalog::read_library_id(&path), Some(id));
-        assert_eq!(last_backup(&dir), Some(NOW));
-        // A second one in the same second gets its own name.
-        let again = catalog.back_up(NOW).unwrap();
-        assert_ne!(again, path);
-        assert_eq!(list_backups(&dir).len(), 2);
+        assert_eq!(last_backup(&dir, NOW), Some(NOW));
+        // More in the same second get their own names, and list in the order they were made.
+        let made: Vec<PathBuf> = (0..10).map(|_| catalog.back_up(NOW).unwrap()).collect();
+        assert!(made.iter().all(|p| p != &path && p.exists()));
+        let listed: Vec<PathBuf> = list_backups(&dir).into_iter().map(|b| b.0).collect();
+        assert_eq!(
+            listed, made,
+            "in the order made; the first went when 11 were made"
+        );
+        assert!(!path.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -322,7 +406,78 @@ mod tests {
     fn a_library_without_backups_lists_none() {
         let dir = library("none");
         assert!(list_backups(&dir).is_empty());
-        assert_eq!(last_backup(&dir), None);
+        assert_eq!(last_backup(&dir, NOW), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    fn library(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rawlab-backup2-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const NOW: i64 = 1_797_736_500;
+    const YEAR: i64 = 365 * 86_400;
+
+    #[test]
+    fn backups_dated_in_the_future_do_not_crowd_out_new_ones() {
+        let dir = library("future");
+        let catalog = Catalog::open(&dir.join("rawlab-catalog.db")).unwrap();
+        for day in 0..KEEP_BACKUPS as i64 {
+            catalog.back_up(NOW + YEAR + day * 86_400).unwrap();
+        }
+        // The clock was a year ahead; those do not count as the last backup.
+        assert_eq!(last_backup(&dir, NOW), None);
+        let made = catalog.back_up(NOW).unwrap();
+        assert!(made.exists(), "the new backup is kept");
+        assert_eq!(last_backup(&dir, NOW), Some(NOW));
+        assert_eq!(list_backups(&dir).len(), KEEP_BACKUPS);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_backup_leaves_nothing() {
+        let dir = library("stopped");
+        let catalog = Catalog::open(&dir.join("rawlab-catalog.db")).unwrap();
+        let err = catalog.back_up_while(NOW, || false).unwrap_err();
+        assert!(matches!(err, CatalogError::Backup(_)), "{err}");
+        let left: Vec<_> = std::fs::read_dir(backups_folder(&dir))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_backup_stopped_while_it_copies_leaves_nothing() {
+        let dir = library("interrupted");
+        let catalog = Catalog::open(&dir.join("rawlab-catalog.db")).unwrap();
+        // Enough rows that the copy takes a while.
+        catalog
+            .conn
+            .execute_batch(
+                "CREATE TABLE filler(x BLOB);
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+                 INSERT INTO filler SELECT randomblob(4096) FROM n;",
+            )
+            .unwrap();
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        // Yes at the first question (before the copy), no from then on.
+        let result = catalog.back_up_while(NOW, || asked.fetch_add(1, Ordering::SeqCst) == 0);
+        assert!(result.is_err(), "{result:?}");
+        let left: Vec<_> = std::fs::read_dir(backups_folder(&dir))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        // The catalog still works.
+        assert!(catalog.back_up(NOW).unwrap().exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

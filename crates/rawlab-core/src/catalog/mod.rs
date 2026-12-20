@@ -38,9 +38,7 @@ mod store;
 mod thumbnail;
 mod virtual_copy;
 
-pub use backup::{
-    BACKUPS_FOLDER_NAME, BackupSchedule, KEEP_BACKUPS, backup_due, backups_folder, last_backup, list_backups,
-};
+pub use backup::{BackupSchedule, KEEP_BACKUPS, backup_due, last_backup, list_backups};
 pub use collections::{Collection, CollectionId, CollectionKind};
 pub use copy::{
     CardPhoto, CopyProgress, CopyReport, CopyTarget, copy_photos, copy_verified, date_folder, day_of,

@@ -1187,3 +1187,33 @@ fn a_library_with_photos_is_backed_up_when_it_opens_and_on_request() {
         h.state().status
     );
 }
+
+#[test]
+fn closing_the_library_stops_its_backup_and_keeps_the_closing_message() {
+    let catalog = TempCatalog::new("backup-close");
+    let Some(mut h) = app(&catalog) else {
+        eprintln!("skipped: no GPU");
+        return;
+    };
+    let folder = h.state().library_folder.clone().expect("a library is open");
+    h.state_mut().back_up_catalog_now();
+    // One frame starts the backup on its worker; close at once.
+    h.step();
+    h.state_mut().close_library_and_forget();
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(30)));
+    h.run();
+    assert!(
+        h.state().status.starts_with("Library closed"),
+        "{}",
+        h.state().status
+    );
+    // Stopped or finished, it left no half-written file.
+    let partials = std::fs::read_dir(folder.join("Backups"))
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(partials, 0);
+}

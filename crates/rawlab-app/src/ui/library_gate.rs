@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rawlab_core::catalog::BackupSchedule;
+use rawlab_core::catalog::{BackupSchedule, KEEP_BACKUPS};
 
 use crate::state::{Gate, gate_text};
 
@@ -138,7 +138,10 @@ pub fn library_menu(
         ui.separator();
         if ui
             .add_enabled(open.is_some(), egui::Button::new("Back up catalog now"))
-            .on_hover_text("Copy the catalog into the library's Backups folder (the newest 10 are kept)")
+            .on_hover_text(format!(
+                "Copy the catalog into the library's Backups folder. The newest {KEEP_BACKUPS} are \
+                 kept, each as large as the catalog."
+            ))
             .clicked()
         {
             choice = Some(LibraryChoice::BackUpNow);

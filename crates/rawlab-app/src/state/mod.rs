@@ -82,7 +82,7 @@ mod white_balance;
 
 pub use auto::{AutoResult, AutoTarget, run_auto};
 pub use autosave::{AUTOSAVE_RETRY, Autosave, UI_CATALOG_BUSY_WAIT};
-pub use backup::backup_status;
+pub use backup::{backup_status, next_backup};
 pub use batch_export::{BatchProgress, ExportSource, naming_example, plan_targets};
 pub use card_import::import_status;
 pub use card_import::{Destination, ImportDialog, ImportMode, copy_fraction, copy_status};
