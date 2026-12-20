@@ -58,6 +58,11 @@ pub struct RawlabApp {
     /// DCP files in the library's Profiles folder.
     pub(super) camera_profiles: Arc<Vec<Arc<rawlab_core::camera_profile::Dcp>>>,
     pub(super) syncing: Option<String>,
+    /// The merge running in the background, if any.
+    pub(super) merging: Option<crate::state::MergeKind>,
+    /// The folder watched for tethered shots, and when it was last looked at.
+    pub(super) tether: Option<crate::state::TetherWatch>,
+    pub(super) tether_polled: Option<std::time::Instant>,
     /// The name typed for a new snapshot.
     pub(super) snapshot_name: String,
     /// The keyboard shortcuts window is open.
@@ -166,6 +171,9 @@ impl RawlabApp {
             presets: Vec::new(),
             camera_profiles: Arc::default(),
             syncing: None,
+            merging: None,
+            tether: None,
+            tether_polled: None,
             last_render: Arc::new(Mutex::new(None)),
             jobs: Jobs::new(),
             opening: None,
@@ -247,6 +255,8 @@ impl RawlabApp {
                 Job::Histogram(key, result) => self.histogram_counted(key, result),
                 Job::Straightened(generation, angle) => self.straightened(generation, angle),
                 Job::Synced(done, failed) => self.synced(done, failed),
+                Job::Merged(kind, result) => self.merge_finished(kind, result),
+                Job::AiMasked(generation, target, result) => self.ai_mask_found(generation, target, result),
                 Job::LockRefreshed(folder, result) => self.lock_refreshed(folder, result),
                 Job::SidecarsWritten { run, report } => self.sidecars_written(run, report),
                 Job::BackedUp {
@@ -404,6 +414,8 @@ impl eframe::App for RawlabApp {
         self.reload_if_demosaic_changed(&ctx);
         self.start_heartbeat(&ctx);
         self.start_due_backup(&ctx);
+        self.tether_tick(&ctx, false);
+        self.start_ai_mask(&ctx);
         if std::mem::take(&mut self.save_metadata_requested) {
             self.save_metadata_to_files(&ctx);
         }

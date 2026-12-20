@@ -42,13 +42,15 @@ crates/
   rawlab-core   decoding, EditRecipe, color math, CPU reference pipeline, export encoding
     src/recipe/   EditRecipe (edit), process versions, profile (camera color profile choice),
                   panels, grading (Color Grading wheels), calibration, effects (post-crop
-                  vignetting, grain), crop, detail, masks (local adjustments), spots (spot
+                  vignetting, grain), crop, detail, masks (local adjustments; an AI mask keeps
+                  its coverage grid in the recipe, so it renders without the add-on), spots (spot
                   removal), groups (Copy/Paste setting groups)
     src/develop/  params (recipe -> numbers, per process version), demosaic, highlights
                   (white balance and clipped-highlight reconstruction), detail
                   (sharpening, noise reduction), lens (distortion, CA and vignetting tables),
                   local_tone (local Highlights and Shadows, process version 5),
-                  local_adjust (texture, clarity, dehaze), masks (linear, radial, brush; mask
+                  local_adjust (texture, clarity, dehaze), masks (linear, radial, brush, AI
+                  coverage grid; mask
                   Amount and Luminance/Color range; inside a mask: exposure, contrast,
                   highlights, shadows, texture, clarity, dehaze, white balance, saturation),
                   spots (heal and clone spot removal),
@@ -66,10 +68,15 @@ crates/
     src/export/   export files: settings (format, bit depth, quality, color space), size
                   (Resize to fit), sharpen (Output Sharpening for screen or paper, on the
                   read-back pixels at their final size; export only), jpeg (quality, size
-                  limit, writing), tiff (8 or 16 bits), icc
+                  limit, writing), tiff (8 or 16 bits), dng (a sensor frame rawlab made,
+                  such as a merged HDR, as a new DNG; an existing file is refused), icc
                   (the embedded color profile), exif (camera, exposure, creator and copyright
                   written into the file; never location). The facts come from
                   `RawDecoder::read_metadata` (`decode/metadata.rs`)
+    src/merge/    photos made from several originals, written as a new DNG beside them: align
+                  (exposure-independent translation, median threshold bitmaps), hdr (Merge to
+                  HDR on the sensor samples, scaled to the darkest frame), panorama (cylinder
+                  projection, coarse-to-fine placement, exposure matching, feathered blend)
     src/auto/     Auto: analysis proxy built at decode, histogram tone solve (same tone
                   function as the pipeline), vibrance/saturation, auto white balance
     src/catalog/  the photo catalog (SQLite, rusqlite): store (photos, recipes, thumbnails),
@@ -101,6 +108,10 @@ crates/
                   readback (export, 8 or 16 bits: `fs_main16` packs 16-bit RGBA into an
                   rg32uint target), sample (eyedropper readback), uniforms (WGSL
                   layouts), device
+  rawlab-ai     the optional AI add-on's runner (tract-onnx, pure Rust): models the user
+                  installs in the library's `Models` folder, each with a `rawlab-model.json`;
+                  runs one on a small render and returns a mask's coverage grid. No models ship
+                  with the app, and nothing is downloaded
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; toolbar: toolbar and status bar;
                   develop: open photo, preview; view: zoom, Before/After; export: batch
@@ -111,17 +122,20 @@ crates/
                   catalog on a worker; profiles: the library's DCP camera
                   profiles; card_import: the import window and copy; settings: Copy/Paste,
                   Sync, presets; history; masks; spots: the Spot Removal tool; crop;
-                  white_balance; histogram; thumbnails; save: autosave), jobs (background
+                  white_balance; histogram; thumbnails; save: autosave; merge: Merge to HDR
+                  and Panorama on a worker; tether: tethered capture through a watched folder;
+                  ai_masks: + Subject and + Sky masks on a worker), jobs (background
                   work), state/ (testable logic: slider, autosave, backup, sidecar, editor, auto, history, view,
                   crop_edit, mask_edit, mask_refine, spot_edit, curve_edit, export_dialog, batch_export,
                   files, library, library_filter, library_sort, grid, collections, smart_rules, loupe, compare, settings_copy, shortcuts, keymap (keys
                   the user can change), shortcut_edit, panels (hidden panels, slider width),
                   white_balance, pending_saves, prefetch, preset_import, lightroom_catalog, keywords, thumb_cache, settings, gate,
-                  card_import),
+                  card_import, merge, tether),
                   ui/ (panels and widgets)
 ```
 
-- **Layers depend downward only:** app -> gpu -> core. `rawlab-core` has no GPU or UI deps.
+- **Layers depend downward only:** app -> gpu -> core, and app -> ai -> core. `rawlab-core` has
+  no GPU, UI or AI deps.
 - **UI is thin.** No image math in `rawlab-app`. It edits the recipe and asks the pipeline to
   render. This keeps the UI toolkit replaceable (iced or Slint later) without touching the engine.
 - **Decoding sits behind the `RawDecoder` trait.** Step 1 uses `rawler` (pure Rust, no system
@@ -226,7 +240,8 @@ Follow these in every change. A PR that breaks one says why in its description.
 
 **Patterns to use (and keep)**
 
-- **Layered architecture:** app -> gpu -> core, never upward. Core has no GPU or UI types.
+- **Layered architecture:** app -> gpu -> core and app -> ai -> core, never upward. Core has no
+  GPU, UI or AI types.
 - **Strategy behind a trait** for swappable backends: `RawDecoder` (rawler now, LibRaw later).
   New backends implement the trait; callers never name a backend. What can be opened comes from
   `RawDecoder::extensions()`; the wider `RAW_EXTENSIONS` list is only the export guard.

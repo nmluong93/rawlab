@@ -28,6 +28,7 @@
 //! - `tests`: the whole app driven headless on a GPU with `egui_kittest`.
 //! - `auto`: Auto requests, run on a worker and applied to the open photo.
 
+mod ai_masks;
 mod auto;
 mod backup;
 mod card_import;
@@ -45,12 +46,14 @@ mod lightroom_catalog;
 mod loupe;
 mod marks;
 mod masks;
+mod merge;
 mod profiles;
 mod save;
 mod settings;
 mod shell;
 mod sidecars;
 mod spots;
+mod tether;
 mod thumbnails;
 mod toolbar;
 mod view;

@@ -6,10 +6,12 @@
 //! - `jpeg`: quality levels, size limits and writing a JPEG.
 //! - `sharpen`: output sharpening for screen, matte or glossy paper.
 //! - `tiff`: writing a TIFF, 8 or 16 bits per channel.
+//! - `dng`: writing a DNG of a sensor frame rawlab made (a merged HDR).
 //! - `write`: writing a file through a temporary file, so a failure leaves no half file.
 //! - `icc`: the ICC profile of the output color space.
 //! - `exif`: the EXIF block (camera, lens, exposure, capture time, creator and copyright).
 
+mod dng;
 mod exif;
 mod icc;
 mod jpeg;
@@ -21,6 +23,7 @@ mod write;
 
 pub use crate::decode::is_raw_path;
 pub use crate::develop::OutputSpace;
+pub use dng::write_dng;
 pub use exif::{MetadataInclude, MetadataOptions, exif_block};
 pub use icc::icc_profile;
 pub use jpeg::{

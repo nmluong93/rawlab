@@ -80,6 +80,24 @@ impl RawlabApp {
             {
                 self.pick_lightroom_catalog(ctx);
             }
+            if self.tether.is_some() {
+                if ui
+                    .button("Stop tethering")
+                    .on_hover_text("Stop watching the folder for new shots")
+                    .clicked()
+                {
+                    self.stop_tether();
+                }
+            } else if ui
+                .add_enabled(can_import, egui::Button::new("Tether..."))
+                .on_hover_text(
+                    "Watch the folder your camera's tethering app saves into (Sony Imaging Edge \
+                     Remote, for example). Each new shot is added and opened.",
+                )
+                .clicked()
+            {
+                self.pick_tether_folder();
+            }
             let to_export = self.export_sources().len();
             let label = match (self.module, to_export) {
                 (Module::Library, n) if n > 1 => format!("Export {n} photos..."),

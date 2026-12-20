@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 rawlab-core.workspace = true
 rawlab-gpu.workspace = true
+rawlab-ai.workspace = true
 eframe.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true

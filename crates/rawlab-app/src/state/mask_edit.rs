@@ -2,7 +2,7 @@
 //! brush masks, moving a gradient's handles, and the mask settings sliders. Points are on the
 //! upright, uncropped photo (0..1), like the masks themselves; `aspect` is its width / height.
 
-use rawlab_core::recipe::{Dab, LocalAmounts, MAX_MASKS, Mask, MaskShape, mask_limits};
+use rawlab_core::recipe::{AiTarget, Dab, LocalAmounts, MAX_MASKS, Mask, MaskShape, mask_limits};
 
 /// A mask setting slider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +145,10 @@ pub struct MaskTool {
     pub drag: Option<MaskDrag>,
     /// Show every mask's outline, not only the selected one's.
     pub show_all: bool,
+    /// An AI mask the user asked for, for the app to start.
+    pub ai_request: Option<AiTarget>,
+    /// The AI mask being found now.
+    pub ai_running: Option<AiTarget>,
 }
 
 impl MaskTool {
@@ -215,7 +219,7 @@ pub fn mask_handles(shape: &MaskShape) -> Vec<(MaskHandle, [f32; 2])> {
             vec![(MaskHandle::LinearStart, *start), (MaskHandle::LinearEnd, *end)]
         }
         MaskShape::Radial { centre, .. } => vec![(MaskHandle::RadialCentre, *centre)],
-        MaskShape::Brush { .. } => Vec::new(),
+        MaskShape::Brush { .. } | MaskShape::Ai { .. } => Vec::new(),
     }
 }
 

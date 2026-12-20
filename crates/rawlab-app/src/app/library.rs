@@ -336,6 +336,7 @@ impl RawlabApp {
                 }
                 Some(LibraryAction::Remove(id)) => self.confirm_remove = Some(id),
                 Some(LibraryAction::VirtualCopy(id)) => self.create_virtual_copy(id),
+                Some(LibraryAction::Merge(kind)) => self.merge_selected(kind, ctx),
                 Some(LibraryAction::Mark(id, mark)) => {
                     if !self.library.is_selected(id) {
                         self.library.select(Some(id));

@@ -299,6 +299,8 @@ fn draw_shape(painter: &egui::Painter, map: &Mapping, shape: &MaskShape, aspect:
                 painter.circle_filled(map.to_screen(d.at), 1.5, colour);
             }
         }
+        // An AI mask has no outline to draw; its effect shows on the photo.
+        MaskShape::Ai { .. } => {}
     }
     if selected {
         for (_, at) in mask_handles(shape) {

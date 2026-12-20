@@ -3,7 +3,7 @@
 use rawlab_core::{CatalogPhoto, ColorLabel, Flag, PhotoId};
 
 use super::library_filter::{label_color, label_key};
-use crate::state::{GRID_CELL, LibraryState, Mark, ThumbCache, grid_columns, stars};
+use crate::state::{GRID_CELL, LibraryState, Mark, MergeKind, ThumbCache, grid_columns, stars};
 
 /// What the user did in the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub enum LibraryAction {
     /// A mark from the context menu: the photo joins the selection if it is not in it, then
     /// the mark goes to the selection.
     Mark(PhotoId, Mark),
+    /// Merge the selected photos into an HDR or a panorama.
+    Merge(MergeKind),
 }
 
 /// The grid's result: an action, and the thumbnails on screen that are not loaded.
@@ -62,7 +64,14 @@ pub fn library_grid(
                     for photo in photos.iter().skip(row * columns).take(columns) {
                         let missing = library.is_missing(photo.id);
                         let selected = library.is_selected(photo.id);
-                        if let Some(a) = cell(ui, photo, selected, missing, thumbs, &mut out.want_thumbs) {
+                        // Merging takes the selection, so only a selected photo offers it.
+                        let can_merge = selected && library.selection().len() >= 2;
+                        let state = CellState {
+                            selected,
+                            missing,
+                            can_merge,
+                        };
+                        if let Some(a) = cell(ui, photo, state, thumbs, &mut out.want_thumbs) {
                             out.action = Some(a);
                         }
                     }
@@ -105,11 +114,18 @@ fn keyboard(ui: &egui::Ui, library: &LibraryState, columns: usize) -> Option<Lib
     selected.filter(|_| enter).map(LibraryAction::Open)
 }
 
+/// How a grid cell is shown and what its menu offers.
+#[derive(Debug, Clone, Copy)]
+struct CellState {
+    selected: bool,
+    missing: bool,
+    can_merge: bool,
+}
+
 fn cell(
     ui: &mut egui::Ui,
     photo: &CatalogPhoto,
-    selected: bool,
-    missing: bool,
+    state: CellState,
     thumbs: &mut ThumbCache<egui::TextureHandle>,
     want: &mut Vec<PhotoId>,
 ) -> Option<LibraryAction> {
@@ -119,7 +135,7 @@ fn cell(
     let visuals = ui.visuals();
     let painter = ui.painter_at(rect);
     let frame = rect.shrink(4.0);
-    let fill = if selected {
+    let fill = if state.selected {
         visuals.selection.bg_fill
     } else if response.hovered() {
         visuals.widgets.hovered.bg_fill
@@ -192,7 +208,7 @@ fn cell(
     if photo.edited {
         name.push_str("  ✏");
     }
-    let text_color = if missing {
+    let text_color = if state.missing {
         visuals.error_fg_color
     } else {
         visuals.text_color()
@@ -200,7 +216,7 @@ fn cell(
     painter.text(
         egui::pos2(frame.center().x, frame.bottom() - 6.0),
         egui::Align2::CENTER_BOTTOM,
-        if missing {
+        if state.missing {
             format!("{name} (missing)")
         } else {
             name
@@ -265,6 +281,17 @@ fn cell(
             action = Some(LibraryAction::VirtualCopy(photo.id));
             ui.close();
         }
+        ui.separator();
+        for kind in [MergeKind::Hdr, MergeKind::Panorama] {
+            let item = ui
+                .add_enabled(state.can_merge, egui::Button::new(kind.label()))
+                .on_disabled_hover_text("Select two or more photos first");
+            if item.clicked() {
+                action = Some(LibraryAction::Merge(kind));
+                ui.close();
+            }
+        }
+        ui.separator();
         if ui.button("Remove from catalog...").clicked() {
             action = Some(LibraryAction::Remove(photo.id));
             ui.close();

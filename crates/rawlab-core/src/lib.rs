@@ -15,6 +15,7 @@ pub mod history;
 pub mod lens;
 pub mod lightroom;
 pub mod local;
+pub mod merge;
 pub mod naming;
 pub mod presets;
 pub mod recipe;

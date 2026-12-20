@@ -162,6 +162,100 @@ pub enum MaskShape {
     },
     /// Painted dabs, in the order painted.
     Brush { dabs: Vec<Dab> },
+    /// What an AI model found (the subject, the sky), kept as a coverage map so the edit looks
+    /// the same with or without the add-on that made it.
+    Ai {
+        target: AiTarget,
+        coverage: Coverage,
+        #[serde(default)]
+        invert: bool,
+    },
+}
+
+/// What an AI mask selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiTarget {
+    Subject,
+    Sky,
+}
+
+impl AiTarget {
+    pub const ALL: [AiTarget; 2] = [AiTarget::Subject, AiTarget::Sky];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AiTarget::Subject => "Subject",
+            AiTarget::Sky => "Sky",
+        }
+    }
+}
+
+/// How much a mask covers each cell of a small grid over the upright, uncropped photo, 0..255,
+/// rows top first. Shown smoothly between cells.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Coverage {
+    pub width: u32,
+    pub height: u32,
+    /// `width * height` values, stored as hex text.
+    #[serde(with = "hex_bytes")]
+    pub values: Vec<u8>,
+}
+
+/// Longest side of a coverage grid.
+pub const MAX_COVERAGE_SIDE: u32 = 128;
+/// Coverage values packed per brush-dab slot of the GPU buffer (two rows of four).
+pub const COVERAGE_PER_SLOT: usize = 8;
+
+impl Coverage {
+    /// Slots of the dab buffer the grid takes.
+    pub fn slots(&self) -> usize {
+        self.values.len().div_ceil(COVERAGE_PER_SLOT)
+    }
+
+    /// The grid if it is well formed and within the limits, else an empty one (covers nothing).
+    fn clamped(&self, slots_left: &mut usize) -> Self {
+        let ok = self.width > 0
+            && self.height > 0
+            && self.width.max(self.height) <= MAX_COVERAGE_SIDE
+            && self.values.len() == (self.width * self.height) as usize
+            && self.slots() <= *slots_left;
+        if !ok {
+            return Coverage::default();
+        }
+        *slots_left -= self.slots();
+        self.clone()
+    }
+}
+
+/// Bytes as lowercase hex text in JSON.
+mod hex_bytes {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        let text: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        s.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(d)?;
+        let bytes = text.as_bytes();
+        if bytes.len() % 2 != 0 {
+            return Err(D::Error::custom("odd hex length"));
+        }
+        // Byte by byte, so any other character is an error, never a bad slice.
+        let digit = |b: u8| {
+            (b as char)
+                .to_digit(16)
+                .ok_or_else(|| D::Error::custom("not a hex digit"))
+        };
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[hi, lo]| Ok((digit(*hi)? * 16 + digit(*lo)?) as u8))
+            .collect()
+    }
 }
 
 /// One local adjustment.
@@ -248,6 +342,16 @@ impl MaskShape {
                     dabs: dabs[..keep].iter().map(Dab::clamped).collect(),
                 }
             }
+            // A coverage grid takes dab slots too.
+            MaskShape::Ai {
+                target,
+                coverage,
+                invert,
+            } => MaskShape::Ai {
+                target: *target,
+                coverage: coverage.clamped(dabs_left),
+                invert: *invert,
+            },
         }
     }
 
@@ -257,12 +361,14 @@ impl MaskShape {
             MaskShape::Linear { .. } => "Linear Gradient",
             MaskShape::Radial { .. } => "Radial Gradient",
             MaskShape::Brush { .. } => "Brush",
+            MaskShape::Ai { target, .. } => target.label(),
         }
     }
 }
 
 /// `masks` within the limits: at most [`MAX_MASKS`], at most [`MAX_DABS`] dabs in all (the
-/// newest are dropped), every value in range.
+/// newest are dropped; an AI mask's coverage grid counts as [`Coverage::slots`] dabs, and is
+/// left empty if it does not fit), every value in range.
 pub fn clamp_masks(masks: &[Mask]) -> Vec<Mask> {
     let mut dabs_left = MAX_DABS;
     masks
@@ -280,6 +386,51 @@ pub fn clamp_masks(masks: &[Mask]) -> Vec<Mask> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ai(width: u32, height: u32, values: Vec<u8>) -> Mask {
+        Mask {
+            refine: Default::default(),
+            name: "Subject".into(),
+            shape: MaskShape::Ai {
+                target: AiTarget::Subject,
+                coverage: Coverage {
+                    width,
+                    height,
+                    values,
+                },
+                invert: false,
+            },
+            amounts: LocalAmounts::default(),
+        }
+    }
+
+    #[test]
+    fn an_ai_mask_keeps_its_coverage_as_hex_in_json() {
+        let m = ai(2, 1, vec![0, 255]);
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains("\"values\":\"00ff\""), "{json}");
+        assert!(json.contains("\"target\":\"subject\""), "{json}");
+        let back: Mask = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, m);
+        assert!(serde_json::from_str::<Mask>(&json.replace("00ff", "0ff")).is_err());
+        // Not hex, and a two-byte character where digits belong: errors, never panics.
+        assert!(serde_json::from_str::<Mask>(&json.replace("00ff", "zz00")).is_err());
+        assert!(serde_json::from_str::<Mask>(&json.replace("00ff", "a\u{e9}0")).is_err());
+    }
+
+    #[test]
+    fn a_bad_or_too_large_coverage_is_left_empty() {
+        let empty =
+            |m: &Mask| matches!(&m.shape, MaskShape::Ai { coverage, .. } if coverage.values.is_empty());
+        // Wrong length, too large, and one that does not fit after the brush dabs.
+        assert!(empty(&clamp_masks(&[ai(2, 2, vec![1, 2, 3])])[0]));
+        let side = MAX_COVERAGE_SIDE + 1;
+        assert!(empty(&clamp_masks(&[ai(side, 1, vec![0; side as usize])])[0]));
+        let c = clamp_masks(&[brush(MAX_DABS - 1), ai(4, 4, vec![9; 16])]);
+        assert!(empty(&c[1]), "16 values need 2 slots, 1 is left");
+        let c = clamp_masks(&[ai(4, 4, vec![9; 16])]);
+        assert!(!empty(&c[0]));
+    }
 
     fn brush(n: usize) -> Mask {
         let dab = Dab {
