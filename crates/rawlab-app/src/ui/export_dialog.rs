@@ -1,7 +1,10 @@
-//! The Export JPEG window, laid out like Lightroom's export dialog: presets, location, file
+//! The Export window, laid out like Lightroom's export dialog: presets, location, file
 //! naming, file settings, image sizing and metadata.
 
-use rawlab_core::export::{MEGAPIXELS_RANGE, MetadataInclude, OutputSpace, PERCENTAGE_RANGE, Resize};
+use rawlab_core::export::{
+    BitDepth, FileFormat, FileSettings, MEGAPIXELS_RANGE, MetadataInclude, OutputSpace, PERCENTAGE_RANGE,
+    Resize,
+};
 use rawlab_core::naming::{TEMPLATES, TOKENS};
 use rawlab_core::presets::{ExportFolder, ExportOptions, ExportPreset};
 
@@ -45,7 +48,7 @@ pub fn export_dialog(
     let title = if info.count > 1 {
         format!("Export {} photos", info.count)
     } else {
-        "Export JPEG".to_string()
+        "Export".to_string()
     };
     egui::Window::new(title)
         .id(egui::Id::unique("export-dialog"))
@@ -147,37 +150,8 @@ pub fn export_dialog(
             ui.label(&info.example);
 
             ui.separator();
-            ui.heading("File Settings");
+            file_settings(ui, &mut options.settings);
             let s = &mut options.settings;
-            ui.horizontal(|ui| {
-                // Widgets are tied to their labels so screen readers and UI tests find them.
-                let label = ui.label("Quality:");
-                ui.add(egui::Slider::new(&mut s.quality, 0..=100))
-                    .labelled_by(label.id);
-            });
-            ui.horizontal(|ui| {
-                let label = ui.label("Color Space:");
-                egui::ComboBox::from_id_salt("color space")
-                    .selected_text(s.color_space.label())
-                    .show_ui(ui, |ui| {
-                        for space in OutputSpace::ALL {
-                            ui.selectable_value(&mut s.color_space, space, space.label());
-                        }
-                    })
-                    .response
-                    .labelled_by(label.id);
-            });
-            ui.horizontal(|ui| {
-                let mut limit = s.limit_kb.is_some();
-                let label = ui.checkbox(&mut limit, "Limit File Size To:");
-                let mut kb = s.limit_kb.unwrap_or(100);
-                ui.add_enabled(
-                    limit,
-                    egui::DragValue::new(&mut kb).range(1..=100_000).suffix(" K"),
-                )
-                .labelled_by(label.id);
-                s.limit_kb = limit.then_some(kb);
-            });
 
             ui.separator();
             ui.heading("Image Sizing");
@@ -264,6 +238,73 @@ pub fn export_dialog(
     // Pressing Export does not close the window yet: it closes once the export starts.
     *open = window_open && !cancel;
     action
+}
+
+/// The File Settings section: format, bit depth (TIFF) or quality and size limit (JPEG), and
+/// the color space.
+fn file_settings(ui: &mut egui::Ui, s: &mut FileSettings) {
+    ui.heading("File Settings");
+    // Widgets are tied to their labels so screen readers and UI tests find them.
+    ui.horizontal(|ui| {
+        let label = ui.label("Image Format:");
+        egui::ComboBox::from_id_salt("image format")
+            .selected_text(s.format.label())
+            .show_ui(ui, |ui| {
+                for format in FileFormat::ALL {
+                    ui.selectable_value(&mut s.format, format, format.label());
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+    match s.format {
+        FileFormat::Jpeg => {
+            ui.horizontal(|ui| {
+                let label = ui.label("Quality:");
+                ui.add(egui::Slider::new(&mut s.quality, 0..=100))
+                    .labelled_by(label.id);
+            });
+        }
+        FileFormat::Tiff => {
+            ui.horizontal(|ui| {
+                let label = ui.label("Bit Depth:");
+                egui::ComboBox::from_id_salt("bit depth")
+                    .selected_text(s.bit_depth.label())
+                    .show_ui(ui, |ui| {
+                        for depth in BitDepth::ALL {
+                            ui.selectable_value(&mut s.bit_depth, depth, depth.label());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
+        }
+    }
+    ui.horizontal(|ui| {
+        let label = ui.label("Color Space:");
+        egui::ComboBox::from_id_salt("color space")
+            .selected_text(s.color_space.label())
+            .show_ui(ui, |ui| {
+                for space in OutputSpace::ALL {
+                    ui.selectable_value(&mut s.color_space, space, space.label());
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+    if s.format == FileFormat::Jpeg {
+        ui.horizontal(|ui| {
+            let mut limit = s.limit_kb.is_some();
+            let label = ui.checkbox(&mut limit, "Limit File Size To:");
+            let mut kb = s.limit_kb.unwrap_or(100);
+            ui.add_enabled(
+                limit,
+                egui::DragValue::new(&mut kb).range(1..=100_000).suffix(" K"),
+            )
+            .labelled_by(label.id);
+            s.limit_kb = limit.then_some(kb);
+        });
+    }
 }
 
 /// The Metadata section: what the file keeps, and the creator and copyright it carries.

@@ -84,3 +84,67 @@ fn srgb_export_renders_exactly_like_the_preview_math() {
         "P3 encodes differently"
     );
 }
+
+#[test]
+fn a_16_bit_render_matches_the_8_bit_one_and_the_cpu_with_finer_steps() {
+    let Some(g) = gpu() else { return };
+    // An odd width, so every readback row is padded (37 x 4 and 37 x 8 bytes are not
+    // multiples of 256).
+    let frame = rawlab_core::synthetic::gradient_frame(37, 40);
+    let r = EditRecipe {
+        effects: Effects {
+            vignette_amount: -40.0,
+            ..Effects::default()
+        },
+        ..EditRecipe::default()
+    };
+    let img = GpuImage::upload(
+        &g.h.device,
+        &g.h.queue,
+        &g.p,
+        &frame,
+        Demosaic::for_process(r.process()),
+    )
+    .unwrap();
+    let params = DevelopParams::resolve(&frame, &r).in_space(OutputSpace::AdobeRgb);
+    let size = params.output_size;
+    let (w8, h8, px8) =
+        g.p.render_rgba(&g.h.device, &g.h.queue, &img, &params, size)
+            .unwrap();
+    let (w16, h16, px16) =
+        g.p.render_rgba16(&g.h.device, &g.h.queue, &img, &params, size)
+            .unwrap();
+    assert_eq!((w8, h8), (w16, h16));
+    assert_eq!(px8.len(), px16.len());
+    for (a, b) in px8.iter().zip(&px16) {
+        assert!(
+            (*a as f32 - *b as f32 / 257.0).abs() <= 1.0,
+            "8-bit {a}, 16-bit {b}"
+        );
+    }
+    assert!(px16.as_chunks::<4>().0.iter().all(|p| p[3] == u16::MAX), "opaque");
+    // Read back in bands of 3 rows (37 px x 8 bytes, padded to 512): the same pixels.
+    let (_, _, banded) =
+        g.p.render_rgba16_in_bands(&g.h.device, &g.h.queue, &img, &params, 3 * 512)
+            .unwrap();
+    assert_eq!(banded, px16);
+    // Against the CPU reference too, at 8-bit precision.
+    let cpu = render_cpu_in(&frame, &r, OutputSpace::AdobeRgb).pixels;
+    let cpu_rgba: Vec<u8> = cpu
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2], 255])
+        .collect();
+    for (c, b) in cpu_rgba.iter().zip(&px16) {
+        assert!(
+            (*c as f32 - *b as f32 / 257.0).abs() <= 2.0,
+            "cpu {c}, 16-bit {b}"
+        );
+    }
+    // 16 bits keep steps that 8 bits round together.
+    let distinct = |v: Vec<u32>| v.into_iter().collect::<std::collections::BTreeSet<_>>().len();
+    let reds8 = distinct(px8.as_chunks::<4>().0.iter().map(|p| p[0] as u32).collect());
+    let reds16 = distinct(px16.as_chunks::<4>().0.iter().map(|p| p[0] as u32).collect());
+    assert!(reds16 > reds8, "{reds16} 16-bit levels, {reds8} 8-bit levels");
+}

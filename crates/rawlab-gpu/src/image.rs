@@ -70,13 +70,24 @@ impl DevelopBinding {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self::from_buffers(device, pipelines, base, guides, uniform, dabs, profile)
+        Self::from_buffers(
+            device,
+            pipelines,
+            &pipelines.develop,
+            base,
+            guides,
+            uniform,
+            dabs,
+            profile,
+        )
     }
 
     /// A binding whose buffer already holds `contents`, with no staged write to wait for.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_contents(
         device: &wgpu::Device,
         pipelines: &Pipelines,
+        pipeline: &wgpu::RenderPipeline,
         base: &wgpu::Texture,
         guides: &Guides,
         contents: &DevelopUniform,
@@ -105,12 +116,16 @@ impl DevelopBinding {
             }),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        Self::from_buffers(device, pipelines, base, guides, uniform, dabs, profile)
+        Self::from_buffers(device, pipelines, pipeline, base, guides, uniform, dabs, profile)
     }
 
+    /// The bind group for `pipeline` (the 8-bit or 16-bit develop pass: each has its own
+    /// bind group layout).
+    #[allow(clippy::too_many_arguments)]
     fn from_buffers(
         device: &wgpu::Device,
         pipelines: &Pipelines,
+        pipeline: &wgpu::RenderPipeline,
         base: &wgpu::Texture,
         guides: &Guides,
         uniform: wgpu::Buffer,
@@ -124,7 +139,7 @@ impl DevelopBinding {
         let chroma_view = guides.chroma.create_view(&Default::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("develop"),
-            layout: &pipelines.develop.get_bind_group_layout(0),
+            layout: &pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,

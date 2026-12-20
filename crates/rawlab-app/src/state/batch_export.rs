@@ -70,11 +70,15 @@ pub fn plan_targets(
             Ok((dir, stem))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    Ok(unique_targets(&names, exists))
+    Ok(unique_targets(
+        &names,
+        options.settings.format.extension(),
+        exists,
+    ))
 }
 
 /// The dialog's naming example: the first photo's file name, or why the template fails.
-pub fn naming_example(first: Option<&ExportSource>, template: &str) -> String {
+pub fn naming_example(first: Option<&ExportSource>, template: &str, extension: &str) -> String {
     let Some(s) = first else { return String::new() };
     let facts = NameFacts {
         original: &s.path,
@@ -85,7 +89,7 @@ pub fn naming_example(first: Option<&ExportSource>, template: &str) -> String {
         rating: s.rating,
     };
     match render_name(template, &facts) {
-        Ok(stem) => format!("Example: {stem}.jpg"),
+        Ok(stem) => format!("Example: {stem}.{extension}"),
         Err(e) => format!("Cannot name files: {e}"),
     }
 }
@@ -189,6 +193,18 @@ mod tests {
     }
 
     #[test]
+    fn a_tiff_export_names_tif_files() {
+        let sources = [source("/a/one.arw", None)];
+        let mut o = options(ExportFolder::SameAsOriginal, "{name}");
+        o.settings.format = rawlab_core::export::FileFormat::Tiff;
+        let taken = |p: &Path| p == Path::new("/a/one.tif");
+        assert_eq!(
+            plan_targets(&sources, &o, taken).unwrap(),
+            vec![PathBuf::from("/a/one-1.tif")]
+        );
+    }
+
+    #[test]
     fn same_folder_names_each_file_beside_its_original() {
         let sources = [source("/a/one.arw", None), source("/b/two.arw", None)];
         let targets = plan_targets(&sources, &options(ExportFolder::SameAsOriginal, "{name}"), |_| {
@@ -240,9 +256,13 @@ mod tests {
     #[test]
     fn naming_example_shows_the_first_file_or_the_error() {
         let s = source("/a/DSC1.arw", None);
-        assert_eq!(naming_example(Some(&s), "{name}-web"), "Example: DSC1-web.jpg");
-        assert!(naming_example(Some(&s), "{name").starts_with("Cannot name files"));
-        assert_eq!(naming_example(None, "{name}"), "");
+        assert_eq!(
+            naming_example(Some(&s), "{name}-web", "jpg"),
+            "Example: DSC1-web.jpg"
+        );
+        assert!(naming_example(Some(&s), "{name", "jpg").starts_with("Cannot name files"));
+        assert_eq!(naming_example(None, "{name}", "jpg"), "");
+        assert_eq!(naming_example(Some(&s), "{name}", "tif"), "Example: DSC1.tif");
     }
 
     #[test]

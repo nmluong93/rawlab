@@ -108,20 +108,24 @@ fn sanitize(name: &str) -> String {
     cleaned.trim().trim_matches('.').trim().to_string()
 }
 
-/// Paths for a batch: `dir/stem.jpg` for each `(dir, stem)`, with `-1`, `-2`... added where a
+/// Paths for a batch: `dir/stem.extension` for each `(dir, stem)`, with `-1`, `-2`... added where a
 /// file already exists (`exists`) or an earlier photo of the batch took the name. An export
 /// never overwrites a file. Names in the batch are compared case-insensitively, because macOS
 /// volumes are case-insensitive by default.
-pub fn unique_targets(names: &[(PathBuf, String)], exists: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+pub fn unique_targets(
+    names: &[(PathBuf, String)],
+    extension: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
     let key = |p: &Path| p.to_string_lossy().to_lowercase();
     let mut taken: HashSet<String> = HashSet::new();
     names
         .iter()
         .map(|(dir, stem)| {
-            let mut candidate = dir.join(format!("{stem}.jpg"));
+            let mut candidate = dir.join(format!("{stem}.{extension}"));
             let mut n = 1;
             while exists(&candidate) || taken.contains(&key(&candidate)) {
-                candidate = dir.join(format!("{stem}-{n}.jpg"));
+                candidate = dir.join(format!("{stem}-{n}.{extension}"));
                 n += 1;
             }
             taken.insert(key(&candidate));
@@ -221,7 +225,7 @@ mod tests {
             (dir.clone(), "b".to_string()),
         ];
         let existing = [dir.join("b.jpg"), dir.join("a-1.jpg")];
-        let targets = unique_targets(&names, |p| existing.iter().any(|e| e == p));
+        let targets = unique_targets(&names, "jpg", |p| existing.iter().any(|e| e == p));
         assert_eq!(
             targets,
             vec![dir.join("a.jpg"), dir.join("a-2.jpg"), dir.join("b-1.jpg")]
@@ -233,7 +237,7 @@ mod tests {
         // macOS volumes are case-insensitive by default: `A.jpg` and `a.jpg` are one file.
         let dir = PathBuf::from("/o");
         let names = vec![(dir.clone(), "A".to_string()), (dir.clone(), "a".to_string())];
-        let targets = unique_targets(&names, |_| false);
+        let targets = unique_targets(&names, "jpg", |_| false);
         assert_eq!(targets, vec![dir.join("A.jpg"), dir.join("a-1.jpg")]);
     }
 }

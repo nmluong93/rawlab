@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use super::jpeg::write_replacing;
+use super::tiff::write_tiff_to;
+use super::write::write_replacing;
 use super::*;
 use crate::decode::{PhotoMetadata, Ratio};
 
@@ -132,7 +133,7 @@ fn megapixels_and_percentage_are_clamped_to_the_dialog_ranges() {
 
 #[test]
 fn export_size_rejects_sizes_a_jpeg_cannot_hold_before_any_render() {
-    let big = JpegSettings {
+    let big = FileSettings {
         resize: Resize::Percentage(400.0),
         dont_enlarge: false,
         ..Default::default()
@@ -143,7 +144,7 @@ fn export_size_rejects_sizes_a_jpeg_cannot_hold_before_any_render() {
     ));
     assert_eq!(export_size((6000, 4000), &big).unwrap(), (24_000, 16_000));
     assert_eq!(
-        export_size((6000, 4000), &JpegSettings::default()).unwrap(),
+        export_size((6000, 4000), &FileSettings::default()).unwrap(),
         (6000, 4000)
     );
 }
@@ -175,7 +176,7 @@ fn size_limit_picks_highest_quality_that_fits() {
         .unwrap()
         .len();
     let limit_kb = (full / 2 / 1024) as u32;
-    let s = JpegSettings {
+    let s = FileSettings {
         limit_kb: Some(limit_kb),
         ..Default::default()
     };
@@ -192,7 +193,7 @@ fn size_limit_picks_highest_quality_that_fits() {
 #[test]
 fn size_limit_that_already_fits_keeps_slider_quality() {
     let px = vec![100u8; 32 * 32 * 3];
-    let s = JpegSettings {
+    let s = FileSettings {
         quality: 80,
         limit_kb: Some(500),
         ..Default::default()
@@ -204,7 +205,7 @@ fn size_limit_that_already_fits_keeps_slider_quality() {
 #[test]
 fn impossible_size_limit_is_an_error() {
     let px = noisy(256, 256);
-    let s = JpegSettings {
+    let s = FileSettings {
         limit_kb: Some(1),
         ..Default::default()
     };
@@ -224,7 +225,7 @@ fn resolution_is_stored_in_the_file() {
 
 #[test]
 fn settings_writer_refuses_raw_and_writes_jpeg() {
-    let s = JpegSettings::default();
+    let s = FileSettings::default();
     let err = write_jpeg_with_settings(
         Path::new("/tmp/y.arw"),
         1,
@@ -294,7 +295,9 @@ fn writes_replace_the_old_file_and_leave_no_temp_files() {
 
 #[test]
 fn settings_roundtrip_as_json() {
-    let s = JpegSettings {
+    let s = FileSettings {
+        format: FileFormat::Tiff,
+        bit_depth: BitDepth::Eight,
         quality: 70,
         limit_kb: Some(800),
         resize: Resize::LongEdge(2048),
@@ -303,7 +306,7 @@ fn settings_roundtrip_as_json() {
         color_space: OutputSpace::AdobeRgb,
     };
     let json = serde_json::to_string(&s).unwrap();
-    assert_eq!(serde_json::from_str::<JpegSettings>(&json).unwrap(), s);
+    assert_eq!(serde_json::from_str::<FileSettings>(&json).unwrap(), s);
 }
 
 /// The fields of one IFD: tag -> (type, count, value bytes).
@@ -528,7 +531,7 @@ fn exported_jpeg_carries_the_profile_and_metadata() {
         icc: Some(icc_profile(OutputSpace::Srgb)),
         exif: Some(&exif),
     };
-    let s = JpegSettings::default();
+    let s = FileSettings::default();
     let (bytes, _) =
         encode_with_settings(16, 8, &[90u8; 16 * 8 * 3], PixelLayout::Rgb8, &s, embedded).unwrap();
     let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes)).unwrap();
@@ -538,7 +541,7 @@ fn exported_jpeg_carries_the_profile_and_metadata() {
     );
     assert_eq!(decoder.exif_metadata().unwrap().as_deref(), Some(exif.as_slice()));
     // Embedding does not change the size limit search: a limit counts the whole file.
-    let limited = JpegSettings {
+    let limited = FileSettings {
         limit_kb: Some(1 + bytes.len() as u32 / 1024),
         ..s
     };
@@ -625,7 +628,213 @@ fn exif_marks_a_wide_space_as_uncalibrated() {
 
 #[test]
 fn settings_saved_before_color_spaces_load_as_srgb() {
-    let s: JpegSettings = serde_json::from_str(r#"{"quality":80,"ppi":300}"#).unwrap();
+    let s: FileSettings = serde_json::from_str(r#"{"quality":80,"ppi":300}"#).unwrap();
     assert_eq!(s.color_space, OutputSpace::Srgb);
     assert_eq!(s.quality, 80);
+}
+
+/// A TIFF in memory.
+fn encode(width: u32, height: u32, pixels: Pixels, info: &TiffInfo) -> Result<Vec<u8>, ExportError> {
+    let mut out = Vec::new();
+    write_tiff_to(&mut out, width, height, pixels, info)?;
+    Ok(out)
+}
+
+fn tiff_info<'a>(photo: &'a PhotoMetadata, metadata: &'a MetadataOptions) -> TiffInfo<'a> {
+    TiffInfo {
+        ppi: 300,
+        space: OutputSpace::AdobeRgb,
+        icc: icc_profile(OutputSpace::AdobeRgb),
+        photo,
+        metadata,
+    }
+}
+
+/// The pixel bytes of a TIFF, strip by strip, checking the strips follow each other.
+fn tiff_pixels(file: &[u8], ifd0: &Ifd) -> Vec<u8> {
+    let longs = |tag: u16| -> Vec<u32> {
+        let (kind, _, bytes) = &ifd0[&tag];
+        match kind {
+            4 => bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect(),
+            k => panic!("type {k}"),
+        }
+    };
+    let (offsets, counts) = (longs(273), longs(279));
+    assert_eq!(offsets.len(), counts.len());
+    let mut out = Vec::new();
+    for (o, c) in offsets.iter().zip(&counts) {
+        out.extend_from_slice(&file[*o as usize..(*o + *c) as usize]);
+    }
+    assert_eq!(
+        *offsets.last().unwrap() as usize + *counts.last().unwrap() as usize,
+        file.len()
+    );
+    out
+}
+
+#[test]
+fn a_16_bit_tiff_holds_every_pixel_in_strips_with_profile_and_metadata() {
+    let (w, h) = (2000u32, 12u32);
+    let px: Vec<u16> = (0..w * h)
+        .flat_map(|i| [(i * 7) as u16, (i * 13) as u16, (i * 31) as u16, u16::MAX])
+        .collect();
+    let photo = sony();
+    let metadata = MetadataOptions {
+        copyright: "© Test".into(),
+        ..Default::default()
+    };
+    let file = encode(w, h, Pixels::Rgba16(&px), &tiff_info(&photo, &metadata)).unwrap();
+    let [ifd0, exif] = read_exif(&file);
+    let short = |ifd: &Ifd, tag: u16| u16::from_le_bytes(ifd[&tag].2[..2].try_into().unwrap());
+    assert_eq!(ifd0[&256].2, w.to_le_bytes());
+    assert_eq!(ifd0[&257].2, h.to_le_bytes());
+    assert_eq!(ifd0[&258].2, [16, 0, 16, 0, 16, 0], "16 bits per channel");
+    assert_eq!(short(&ifd0, 259), 1, "uncompressed");
+    assert_eq!(short(&ifd0, 262), 2, "RGB");
+    assert_eq!(short(&ifd0, 277), 3);
+    assert_eq!(short(&ifd0, 284), 1, "chunky");
+    assert_eq!(ifd0[&282].2, [300u32.to_le_bytes(), 1u32.to_le_bytes()].concat());
+    assert_eq!(
+        ifd0[&34675].2,
+        icc_profile(OutputSpace::AdobeRgb),
+        "profile embedded"
+    );
+    assert_eq!(ascii(&ifd0[&0x8298]), "© Test");
+    assert_eq!(ascii(&ifd0[&0x010F]), "SONY");
+    assert_eq!(
+        exif[&0xA001].2,
+        0xFFFFu16.to_le_bytes(),
+        "Adobe RGB is uncalibrated"
+    );
+    assert!(ifd0[&273].1 > 1, "several strips");
+    let data = tiff_pixels(&file, &ifd0);
+    let expected: Vec<u8> = px
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| p[..3].iter().flat_map(|c| c.to_le_bytes()))
+        .collect();
+    assert_eq!(data, expected, "alpha dropped, channels little-endian");
+}
+
+#[test]
+fn an_8_bit_tiff_holds_rgb_bytes() {
+    let px: Vec<u8> = (0..6 * 4).flat_map(|i| [i as u8, 100, 200, 255]).collect();
+    let photo = PhotoMetadata::default();
+    let metadata = MetadataOptions::default();
+    let file = encode(6, 4, Pixels::Rgba8(&px), &tiff_info(&photo, &metadata)).unwrap();
+    let [ifd0, _] = read_exif(&file);
+    assert_eq!(ifd0[&258].2, [8, 0, 8, 0, 8, 0]);
+    assert_eq!(ifd0[&273].1, 1, "one strip");
+    let data = tiff_pixels(&file, &ifd0);
+    assert_eq!(data.len(), 6 * 4 * 3);
+    assert_eq!(&data[..6], &[0, 100, 200, 1, 100, 200]);
+}
+
+#[test]
+fn tiff_rejects_a_wrong_pixel_count_raw_targets_and_files_over_4_gb() {
+    let photo = PhotoMetadata::default();
+    let metadata = MetadataOptions::default();
+    let info = tiff_info(&photo, &metadata);
+    assert!(matches!(
+        encode(4, 4, Pixels::Rgba8(&[0; 12]), &info),
+        Err(ExportError::PixelCount)
+    ));
+    assert!(matches!(
+        encode(0, 0, Pixels::Rgba8(&[]), &info),
+        Err(ExportError::PixelCount)
+    ));
+    let err = write_tiff(
+        Path::new("/tmp/z.ARW"),
+        1,
+        1,
+        Pixels::Rgba8(&[0, 0, 0, 255]),
+        &info,
+    );
+    assert!(matches!(err, Err(ExportError::WouldOverwriteRaw(_))));
+    let tiff16 = FileSettings {
+        format: FileFormat::Tiff,
+        ..Default::default()
+    };
+    assert!(matches!(
+        export_size((30_000, 30_000), &tiff16),
+        Err(ExportError::TooLargeForTiff(30_000, 30_000))
+    ));
+    let tiff8 = FileSettings {
+        bit_depth: BitDepth::Eight,
+        ..tiff16
+    };
+    assert_eq!(
+        export_size((30_000, 30_000), &tiff8).unwrap(),
+        (30_000, 30_000),
+        "2.7 GB fits"
+    );
+    assert!(
+        export_size((30_000, 30_000), &FileSettings::default()).is_ok(),
+        "a JPEG has no such limit"
+    );
+}
+
+#[test]
+fn tiff_settings_name_the_file_and_ignore_the_size_limit() {
+    let mut s = FileSettings {
+        limit_kb: Some(500),
+        ..Default::default()
+    };
+    assert_eq!(
+        (s.format.extension(), s.size_limit_kb(), s.sixteen_bit()),
+        ("jpg", Some(500), false)
+    );
+    s.format = FileFormat::Tiff;
+    assert_eq!(
+        (s.format.extension(), s.size_limit_kb(), s.sixteen_bit()),
+        ("tif", None, true)
+    );
+    s.bit_depth = BitDepth::Eight;
+    assert!(!s.sixteen_bit());
+    let old: FileSettings = serde_json::from_str(r#"{"quality":80}"#).unwrap();
+    assert_eq!(
+        old.format,
+        FileFormat::Jpeg,
+        "presets saved before TIFF stay JPEG"
+    );
+}
+
+#[test]
+fn a_written_tiff_replaces_the_old_file_and_a_failed_one_leaves_it() {
+    let dir = std::env::temp_dir().join(format!(
+        "rawlab-tiff-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("photo.tif");
+    std::fs::write(&path, b"old").unwrap();
+    let photo = PhotoMetadata::default();
+    let metadata = MetadataOptions::default();
+    let info = tiff_info(&photo, &metadata);
+    write_tiff(&path, 2, 2, Pixels::Rgba8(&[9; 16]), &info).unwrap();
+    let written = std::fs::read(&path).unwrap();
+    assert_eq!(written, encode(2, 2, Pixels::Rgba8(&[9; 16]), &info).unwrap());
+    // A wrong pixel count fails with its own error and keeps the file.
+    assert!(matches!(
+        write_tiff(&path, 3, 3, Pixels::Rgba8(&[9; 16]), &info),
+        Err(ExportError::PixelCount)
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), written);
+    let names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        names,
+        vec![std::ffi::OsString::from("photo.tif")],
+        "no temp file left"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -803,6 +803,19 @@ fn apply_spots(disp: vec2<f32>, cam_in: vec3<f32>, gain: f32) -> vec3<f32> {
 
 @fragment
 fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    return develop_at(uv);
+}
+
+// The same render for a 16-bit export: each channel rounded to 0..65535, two to a u32
+// (red | green << 16, blue | alpha << 16) in an rg32uint target.
+@fragment
+fn fs_main16(@location(0) uv: vec2<f32>) -> @location(0) vec2<u32> {
+    let q = vec4<u32>(round(clamp(develop_at(uv), vec4<f32>(0.0), vec4<f32>(1.0)) * 65535.0));
+    return vec2<u32>(q.x | (q.y << 16u), q.z | (q.w << 16u));
+}
+
+// The developed, encoded color of the output pixel at `uv`.
+fn develop_at(uv: vec2<f32>) -> vec4<f32> {
     // Must match rawlab_core::develop::geometry::{apply, on_photo}.
     let disp = vec2<f32>(
         dot(P.geom[0].xyz, vec3<f32>(uv, 1.0)),

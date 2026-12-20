@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::store::NamedPreset;
-use crate::export::{JpegSettings, MetadataOptions};
+use crate::export::{FileSettings, MetadataOptions};
 
 /// Folder name beside the catalog.
 pub const EXPORT_PRESETS_DIR: &str = "Export Presets";
@@ -26,7 +26,7 @@ pub enum ExportFolder {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportOptions {
-    pub settings: JpegSettings,
+    pub settings: FileSettings,
     pub folder: ExportFolder,
     /// File naming template, see [`crate::naming`].
     pub template: String,
@@ -37,7 +37,7 @@ pub struct ExportOptions {
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
-            settings: JpegSettings::default(),
+            settings: FileSettings::default(),
             folder: ExportFolder::default(),
             template: "{name}".into(),
             metadata: MetadataOptions::default(),
@@ -76,10 +76,10 @@ mod tests {
         let preset = ExportPreset {
             name: "Web 2048".into(),
             options: ExportOptions {
-                settings: JpegSettings {
+                settings: FileSettings {
                     quality: 80,
                     resize: Resize::LongEdge(2048),
-                    ..JpegSettings::default()
+                    ..FileSettings::default()
                 },
                 folder: ExportFolder::Folder(PathBuf::from("/exports/web")),
                 template: "{date}_{seq}".into(),

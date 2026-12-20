@@ -1,4 +1,4 @@
-//! JPEG export of one photo or a batch: the dialog, export presets, and the queue that
+//! JPEG and TIFF export of one photo or a batch: the dialog, export presets, and the queue that
 //! exports one photo at a time in the background.
 
 use rawlab_core::camera_profile::Dcp;
@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rawlab_core::export::{
-    Embedded, JpegSettings, MetadataOptions, PixelLayout, exif_block, export_size, icc_profile,
-    lightroom_quality_to_encoder, write_jpeg_with_settings,
+    Embedded, FileFormat, FileSettings, MetadataOptions, PixelLayout, Pixels, TiffInfo, exif_block,
+    export_size, icc_profile, lightroom_quality_to_encoder, write_jpeg_with_settings, write_tiff,
 };
 use rawlab_core::presets::{
     EXPORT_PRESETS_DIR, ExportFolder, ExportPreset, delete_preset, load_presets, save_preset,
@@ -48,7 +48,7 @@ pub(super) struct QueuedExport {
 pub(super) struct ExportQueue {
     waiting: VecDeque<QueuedExport>,
     progress: Option<BatchProgress>,
-    settings: JpegSettings,
+    settings: FileSettings,
     metadata: Arc<MetadataOptions>,
 }
 
@@ -120,7 +120,7 @@ impl RawlabApp {
             return false;
         }
         let mut waiting = VecDeque::new();
-        let mut progress = BatchProgress::new(sources.len(), settings.limit_kb);
+        let mut progress = BatchProgress::new(sources.len(), settings.size_limit_kb());
         for (source, target) in sources.into_iter().zip(targets) {
             match self.export_task(&source) {
                 Ok(task) => waiting.push_back(QueuedExport {
@@ -224,7 +224,11 @@ impl RawlabApp {
             full: (self.module == Module::Develop)
                 .then(|| self.photo.as_ref().map(|p| p.params().output_size))
                 .flatten(),
-            example: naming_example(sources.first(), &self.export_options.template),
+            example: naming_example(
+                sources.first(),
+                &self.export_options.template,
+                self.export_options.settings.format.extension(),
+            ),
             busy: self.exporting.is_some(),
         };
         let action = export_dialog(
@@ -274,12 +278,12 @@ impl RawlabApp {
 }
 
 /// Decode (when needed), render at the export size in the chosen color space and write one
-/// JPEG with that space's profile and the photo's metadata. Returns the file and the encoder quality when a size limit
+/// JPEG or TIFF (8 or 16 bits) with that space's profile and the photo's metadata. Returns the file and the encoder quality when a size limit
 /// lowered it.
 fn export_one(
     engine: &Engine,
     item: QueuedExport,
-    settings: &JpegSettings,
+    settings: &FileSettings,
     metadata: &MetadataOptions,
 ) -> Result<(PathBuf, Option<u8>), String> {
     let (image, params) = match item.task {
@@ -294,20 +298,37 @@ fn export_one(
     };
     let params = params.in_space(settings.color_space);
     let size = export_size(params.output_size, settings).map_err(|e| e.to_string())?;
-    let (w, h, px) = engine
-        .render_rgba(&image, &params, size)
-        .map_err(|e| e.to_string())?;
     // A file whose metadata cannot be read still exports, with the creator and copyright only.
     let photo = rawlab_core::decode::default_decoder()
         .read_metadata(&item.source)
         .unwrap_or_default();
+    let icc = icc_profile(settings.color_space);
+    let err = |e: &dyn std::fmt::Display| e.to_string();
+    if settings.format == FileFormat::Tiff {
+        let info = TiffInfo {
+            ppi: settings.ppi,
+            space: settings.color_space,
+            icc,
+            photo: &photo,
+            metadata,
+        };
+        if settings.sixteen_bit() {
+            let (w, h, px) = engine.render_rgba16(&image, &params, size).map_err(|e| err(&e))?;
+            write_tiff(&item.target, w, h, Pixels::Rgba16(&px), &info).map_err(|e| err(&e))?;
+        } else {
+            let (w, h, px) = engine.render_rgba(&image, &params, size).map_err(|e| err(&e))?;
+            write_tiff(&item.target, w, h, Pixels::Rgba8(&px), &info).map_err(|e| err(&e))?;
+        }
+        return Ok((item.target, None));
+    }
+    let (w, h, px) = engine.render_rgba(&image, &params, size).map_err(|e| err(&e))?;
     let exif = exif_block(&photo, metadata, (w, h), settings.color_space);
     let embedded = Embedded {
-        icc: Some(icc_profile(settings.color_space)),
+        icc: Some(icc),
         exif: Some(&exif),
     };
     let q = write_jpeg_with_settings(&item.target, w, h, &px, PixelLayout::Rgba8, settings, embedded)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| err(&e))?;
     let lowered = q < lightroom_quality_to_encoder(settings.quality);
     Ok((item.target, lowered.then_some(q)))
 }

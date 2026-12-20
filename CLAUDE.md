@@ -63,7 +63,8 @@ crates/
                   tests; src/local.rs builds their guide images
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
                   data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
-    src/export/   export files: size (Resize to fit), jpeg (quality, size limit, writing), icc
+    src/export/   export files: settings (format, bit depth, quality, color space), size
+                  (Resize to fit), jpeg (quality, size limit, writing), tiff (8 or 16 bits), icc
                   (the embedded color profile), exif (camera, exposure, creator and copyright
                   written into the file; never location). The facts come from
                   `RawDecoder::read_metadata` (`decode/metadata.rs`)
@@ -91,7 +92,8 @@ crates/
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
     src/          engine (public facade), image (per-photo upload), guides (local-control
                   guide images), pipelines (shaders, develop pass, preview pacing),
-                  readback (export), sample (eyedropper readback), uniforms (WGSL
+                  readback (export, 8 or 16 bits: `fs_main16` packs 16-bit RGBA into an
+                  rg32uint target), sample (eyedropper readback), uniforms (WGSL
                   layouts), device
   rawlab-app    egui / eframe UI only
     src/          app/ (shell: window and jobs results; toolbar: toolbar and status bar;

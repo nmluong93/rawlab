@@ -1,6 +1,6 @@
 //! The export size: how "Resize to fit" turns the full picture size into the file's size.
 
-use super::{ExportError, JpegSettings};
+use super::{ExportError, FileFormat, FileSettings};
 
 /// How the exported image is resized, as in Lightroom's Image Sizing section.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -72,13 +72,19 @@ pub fn output_size(src: (u32, u32), resize: Resize, dont_enlarge: bool) -> (u32,
     )
 }
 
-/// The size `settings` will export at, from the full display size `src`, or `TooLarge` when it
-/// does not fit in a JPEG. Call it before rendering, so an impossible size fails at once
-/// instead of after a full render.
-pub fn export_size(src: (u32, u32), settings: &JpegSettings) -> Result<(u32, u32), ExportError> {
+/// The size `settings` will export at, from the full display size `src`, or an error when it
+/// does not fit in the file: 65535 pixels a side, and for a TIFF 4 GB of pixels. Call it
+/// before rendering, so an impossible size fails at once instead of after a full render.
+pub fn export_size(src: (u32, u32), settings: &FileSettings) -> Result<(u32, u32), ExportError> {
     let (w, h) = output_size(src, settings.resize, settings.dont_enlarge);
     if w > u16::MAX as u32 || h > u16::MAX as u32 {
         return Err(ExportError::TooLarge(w, h));
+    }
+    if settings.format == FileFormat::Tiff {
+        let bytes = w as u64 * h as u64 * 3 * settings.bit_depth.bits() as u64 / 8;
+        if bytes > u32::MAX as u64 - (1 << 20) {
+            return Err(ExportError::TooLargeForTiff(w, h));
+        }
     }
     Ok((w, h))
 }
