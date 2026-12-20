@@ -349,6 +349,11 @@ impl Keymap {
         self.custom.clear();
     }
 
+    /// `text` followed by the key of `command` in brackets, for a hover text.
+    pub fn hint(&self, text: &str, command: Command) -> String {
+        format!("{text} ({})", self.combo(command).text())
+    }
+
     /// The commands in the order their keys must be matched: those needing more modifiers
     /// first, so Cmd+Shift+Z is not read as Cmd+Z.
     pub fn match_order(&self) -> Vec<(Command, KeyCombo)> {
@@ -392,6 +397,15 @@ mod tests {
         assert_eq!(Command::VirtualCopy.default_combo().text(), "Cmd+'");
         assert_eq!(KeyCombo::parse("Hyper+K"), None);
         assert_eq!(KeyCombo::parse("Cmd+NoSuchKey"), None);
+    }
+
+    #[test]
+    fn hints_name_the_users_key() {
+        let mut map = Keymap::default();
+        assert_eq!(map.hint("Browse", Command::Grid), "Browse (G)");
+        map.set(Command::Grid, KeyCombo::new(true, false, Key::L))
+            .unwrap();
+        assert_eq!(map.hint("Browse", Command::Grid), "Browse (Cmd+L)");
     }
 
     #[test]

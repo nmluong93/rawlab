@@ -18,6 +18,8 @@ const fn s(area: &'static str, keys: &'static str, action: &'static str) -> Shor
 /// can change are listed from `super::keymap::Command` instead.
 pub const SHORTCUTS: &[Shortcut] = &[
     s("Everywhere", "Cmd+/ or ?", "Show this list"),
+    s("Everywhere", "Tab", "Hide or show the side panels"),
+    s("Everywhere", "Shift+Tab", "Hide or show all panels"),
     s("Everywhere", "1-5 / 0", "Rate / clear rating"),
     s("Everywhere", "P / X / U", "Pick / reject / unflag"),
     s(

@@ -11,7 +11,8 @@ use crate::state::{EditorState, MaskTool, SpotTool};
 fn value_row(ui: &mut egui::Ui, label: &str, v: f32, range: (f32, f32), unit: f32) -> Option<(f32, bool)> {
     let mut out = None;
     ui.horizontal(|ui| {
-        let l = ui.add_sized([70.0, 18.0], egui::Label::new(label));
+        super::slider_row::fit_slider(ui);
+        let l = ui.add_sized([crate::state::SLIDER_LABEL_WIDTH, 18.0], egui::Label::new(label));
         let mut x = v * unit;
         let r = ui
             .add(egui::Slider::new(&mut x, range.0 * unit..=range.1 * unit).fixed_decimals(1))

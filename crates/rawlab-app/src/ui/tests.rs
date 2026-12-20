@@ -12,7 +12,7 @@ use crate::state::{EditorState, Slider};
 
 use super::{
     ExportDialogAction, ExportDialogInfo, LibraryChoice, PanelPhoto, PanelResponse, PanelState,
-    capture_shortcut_key, develop_panel, export_dialog, library_menu, shortcuts_window,
+    capture_shortcut_key, develop_panel, export_dialog, library_menu, panels_menu, shortcuts_window,
 };
 use rawlab_core::presets::ExportOptions;
 
@@ -27,6 +27,11 @@ struct Develop {
 }
 
 fn develop(editor: Option<EditorState>) -> Harness<'static, Develop> {
+    develop_at(editor, 360.0)
+}
+
+/// The Develop panel in a window `width` wide.
+fn develop_at(editor: Option<EditorState>, width: f32) -> Harness<'static, Develop> {
     let state = Develop {
         editor,
         lens: PhotoLens::default(),
@@ -34,7 +39,7 @@ fn develop(editor: Option<EditorState>) -> Harness<'static, Develop> {
         panel: PanelState::default(),
         response: PanelResponse::default(),
     };
-    Harness::builder().with_size([360.0, 2400.0]).build_ui_state(
+    Harness::builder().with_size([width, 2400.0]).build_ui_state(
         |ui, d: &mut Develop| {
             d.response = develop_panel(
                 ui,
@@ -1368,4 +1373,54 @@ fn the_shortcuts_window_refuses_a_taken_key() {
     let message = h.state().2.message.clone().expect("a refusal is shown");
     h.get_by_label(&message);
     assert!(h.query_by_label("Reset all keys").is_some());
+}
+
+#[test]
+fn sliders_grow_with_the_panel() {
+    let width = |panel: f32| {
+        let mut h = develop_at(Some(EditorState::new(5200.0, 4.0)), panel);
+        h.run();
+        let slider = h
+            .get_all_by_role_and_label(Role::Slider, "Exposure")
+            .next()
+            .expect("slider");
+        slider.rect().width()
+    };
+    let (narrow, wide) = (width(360.0), width(700.0));
+    assert!(wide > narrow + 200.0, "{narrow} -> {wide}");
+}
+
+#[test]
+fn the_panels_menu_hides_panels_one_by_one_and_all_at_once() {
+    use crate::state::PanelLayout;
+    let mut h = Harness::builder().with_size([400.0, 300.0]).build_ui_state(
+        |ui, (layout, changed): &mut (PanelLayout, bool)| {
+            *changed |= panels_menu(ui, layout);
+        },
+        (PanelLayout::default(), false),
+    );
+    h.run();
+    h.get_by_label("Panels").click();
+    h.run();
+    h.get_by_label("Filmstrip").click();
+    h.run();
+    assert!(!h.state().0.filmstrip && h.state().0.left);
+    assert!(h.state().1);
+    h.get_by_label("Panels").click();
+    h.run();
+    h.get_by_label("Show all panels (Shift+Tab)").click();
+    h.run();
+    assert!(h.state().0.all_shown());
+    h.get_by_label("Panels").click();
+    h.run();
+    h.get_by_label("Hide all panels (Shift+Tab)").click();
+    h.run();
+    assert_eq!(
+        h.state().0,
+        PanelLayout {
+            left: false,
+            right: false,
+            filmstrip: false
+        }
+    );
 }

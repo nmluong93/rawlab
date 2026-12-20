@@ -2,11 +2,20 @@
 //! status bar.
 
 use super::RawlabApp;
-use crate::state::{Module, count_label};
-use crate::ui::library_menu;
+use crate::state::{Command, Module, count_label};
+use crate::ui::{library_menu, panels_menu};
 
 impl RawlabApp {
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Hover texts name the user's keys, which they may have changed.
+        let keys = &self.settings.shortcuts;
+        let grid_hint = keys.hint("Browse the catalog", Command::Grid);
+        let develop_hint = keys.hint("Edit the open photo", Command::Develop);
+        let import_hint = keys.hint("Add RAW files to the catalog", Command::Import);
+        let export_hint = keys.hint(
+            "Export the open photo, or the selected photos in the Library",
+            Command::Export,
+        );
         ui.horizontal(|ui| {
             let busy = self.importing.is_some() || self.copying.is_some();
             let can_save_metadata = self.can_save_metadata();
@@ -26,7 +35,7 @@ impl RawlabApp {
             ui.separator();
             if ui
                 .selectable_label(self.module == Module::Library, "Library")
-                .on_hover_text("Browse the catalog (G)")
+                .on_hover_text(grid_hint)
                 .clicked()
             {
                 self.show_library(ctx);
@@ -35,7 +44,7 @@ impl RawlabApp {
                 self.photo.is_some(),
                 egui::Button::selectable(self.module == Module::Develop, "Develop"),
             );
-            if develop.on_hover_text("Edit the open photo (D)").clicked() {
+            if develop.on_hover_text(develop_hint).clicked() {
                 self.show_develop();
             }
             ui.separator();
@@ -49,7 +58,7 @@ impl RawlabApp {
             }
             if ui
                 .add_enabled(can_import, egui::Button::new("Import photos..."))
-                .on_hover_text("Add RAW files to the catalog (Cmd+Shift+I)")
+                .on_hover_text(import_hint)
                 .clicked()
             {
                 self.pick_and_import(false, ctx);
@@ -74,15 +83,17 @@ impl RawlabApp {
             let to_export = self.export_sources().len();
             let label = match (self.module, to_export) {
                 (Module::Library, n) if n > 1 => format!("Export {n} photos..."),
-                _ => "Export JPEG...".to_string(),
+                _ => "Export...".to_string(),
             };
             if ui
                 .add_enabled(to_export > 0, egui::Button::new(label))
-                .on_hover_text("Export the open photo, or the selected photos in the Library (Cmd+E)")
+                .on_hover_text(export_hint)
                 .clicked()
             {
                 self.export_dialog = true;
             }
+            // A change is saved at the end of the frame (`ui` in shell.rs).
+            panels_menu(ui, &mut self.settings.panels);
             if ui
                 .button("?")
                 .on_hover_text("Keyboard shortcuts (Cmd+/)")

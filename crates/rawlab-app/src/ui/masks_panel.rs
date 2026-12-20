@@ -20,8 +20,12 @@ fn value_row(
 ) -> Option<(f32, bool)> {
     let mut out = None;
     ui.horizontal(|ui| {
+        super::slider_row::fit_slider(ui);
         let l = ui
-            .add_sized([80.0, 18.0], egui::Label::new(label).sense(egui::Sense::click()))
+            .add_sized(
+                [crate::state::SLIDER_LABEL_WIDTH, 18.0],
+                egui::Label::new(label).sense(egui::Sense::click()),
+            )
             .on_hover_text("Double-click to reset");
         let mut x = v;
         let r = ui

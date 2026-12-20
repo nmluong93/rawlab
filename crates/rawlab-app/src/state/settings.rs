@@ -35,6 +35,9 @@ pub struct Settings {
     /// The keys the user gave commands (only those changed).
     #[serde(deserialize_with = "lenient")]
     pub shortcuts: super::Keymap,
+    /// The panels shown around the photo.
+    #[serde(deserialize_with = "lenient")]
+    pub panels: super::PanelLayout,
 }
 
 /// Read a value, or its default when this build cannot read it.
