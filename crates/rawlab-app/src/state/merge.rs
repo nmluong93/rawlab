@@ -76,6 +76,13 @@ pub fn focal_px(focal_mm: Option<f32>, long_side_px: u32, crop_factor: Option<f3
         .map(|f| f / sensor_mm * long_side_px as f32)
 }
 
+/// Run a merge so that a panic becomes an error: the app must hear back from every merge, or
+/// no merge could start again.
+pub fn guarded<T>(merge: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(merge))
+        .unwrap_or_else(|_| Err("the merge failed unexpectedly".to_string()))
+}
+
 /// The status line after a merge.
 pub fn merge_status(kind: MergeKind, result: &Result<PathBuf, String>) -> String {
     let what = match kind {
@@ -173,5 +180,12 @@ mod tests {
             err,
             "Could not make the panorama: two neighbouring photos do not overlap"
         );
+    }
+
+    #[test]
+    fn a_panicking_merge_still_reports_back() {
+        let result: Result<(), String> = guarded(|| panic!("boom"));
+        assert_eq!(result, Err("the merge failed unexpectedly".to_string()));
+        assert_eq!(guarded(|| Ok::<_, String>(3)), Ok(3));
     }
 }

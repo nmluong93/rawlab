@@ -255,4 +255,15 @@ mod tests {
             Err(MergeError::Mismatch(_))
         ));
     }
+
+    #[test]
+    fn frames_too_small_to_align_are_refused() {
+        for side in [1, 2, 15] {
+            let tiny = || synthetic::flat_frame(side, side, [0.5; 3]);
+            assert!(
+                matches!(merge_hdr(&[tiny(), tiny()]), Err(MergeError::Mismatch(_))),
+                "{side} px"
+            );
+        }
+    }
 }

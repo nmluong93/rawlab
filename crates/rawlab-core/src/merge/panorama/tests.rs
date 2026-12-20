@@ -1,8 +1,11 @@
 //! Panorama tests on synthetic turned frames.
 
+use super::blend::stitch_images;
 use super::crop::fit_within;
 use super::projection::Cylinder;
+use super::stitch::pans_along_x;
 use super::*;
+use crate::decode::{Orientation, SensorLayout};
 
 const F: f32 = 200.0;
 const W: usize = 240;
@@ -95,6 +98,25 @@ fn a_wide_result_is_scaled_to_fit_the_largest_image() {
     assert!(small.rgb.iter().all(|p| (p[0] - 0.5).abs() < 1e-6));
     let same = fit_within(img, 400);
     assert_eq!((same.w, same.h), (400, 100));
+}
+
+#[test]
+fn scaling_down_averages_each_block_and_reaches_the_last_column() {
+    // A ramp: each output pixel is the mean of the 4 source columns it covers.
+    let ramp = |w: usize| Image {
+        w,
+        h: 100,
+        rgb: (0..w * 100).map(|i| [(i % w) as f32; 3]).collect(),
+    };
+    let small = fit_within(ramp(400), 100);
+    for (x, px) in small.rgb.iter().take(small.w).enumerate() {
+        let want = (4 * x) as f32 + 1.5;
+        assert!((px[0] - want).abs() < 1e-3, "column {x}");
+    }
+    // An odd ratio still covers the source's last column.
+    let odd = fit_within(ramp(401), 100);
+    assert_eq!((odd.w, odd.h), (100, 24));
+    assert!(odd.rgb[99][0] > 396.0);
 }
 
 #[test]

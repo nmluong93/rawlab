@@ -10,7 +10,7 @@ use rawlab_core::{Catalog, EditRecipe, PhotoId, RawFrame};
 
 use super::RawlabApp;
 use crate::jobs::Job;
-use crate::state::{MergeKind, focal_px, merge_sources, merge_status, merged_path};
+use crate::state::{MergeKind, focal_px, guarded, merge_sources, merge_status, merged_path};
 
 impl RawlabApp {
     /// Merge the Library's selection in the background.
@@ -37,10 +37,7 @@ impl RawlabApp {
         self.status = format!("{}: merging {} photos...", kind.label(), sources.len());
         let max_side = self.engine.max_image_side();
         self.jobs.spawn(ctx, move || {
-            // A panic in the merge must still end it, or no merge could start again.
-            let run = std::panic::AssertUnwindSafe(|| run_merge(kind, &sources, &catalog_path, max_side));
-            let result = std::panic::catch_unwind(run)
-                .unwrap_or_else(|_| Err("the merge failed unexpectedly".to_string()));
+            let result = guarded(|| run_merge(kind, &sources, &catalog_path, max_side));
             Job::Merged(kind, result)
         });
     }

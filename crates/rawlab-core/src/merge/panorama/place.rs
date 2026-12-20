@@ -3,8 +3,9 @@
 
 use rayon::prelude::*;
 
+use super::Image;
 use super::projection::{Cylinder, sample};
-use super::{Image, MergeError};
+use crate::merge::MergeError;
 
 /// Smallest share of a frame that must overlap its neighbour.
 const MIN_OVERLAP: f32 = 0.1;
