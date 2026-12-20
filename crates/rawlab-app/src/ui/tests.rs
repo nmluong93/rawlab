@@ -12,7 +12,7 @@ use crate::state::{EditorState, Slider};
 
 use super::{
     ExportDialogAction, ExportDialogInfo, LibraryChoice, PanelPhoto, PanelResponse, PanelState,
-    develop_panel, export_dialog, library_menu, shortcuts_window,
+    capture_shortcut_key, develop_panel, export_dialog, library_menu, shortcuts_window,
 };
 use rawlab_core::presets::ExportOptions;
 
@@ -1329,6 +1329,7 @@ fn shortcuts() -> Harness<'static, (bool, crate::state::Keymap, crate::state::Sh
     Harness::builder().with_size([600.0, 1400.0]).build_ui_state(
         |ui, (open, keymap, editor, changed)| {
             let ctx = ui.ctx().clone();
+            *changed |= capture_shortcut_key(&ctx, keymap, editor);
             *changed |= shortcuts_window(&ctx, open, keymap, editor);
         },
         (true, Default::default(), Default::default(), false),

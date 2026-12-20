@@ -32,8 +32,9 @@ impl ShortcutEditor {
             self.message = None;
             return false;
         }
-        if modifiers.ctrl && !modifiers.command {
-            // Control on a Mac: the keymap stores only Cmd, Shift and Option.
+        if modifiers.ctrl && (modifiers.mac_cmd || !modifiers.command) {
+            // Control on a Mac, alone or with Cmd: the keymap stores only Cmd, Shift and
+            // Option, so the key would be saved without it.
             self.message = Some("Control cannot be part of a shortcut. Use Cmd, Shift or Option.".into());
             return false;
         }
@@ -120,6 +121,13 @@ mod tests {
         ));
         assert_eq!(keymap, Keymap::default());
         assert!(editor.message.is_some());
+        editor.start(Command::Export);
+        let cmd_ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::MAC_CMD
+        };
+        assert!(!editor.key_pressed(&mut keymap, cmd_ctrl, Key::K));
+        assert_eq!(keymap, Keymap::default());
     }
 
     #[test]

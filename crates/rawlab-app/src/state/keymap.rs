@@ -216,6 +216,7 @@ impl KeyCombo {
         // `Cmd++` names the Plus key: the last part is the key, even when it is `+`.
         let (mods, last) = match text.strip_suffix("++") {
             Some(m) => (m, "+"),
+            None if text == "+" => ("", "+"),
             None => text.rsplit_once('+').unwrap_or(("", text)),
         };
         for part in mods.split('+').filter(|p| !p.is_empty()) {
@@ -235,14 +236,25 @@ impl KeyCombo {
 }
 
 /// Keys the fixed shortcuts use (ratings, flags, labels, the photo view and its tools, text
-/// editing, the shortcuts window). A command cannot take one.
+/// editing, the shortcuts window). A command cannot take one. The fixed handlers match keys
+/// the way egui does, ignoring Shift and Alt they do not ask for, so a fixed key is taken
+/// with any Shift and Alt.
 pub fn reserved(combo: KeyCombo) -> bool {
     use Key::*;
-    let bare = !combo.command && !combo.alt;
-    let marks = [
-        Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, P, X, U,
-    ];
-    let tools = [
+    let plain = [
+        Num0,
+        Num1,
+        Num2,
+        Num3,
+        Num4,
+        Num5,
+        Num6,
+        Num7,
+        Num8,
+        Num9,
+        P,
+        X,
+        U,
         Z,
         J,
         W,
@@ -252,22 +264,21 @@ pub fn reserved(combo: KeyCombo) -> bool {
         Backslash,
         OpenBracket,
         CloseBracket,
-        Questionmark,
-        Slash,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        ArrowDown,
+        Enter,
+        Escape,
+        Delete,
+        Backspace,
+        Tab,
+        Space,
     ];
-    let always = [
-        ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Enter, Escape, Delete, Backspace, Tab, Space,
-    ];
-    if always.contains(&combo.key) && !combo.command {
-        return true;
-    }
-    if bare && (marks.contains(&combo.key) || (!combo.shift && tools.contains(&combo.key))) {
-        return true;
-    }
-    let cmd_only = combo.command && !combo.alt;
-    let editing = [A, C, V, X, Equals, Plus, Minus, Slash];
-    (cmd_only && !combo.shift && editing.contains(&combo.key))
-        || (cmd_only && combo.shift && [C, V].contains(&combo.key))
+    let with_cmd = [A, C, V, X, Equals, Plus, Minus];
+    matches!(combo.key, Questionmark | Slash)
+        || (!combo.command && plain.contains(&combo.key))
+        || (combo.command && with_cmd.contains(&combo.key))
 }
 
 /// Why a key could not be given to a command.
@@ -372,6 +383,7 @@ mod tests {
             KeyCombo::pressed(Modifiers::COMMAND | Modifiers::ALT, Key::Plus),
             KeyCombo::pressed(Modifiers::SHIFT, Key::F5),
             KeyCombo::pressed(Modifiers::NONE, Key::Comma),
+            KeyCombo::pressed(Modifiers::NONE, Key::Plus),
         ];
         for k in odd {
             assert_eq!(KeyCombo::parse(&k.text()), Some(k), "{}", k.text());
@@ -409,6 +421,11 @@ mod tests {
             KeyCombo::new(false, false, Key::Z),
             KeyCombo::new(true, false, Key::C),
             KeyCombo::new(false, false, Key::Escape),
+            // The fixed handlers ignore Shift and Alt they do not ask for.
+            KeyCombo::new(false, true, Key::Z),
+            KeyCombo::pressed(Modifiers::ALT, Key::P),
+            KeyCombo::new(true, true, Key::Equals),
+            KeyCombo::new(false, true, Key::Questionmark),
         ] {
             assert_eq!(
                 map.set(Command::Export, fixed),

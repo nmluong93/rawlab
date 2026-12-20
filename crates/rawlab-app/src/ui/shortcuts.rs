@@ -14,7 +14,7 @@ pub fn shortcuts_window(
         editor.capturing = None;
         return false;
     }
-    let mut changed = capture_key(ctx, keymap, editor);
+    let mut changed = false;
     egui::Window::new("Keyboard shortcuts")
         .open(open)
         .collapsible(false)
@@ -75,6 +75,8 @@ fn command_row(
         .on_hover_text("Click, then press the new keys");
     if key.clicked() {
         editor.start(command);
+    } else if waiting && key.clicked_elsewhere() {
+        editor.capturing = None;
     }
     let mut changed = false;
     if keymap.is_custom(command)
@@ -88,9 +90,10 @@ fn command_row(
     changed
 }
 
-/// While a command waits for its key, take the first key pressed this frame (before any
-/// widget sees it) and give it to the editor.
-fn capture_key(ctx: &egui::Context, keymap: &mut Keymap, editor: &mut ShortcutEditor) -> bool {
+/// While a command waits for its key, take the first key pressed this frame and give it to
+/// the editor. The app calls this first in each frame, before its shortcuts and modules, so
+/// the key reaches nothing else. Returns true when the keymap changed.
+pub fn capture_shortcut_key(ctx: &egui::Context, keymap: &mut Keymap, editor: &mut ShortcutEditor) -> bool {
     if editor.capturing.is_none() {
         return false;
     }
