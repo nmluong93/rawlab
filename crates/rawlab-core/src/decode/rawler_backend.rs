@@ -7,8 +7,8 @@ use crate::lens::{PhotoLens, lens_name, read_sony_profile};
 
 use super::metadata::text;
 use super::{
-    DecodeError, Orientation, PhotoMetadata, PhotoSummary, PreviewImage, Ratio, RawDecoder, RawFrame,
-    Samples, SensorImage, SensorLayout, build_frame,
+    DecodeError, Mosaic, Orientation, PhotoMetadata, PhotoSummary, PreviewImage, Ratio, RawDecoder, RawFrame,
+    Samples, SensorImage, build_frame,
 };
 
 /// Pure-Rust decoder backed by the `rawler` crate.
@@ -186,28 +186,21 @@ fn lens_from_rawler(source: &rawler::rawsource::RawSource, make: &str) -> PhotoL
 }
 
 fn frame_from_rawler(img: rawler::RawImage, lens: PhotoLens, dng: bool) -> Result<RawFrame, DecodeError> {
-    use rawler::rawimage::{RawImageData, RawPhotometricInterpretation};
+    use rawler::rawimage::RawImageData;
 
-    let layout = sensor_layout(&img.photometric, img.cpp, dng)?;
-    let cfa_colors = match &img.photometric {
-        RawPhotometricInterpretation::Cfa(cfg) => {
-            let tile = |f: &dyn Fn(usize, usize) -> usize| [f(0, 0), f(1, 0), f(0, 1), f(1, 1)];
-            tile(&|x, y| cfg.cfa.color_at(y, x)).map(|c| c.min(255) as u8)
-        }
-        _ => [0, 1, 1, 2],
-    };
+    let mosaic = sensor_layout(&img.photometric, img.cpp, dng)?;
     let black = black_levels(
         &img.blacklevel
             .levels
             .iter()
             .map(|r| r.as_f32())
             .collect::<Vec<_>>(),
-        layout,
+        &mosaic,
     );
     // A linear DNG may give a white level per channel; the highest is the scale.
-    let whites: Vec<f32> = match layout {
-        SensorLayout::Bayer => img.whitelevel.as_bayer_array().to_vec(),
-        SensorLayout::Rgb => img.whitelevel.0.iter().map(|&v| v as f32).collect(),
+    let whites: Vec<f32> = match mosaic {
+        Mosaic::Bayer(_) => img.whitelevel.as_bayer_array().to_vec(),
+        Mosaic::XTrans(_) | Mosaic::Rgb => img.whitelevel.0.iter().map(|&v| v as f32).collect(),
     };
     let white = whites.into_iter().fold(0.0f32, f32::max);
     let crop = img
@@ -223,8 +216,7 @@ fn frame_from_rawler(img: rawler::RawImage, lens: PhotoLens, dng: bool) -> Resul
         model: img.clean_model.clone(),
         width: img.width,
         height: img.height,
-        layout,
-        cfa: cfa_colors,
+        mosaic,
         black,
         white,
         wb_coeffs: img.wb_coeffs,
@@ -236,22 +228,31 @@ fn frame_from_rawler(img: rawler::RawImage, lens: PhotoLens, dng: bool) -> Resul
     })
 }
 
-/// How the decoded samples are laid out: a 2x2 Bayer mosaic, or three samples per pixel in a
-/// DNG (a linear DNG). Anything else (X-Trans, monochrome, four-color sensors, the small
-/// RGB RAWs of other formats) is refused.
+/// How the decoded samples are laid out: a 2x2 Bayer mosaic, Fujifilm's 6x6 X-Trans mosaic,
+/// or three samples per pixel in a DNG (a linear DNG). Anything else (monochrome, four-color
+/// sensors, the small RGB RAWs of other formats) is refused.
 pub(super) fn sensor_layout(
     photometric: &rawler::rawimage::RawPhotometricInterpretation,
     cpp: usize,
     dng: bool,
-) -> Result<SensorLayout, DecodeError> {
+) -> Result<Mosaic, DecodeError> {
     use rawler::rawimage::RawPhotometricInterpretation as P;
+    let color = |cfa: &rawler::CFA, x: usize, y: usize| cfa.color_at(y, x).min(255) as u8;
     match (photometric, cpp) {
-        (P::Cfa(cfg), 1) if cfg.cfa.width == 2 && cfg.cfa.height == 2 => Ok(SensorLayout::Bayer),
+        (P::Cfa(cfg), 1) if cfg.cfa.width == 2 && cfg.cfa.height == 2 => {
+            let c = |x, y| color(&cfg.cfa, x, y);
+            Ok(Mosaic::Bayer([c(0, 0), c(1, 0), c(0, 1), c(1, 1)]))
+        }
+        (P::Cfa(cfg), 1) if cfg.cfa.width == 6 && cfg.cfa.height == 6 => {
+            Ok(Mosaic::XTrans(std::array::from_fn(|y| {
+                std::array::from_fn(|x| color(&cfg.cfa, x, y))
+            })))
+        }
         (P::Cfa(cfg), _) => Err(DecodeError::Unsupported(format!(
-            "sensor pattern {} ({}x{}) is not a 2x2 Bayer pattern",
+            "sensor pattern {} ({}x{}) is neither Bayer nor X-Trans",
             cfg.cfa.name, cfg.cfa.width, cfg.cfa.height
         ))),
-        (P::LinearRaw | P::BlackIsZero, 3) if dng => Ok(SensorLayout::Rgb),
+        (P::LinearRaw | P::BlackIsZero, 3) if dng => Ok(Mosaic::Rgb),
         (P::LinearRaw | P::BlackIsZero, 3) => Err(DecodeError::Unsupported(
             "reduced-size RGB RAW files (such as small or medium RAW) are not supported; \
              shoot full-size RAW"
@@ -264,15 +265,17 @@ pub(super) fn sensor_layout(
     }
 }
 
-/// Black levels in [`RawFrame::black`] order from the decoder's list: one value for all,
-/// one per Bayer tile position, or one per RGB channel.
-pub(super) fn black_levels(levels: &[f32], layout: SensorLayout) -> [f32; 4] {
-    match (layout, levels) {
+/// Black levels in [`SensorImage::black`] order from the decoder's list: one value for all,
+/// one per Bayer tile position, one per RGB channel, or for X-Trans their mean.
+pub(super) fn black_levels(levels: &[f32], mosaic: &Mosaic) -> [f32; 4] {
+    match (mosaic, levels) {
         (_, []) => [0.0; 4],
-        (SensorLayout::Rgb, [r, g, b, ..]) => [*r, *g, *b, 0.0],
+        (Mosaic::Rgb, [r, g, b, ..]) => [*r, *g, *b, 0.0],
         // Exactly one per 2x2 tile position. A larger repeat pattern (a 4x4 DNG
         // BlackLevelRepeatDim gives 16) is not in tile order, so its first level stands for all.
-        (SensorLayout::Bayer, [a, b, c, d]) => [*a, *b, *c, *d],
+        (Mosaic::Bayer(_), [a, b, c, d]) => [*a, *b, *c, *d],
+        // Fujifilm gives one level, or one per site of the 6x6 pattern that differ by noise.
+        (Mosaic::XTrans(_), all) => [all.iter().sum::<f32>() / all.len() as f32; 4],
         (_, [v, ..]) => [*v; 4],
     }
 }

@@ -63,8 +63,7 @@ fn sensor(data: &[u16]) -> SensorImage<'_> {
         model: "ILCE-7M2".into(),
         width: 6,
         height: 4,
-        layout: SensorLayout::Bayer,
-        cfa: [0, 1, 1, 2], // RGGB at the sensor origin
+        mosaic: Mosaic::Bayer([0, 1, 1, 2]), // RGGB at the sensor origin
         black: [100.0, 200.0, 300.0, 400.0],
         white: 4095.0,
         wb_coeffs: [2.0, 1.0, 1.5, f32::NAN],
@@ -150,7 +149,7 @@ fn bad_crop_is_an_error() {
 fn non_rgb_cfa_is_unsupported() {
     let data = ramp();
     let mut s = sensor(&data);
-    s.cfa = [0, 1, 3, 2];
+    s.mosaic = Mosaic::Bayer([0, 1, 3, 2]);
     assert!(matches!(build_frame(s), Err(DecodeError::Unsupported(_))));
 }
 
@@ -319,9 +318,8 @@ fn an_rgb_sensor_keeps_three_samples_per_pixel_and_channel_black_levels() {
     // 6x4 pixels, three samples each: pixel i holds (i, i + 100, i + 200) above 1000.
     let data: Vec<u16> = (0..24u16).flat_map(|i| [1000 + i, 1100 + i, 1200 + i]).collect();
     let mut s = sensor(&data);
-    s.layout = SensorLayout::Rgb;
+    s.mosaic = Mosaic::Rgb;
     s.black = [10.0, 20.0, 30.0, 0.0];
-    s.cfa = [9, 9, 9, 9]; // never read for RGB
     s.crop = Some((1, 1, 4, 2));
     let f = build_frame(s).unwrap();
     assert_eq!(f.layout, SensorLayout::Rgb);
@@ -343,12 +341,80 @@ fn an_rgb_sensor_keeps_three_samples_per_pixel_and_channel_black_levels() {
 fn truncated_rgb_data_is_an_error_not_a_panic() {
     let data = ramp(); // one sample per pixel, a third of what RGB needs
     let mut s = sensor(&data);
-    s.layout = SensorLayout::Rgb;
+    s.mosaic = Mosaic::Rgb;
+    assert!(matches!(build_frame(s), Err(DecodeError::Corrupt(_))));
+}
+
+/// An X-Trans sensor of `w * h` sites showing camera RGB `rgb` (0..1) everywhere, with black
+/// 1024 and white 16383.
+fn xtrans_sensor(data: &mut Vec<u16>, w: usize, h: usize, rgb: [f32; 3]) -> Mosaic {
+    let cfa = xtrans::parse_pattern(xtrans::FUJI_PATTERN);
+    *data = (0..w * h)
+        .map(|i| (1024.0 + rgb[cfa[i / w % 6][i % w % 6] as usize] * (16383.0 - 1024.0)).round() as u16)
+        .collect();
+    Mosaic::XTrans(cfa)
+}
+
+#[test]
+fn an_xtrans_sensor_becomes_rgb_with_black_removed() {
+    let rgb = [0.5, 0.25, 0.75];
+    let mut data = Vec::new();
+    let mosaic = xtrans_sensor(&mut data, 14, 10, rgb);
+    let mut s = sensor(&data);
+    (s.width, s.height, s.mosaic) = (14, 10, mosaic);
+    s.black = [1024.0; 4];
+    s.white = 16383.0;
+    // An odd crop that does not start on a pattern boundary: the phase must follow it.
+    s.crop = Some((3, 1, 9, 7));
+    let f = build_frame(s).unwrap();
+    assert_eq!(f.layout, SensorLayout::Rgb);
+    assert_eq!((f.width, f.height), (9, 7));
+    assert_eq!((f.black, f.white), ([0.0; 4], 65535.0));
+    assert_eq!(f.data.len(), 9 * 7 * 3);
+    for px in f.data.as_chunks::<3>().0 {
+        for c in 0..3 {
+            let want = rgb[c] * 65535.0;
+            assert!((px[c] as f32 - want).abs() <= 8.0, "{px:?} vs {rgb:?}");
+        }
+    }
+    assert_eq!(f.lens.auto_ca, None, "no CA measurement without a Bayer mosaic");
+}
+
+#[test]
+fn an_xtrans_crop_with_the_wrong_phase_would_mix_colors() {
+    // Guards the phase test above: a pattern shifted by one column decodes to other colors.
+    let rgb = [0.9, 0.1, 0.4];
+    let mut data = Vec::new();
+    let mosaic = xtrans_sensor(&mut data, 12, 12, rgb);
+    let Mosaic::XTrans(cfa) = mosaic else {
+        unreachable!()
+    };
+    let wrong: xtrans::XTransCfa = std::array::from_fn(|y| std::array::from_fn(|x| cfa[y][(x + 1) % 6]));
+    let mut s = sensor(&data);
+    (s.width, s.height, s.mosaic) = (12, 12, Mosaic::XTrans(wrong));
+    (s.black, s.white) = ([1024.0; 4], 16383.0);
+    let f = build_frame(s).unwrap();
+    let off = f
+        .data
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .any(|px| (px[0] as f32 - rgb[0] * 65535.0).abs() > 1000.0);
+    assert!(off);
+}
+
+#[test]
+fn truncated_xtrans_data_is_an_error_not_a_panic() {
+    let mut data = Vec::new();
+    let mosaic = xtrans_sensor(&mut data, 6, 4, [0.5; 3]);
+    data.pop();
+    let mut s = sensor(&data);
+    s.mosaic = mosaic;
     assert!(matches!(build_frame(s), Err(DecodeError::Corrupt(_))));
 }
 
 #[test]
-fn linear_dngs_open_and_other_rgb_xtrans_and_monochrome_are_refused() {
+fn linear_dngs_and_xtrans_open_and_other_rgb_and_monochrome_are_refused() {
     use rawler::imgop::sensor::SensorType;
     use rawler::rawimage::{CFAConfig, RawPhotometricInterpretation as P};
     use rawler_backend::sensor_layout;
@@ -361,40 +427,50 @@ fn linear_dngs_open_and_other_rgb_xtrans_and_monochrome_are_refused() {
     };
     let bayer = cfa("RGGB", SensorType::Bayer);
     for dng in [false, true] {
-        assert_eq!(sensor_layout(&bayer, 1, dng).unwrap(), SensorLayout::Bayer);
+        assert_eq!(
+            sensor_layout(&bayer, 1, dng).unwrap(),
+            Mosaic::Bayer([0, 1, 1, 2])
+        );
     }
-    assert_eq!(sensor_layout(&P::LinearRaw, 3, true).unwrap(), SensorLayout::Rgb);
+    let gbrg = cfa("GBRG", SensorType::Bayer);
     assert_eq!(
-        sensor_layout(&P::BlackIsZero, 3, true).unwrap(),
-        SensorLayout::Rgb
+        sensor_layout(&gbrg, 1, false).unwrap(),
+        Mosaic::Bayer([1, 2, 0, 1])
+    );
+    assert_eq!(sensor_layout(&P::LinearRaw, 3, true).unwrap(), Mosaic::Rgb);
+    assert_eq!(sensor_layout(&P::BlackIsZero, 3, true).unwrap(), Mosaic::Rgb);
+    let xtrans = cfa(xtrans::FUJI_PATTERN, SensorType::Xtrans);
+    assert_eq!(
+        sensor_layout(&xtrans, 1, false).unwrap(),
+        Mosaic::XTrans(xtrans::parse_pattern(xtrans::FUJI_PATTERN))
     );
     // Sony M/S RAW, Nikon small RAW and Sigma come as three samples per pixel from their own
     // decoders, white balanced or converted: refused.
-    let refused = |r: Result<SensorLayout, DecodeError>| matches!(r, Err(DecodeError::Unsupported(_)));
+    let refused = |r: Result<Mosaic, DecodeError>| matches!(r, Err(DecodeError::Unsupported(_)));
     assert!(refused(sensor_layout(&P::LinearRaw, 3, false)));
     assert!(refused(sensor_layout(&P::BlackIsZero, 3, false)));
-    let xtrans = cfa("GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG", SensorType::Xtrans);
-    assert!(refused(sensor_layout(&xtrans, 1, true)));
+    assert!(refused(sensor_layout(&xtrans, 3, false)));
     assert!(refused(sensor_layout(&P::BlackIsZero, 1, true)));
 }
 
 #[test]
 fn black_levels_come_per_tile_per_channel_or_as_one() {
     use rawler_backend::black_levels;
-    assert_eq!(black_levels(&[], SensorLayout::Bayer), [0.0; 4]);
-    assert_eq!(black_levels(&[5.0], SensorLayout::Rgb), [5.0; 4]);
-    assert_eq!(
-        black_levels(&[1.0, 2.0, 3.0], SensorLayout::Rgb),
-        [1.0, 2.0, 3.0, 0.0]
-    );
-    assert_eq!(
-        black_levels(&[1.0, 2.0, 3.0, 4.0], SensorLayout::Bayer),
-        [1.0, 2.0, 3.0, 4.0]
-    );
-    assert_eq!(black_levels(&[7.0, 8.0], SensorLayout::Bayer), [7.0; 4]);
+    const BAYER: &Mosaic = &Mosaic::Bayer([0, 1, 1, 2]);
+    const RGB: &Mosaic = &Mosaic::Rgb;
+    assert_eq!(black_levels(&[], BAYER), [0.0; 4]);
+    assert_eq!(black_levels(&[5.0], RGB), [5.0; 4]);
+    assert_eq!(black_levels(&[1.0, 2.0, 3.0], RGB), [1.0, 2.0, 3.0, 0.0]);
+    assert_eq!(black_levels(&[1.0, 2.0, 3.0, 4.0], BAYER), [1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(black_levels(&[7.0, 8.0], BAYER), [7.0; 4]);
     // A 4x4 repeat pattern is not in 2x2 tile order: its first level stands for all, as before.
     let sixteen: Vec<f32> = (0..16).map(|i| 100.0 + i as f32).collect();
-    assert_eq!(black_levels(&sixteen, SensorLayout::Bayer), [100.0; 4]);
+    assert_eq!(black_levels(&sixteen, BAYER), [100.0; 4]);
+    // X-Trans: one per pattern site, averaged.
+    let xt = Mosaic::XTrans([[1; 6]; 6]);
+    let per_site: Vec<f32> = (0..36).map(|i| 1020.0 + (i % 2) as f32 * 8.0).collect();
+    assert_eq!(black_levels(&per_site, &xt), [1024.0; 4]);
+    assert_eq!(black_levels(&[1022.0], &xt), [1022.0; 4]);
 }
 
 /// Runs on a linear DNG (a file name containing "linear") when one is present in
@@ -411,6 +487,26 @@ fn decodes_a_linear_dng() {
                 && p.to_string_lossy().to_lowercase().contains("linear")
         })
         .expect("a linear .dng file in test-images/");
+    let frame = decode_file(&file).expect("decodes");
+    println!("{frame:?}");
+    assert_eq!(frame.layout, SensorLayout::Rgb);
+    assert_eq!(frame.data.len(), (frame.width * frame.height * 3) as usize);
+    let px = crate::develop::demosaic(&frame, crate::develop::Demosaic::GradientCorrected);
+    let mid = px[(frame.height / 2 * frame.width + frame.width / 2) as usize];
+    println!("middle pixel {mid:?}");
+    assert!(mid.iter().all(|v| (0.0..=1.0).contains(v)));
+}
+
+/// Runs on a Fujifilm X-Trans RAW (`.raf`) when one is present in `test-images/`.
+#[test]
+#[ignore = "needs a Fujifilm .raf in test-images/"]
+fn decodes_a_fujifilm_xtrans_raf() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-images");
+    let file = std::fs::read_dir(&dir)
+        .expect("test-images/ exists")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("raf")))
+        .expect("a .raf file in test-images/");
     let frame = decode_file(&file).expect("decodes");
     println!("{frame:?}");
     assert_eq!(frame.layout, SensorLayout::Rgb);
