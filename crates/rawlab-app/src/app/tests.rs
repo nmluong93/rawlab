@@ -518,6 +518,35 @@ fn tab_hides_the_side_panels_and_shift_tab_every_panel() {
 }
 
 #[test]
+fn tab_hides_the_library_panels_and_shift_tab_the_loupe_filmstrip() {
+    let catalog = TempCatalog::new("hide-library-panels");
+    let Some(mut h) = app(&catalog) else { return };
+    let app = h.state_mut();
+    app.library.set_photos(listed_photos(3), |_| true);
+    app.library.select(Some(rawlab_core::PhotoId(1)));
+    h.run();
+    assert!(h.query_all_by_label("Collections").next().is_some());
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert!(
+        h.query_all_by_label("Collections").next().is_none(),
+        "Collections is hidden"
+    );
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert!(h.query_all_by_label("Collections").next().is_some());
+    // The loupe's filmstrip goes with Shift+Tab.
+    h.key_press(egui::Key::E);
+    h.run_steps(2);
+    assert!(h.state().loupe.open);
+    let strip = |h: &AppHarness| h.query_all_by_label("3.ARW").count();
+    assert!(strip(&h) > 0, "the filmstrip shows");
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run();
+    assert_eq!(strip(&h), 0, "the filmstrip is hidden");
+}
+
+#[test]
 fn library_button_returns_to_the_grid() {
     let catalog = TempCatalog::new("back-to-library");
     let Some(mut h) = app(&catalog) else { return };

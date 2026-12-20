@@ -209,6 +209,7 @@ impl RawlabApp {
         let info = egui::Panel::right("info")
             .resizable(true)
             .default_size(260.0)
+            .drag_to_open(false)
             .show_collapsible(ui, &mut self.settings.panels.right, |ui| {
                 let input = self.keyword_input.for_photo(selected.map(|p| p.id));
                 photo_info(ui, selected, missing, input, targets)
@@ -228,6 +229,7 @@ impl RawlabApp {
             let collections = egui::Panel::left("collections")
                 .resizable(true)
                 .default_size(200.0)
+                .drag_to_open(false)
                 .show_collapsible(ui, &mut self.settings.panels.left, |ui| {
                     let (list, draft) = self.library.collections_and_draft();
                     collections_panel(ui, list, shown, total, selected, draft)
@@ -256,11 +258,12 @@ impl RawlabApp {
         let mut output = None;
         if self.compare.open && !self.library.photos().is_empty() {
             let current = self.library.selected();
-            let strip = self.settings.panels.filmstrip.then(|| {
-                egui::Panel::bottom("compare filmstrip")
-                    .show(ui, |ui| filmstrip(ui, &self.library, &mut self.thumbs, current))
-                    .inner
-            });
+            let strip = egui::Panel::bottom("compare filmstrip")
+                .resizable(false)
+                .show_collapsible(ui, &mut self.settings.panels.filmstrip, |ui| {
+                    filmstrip(ui, &self.library, &mut self.thumbs, current)
+                })
+                .map(|r| r.inner);
             let mut action = strip.as_ref().and_then(|s| s.open).map(LibraryAction::Select);
             egui::CentralPanel::default().show(ui, |ui| {
                 if let Some(a) = self.compare_view(ui) {
@@ -273,11 +276,12 @@ impl RawlabApp {
             });
         } else if self.loupe.open && !self.library.photos().is_empty() {
             let current = self.library.selected();
-            let strip = self.settings.panels.filmstrip.then(|| {
-                egui::Panel::bottom("loupe filmstrip")
-                    .show(ui, |ui| filmstrip(ui, &self.library, &mut self.thumbs, current))
-                    .inner
-            });
+            let strip = egui::Panel::bottom("loupe filmstrip")
+                .resizable(false)
+                .show_collapsible(ui, &mut self.settings.panels.filmstrip, |ui| {
+                    filmstrip(ui, &self.library, &mut self.thumbs, current)
+                })
+                .map(|r| r.inner);
             let mut action = strip.as_ref().and_then(|s| s.open).map(LibraryAction::Select);
             egui::CentralPanel::default().show(ui, |ui| {
                 if let Some(a) = self.loupe_view(ui) {

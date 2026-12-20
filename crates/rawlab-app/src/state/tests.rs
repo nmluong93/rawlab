@@ -1609,6 +1609,21 @@ mod libraries {
     }
 
     #[test]
+    fn hidden_panels_are_kept_and_an_unreadable_layout_resets_alone() {
+        use crate::state::PanelLayout;
+        let mut s = Settings::default();
+        s.remember(&p("/lib"), None);
+        s.panels.toggle_sides();
+        assert_eq!(Settings::from_json(&s.to_json()).panels, s.panels);
+        let json = s.to_json();
+        let broken = json.replace("\"left\": false", "\"left\": \"maybe\"");
+        assert_ne!(broken, json);
+        let read = Settings::from_json(&broken);
+        assert_eq!(read.panels, PanelLayout::default());
+        assert_eq!(read.recent, s.recent);
+    }
+
+    #[test]
     fn the_backup_schedule_is_kept_and_an_unknown_one_resets_alone() {
         use rawlab_core::catalog::BackupSchedule;
         let mut s = Settings::default();

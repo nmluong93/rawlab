@@ -41,7 +41,9 @@ impl RawlabApp {
         if help {
             self.show_shortcuts = !self.show_shortcuts;
         }
-        if !typing && self.gate.is_none() {
+        // Tab moves focus in a dialog, so it hides panels only when none is open.
+        let dialog = self.export_dialog || self.show_shortcuts || self.import_dialog.is_some();
+        if !typing && !dialog && self.gate.is_none() {
             // Shift first: a pattern without Shift also matches a press with Shift held.
             let (all, sides) = ctx.input_mut(|i| {
                 use egui::{Key, Modifiers};

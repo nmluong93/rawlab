@@ -25,7 +25,7 @@ impl Default for PanelLayout {
     }
 }
 
-/// One of the panels, for the View menu.
+/// One of the panels, for the Panels menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelSide {
     Left,

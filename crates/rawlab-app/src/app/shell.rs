@@ -277,6 +277,7 @@ impl RawlabApp {
         egui::Panel::right("develop")
             .resizable(true)
             .default_size(320.0)
+            .drag_to_open(false)
             .show_collapsible(ui, &mut self.settings.panels.right, |ui| {
                 histogram_view(ui, self.histogram.as_ref(), &mut self.view.clipping);
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -307,6 +308,7 @@ impl RawlabApp {
             egui::Panel::left("history")
                 .resizable(true)
                 .default_size(200.0)
+                .drag_to_open(false)
                 .show_collapsible(ui, &mut self.settings.panels.left, |ui| {
                     history_action = history_panel(
                         ui,
@@ -339,14 +341,19 @@ impl RawlabApp {
         if self.photo.is_some() {
             egui::Panel::top("view bar").show(ui, |ui| view_bar(ui, &mut self.view));
         }
-        if self.settings.panels.filmstrip && !self.library.photos().is_empty() {
+        if !self.library.photos().is_empty() {
             let current = self.photo.as_ref().and_then(|p| p.id);
             let out = egui::Panel::bottom("filmstrip")
-                .show(ui, |ui| filmstrip(ui, &self.library, &mut self.thumbs, current))
-                .inner;
-            self.load_thumbnails(&out.want_thumbs, ui.ctx());
-            if let Some(id) = out.open {
-                self.open_photo(id, ui.ctx());
+                .resizable(false)
+                .show_collapsible(ui, &mut self.settings.panels.filmstrip, |ui| {
+                    filmstrip(ui, &self.library, &mut self.thumbs, current)
+                })
+                .map(|r| r.inner);
+            if let Some(out) = out {
+                self.load_thumbnails(&out.want_thumbs, ui.ctx());
+                if let Some(id) = out.open {
+                    self.open_photo(id, ui.ctx());
+                }
             }
         }
         egui::CentralPanel::default().show(ui, |ui| self.photo_view(ui));

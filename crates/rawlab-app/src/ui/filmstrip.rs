@@ -30,6 +30,10 @@ pub fn filmstrip(
                         egui::vec2(STRIP_THUMB + 8.0, STRIP_THUMB + 8.0),
                         egui::Sense::click(),
                     );
+                    // Named by its file, for screen readers and UI tests.
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, &photo.file_name)
+                    });
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
