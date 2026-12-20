@@ -1,5 +1,6 @@
 //! The long-session soak test: the real app edits photo after photo, and nothing it holds
-//! (egui textures, GPU memory, undo history) may keep growing.
+//! (egui textures, GPU memory) may keep growing; then one photo is edited past the undo
+//! limit, and its history must stop there.
 //!
 //! The default run is short enough for every `cargo test`. For a long session set
 //! `RAWLAB_SOAK_ROUNDS`, e.g. `RAWLAB_SOAK_ROUNDS=300 cargo test -p rawlab-app soak`.
@@ -17,16 +18,19 @@ const SIZES: [(u32, u32); 3] = [(240, 160), (320, 200), (200, 300)];
 const DEFAULT_ROUNDS: usize = 2 * SIZES.len();
 /// GPU memory a round may leave behind: allocator bookkeeping, never a photo's textures
 /// (the smallest base image here is 240 * 160 * 8 bytes, about 300 KB, plus its mips).
+/// Every checkpoint is compared with the first, so a smaller leak per cycle adds up and is
+/// caught by a long run (CI's 60 rounds); the short default run catches whole images.
 const GPU_SLACK: u64 = 256 * 1024;
 /// Slider moves per photo.
 const MOVES: usize = 20;
 
 /// Rounds to run: `RAWLAB_SOAK_ROUNDS`, rounded up to whole cycles of the sizes.
 fn rounds() -> usize {
-    let asked = std::env::var("RAWLAB_SOAK_ROUNDS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_ROUNDS);
+    let asked = std::env::var("RAWLAB_SOAK_ROUNDS").map_or(DEFAULT_ROUNDS, |v| {
+        v.trim()
+            .parse::<usize>()
+            .unwrap_or_else(|_| panic!("RAWLAB_SOAK_ROUNDS must be a whole number, got {v:?}"))
+    });
     asked.max(DEFAULT_ROUNDS).div_ceil(SIZES.len()) * SIZES.len()
 }
 
@@ -38,7 +42,12 @@ struct Held {
     history: usize,
 }
 
-fn held(h: &AppHarness) -> Held {
+fn held(h: &mut AppHarness) -> Held {
+    // Background jobs (histogram, guides) hold GPU memory while they run: let them finish,
+    // handle their results, then let the GPU finish too.
+    let idle = h.state().jobs.wait_idle(std::time::Duration::from_secs(60));
+    assert!(idle, "background jobs still running after a minute");
+    h.run();
     let app = h.state();
     app.engine.wait_idle();
     Held {
@@ -95,12 +104,7 @@ fn a_long_session_holds_no_more_than_its_first_cycle() {
         if r % SIZES.len() != SIZES.len() - 1 {
             continue;
         }
-        let now = held(&h);
-        assert!(
-            now.history <= rawlab_core::history::MAX_HISTORY,
-            "round {r}: undo history grew to {}",
-            now.history
-        );
+        let now = held(&mut h);
         let Some(first) = baseline else {
             baseline = Some(now);
             continue;
@@ -119,4 +123,12 @@ fn a_long_session_holds_no_more_than_its_first_cycle() {
         }
     }
     assert!(baseline.is_some(), "the soak ran at least one full cycle");
+    // One photo edited past the undo limit keeps only the newest steps.
+    let max = rawlab_core::history::MAX_HISTORY;
+    for i in 0..max + 10 {
+        h.get_by_role_and_label(Role::Slider, "Exposure")
+            .set_value_accesskit(if i.is_multiple_of(2) { 0.7 } else { -0.7 });
+        h.run();
+    }
+    assert_eq!(held(&mut h).history, max, "undo history stops at its limit");
 }
