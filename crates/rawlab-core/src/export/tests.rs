@@ -304,6 +304,11 @@ fn settings_roundtrip_as_json() {
         dont_enlarge: false,
         ppi: 300,
         color_space: OutputSpace::AdobeRgb,
+        sharpening: OutputSharpening {
+            on: true,
+            target: SharpenFor::GlossyPaper,
+            amount: SharpenAmount::Low,
+        },
     };
     let json = serde_json::to_string(&s).unwrap();
     assert_eq!(serde_json::from_str::<FileSettings>(&json).unwrap(), s);

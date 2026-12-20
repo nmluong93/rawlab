@@ -86,18 +86,20 @@ pub fn export_summary(settings: &FileSettings, full_size: (u32, u32)) -> String 
     format!("{w} x {h} px, {}{too_large}", file_note(settings))
 }
 
-/// "quality 80, Display P3, at most 500 KB" for a JPEG, "TIFF 16 bits/component" for a TIFF.
+/// "quality 80, Display P3, at most 500 KB" for a JPEG, "TIFF 16 bits/component" for a TIFF,
+/// and the output sharpening when it is on.
 fn file_note(settings: &FileSettings) -> String {
     let space = space_note(settings);
+    let sharpen = sharpen_note(settings);
     match settings.format {
         FileFormat::Jpeg => {
             let limit = settings
                 .size_limit_kb()
                 .map(|kb| format!(", at most {kb} KB"))
                 .unwrap_or_default();
-            format!("quality {}{space}{limit}", settings.quality)
+            format!("quality {}{space}{limit}{sharpen}", settings.quality)
         }
-        FileFormat::Tiff => format!("TIFF {}{space}", settings.bit_depth.label()),
+        FileFormat::Tiff => format!("TIFF {}{space}{sharpen}", settings.bit_depth.label()),
     }
 }
 
@@ -106,6 +108,16 @@ fn space_note(settings: &FileSettings) -> String {
     match settings.color_space {
         OutputSpace::Srgb => String::new(),
         other => format!(", {}", other.label()),
+    }
+}
+
+/// ", sharpened for Matte Paper (High)" when output sharpening is on.
+fn sharpen_note(settings: &FileSettings) -> String {
+    let s = settings.sharpening;
+    if s.on {
+        format!(", sharpened for {} ({})", s.target.label(), s.amount.label())
+    } else {
+        String::new()
     }
 }
 
@@ -174,6 +186,31 @@ mod tests {
         assert_eq!(
             export_summary(&s, (40_000, 40_000)),
             "40000 x 40000 px, TIFF 16 bits/component (image is too large for a TIFF file (40000x40000, at most 4 GB))"
+        );
+    }
+
+    #[test]
+    fn the_summary_names_output_sharpening_when_on() {
+        use rawlab_core::export::{OutputSharpening, SharpenAmount, SharpenFor};
+        let mut s = FileSettings {
+            quality: 80,
+            ..FileSettings::default()
+        };
+        s.sharpening = OutputSharpening {
+            on: false,
+            target: SharpenFor::MattePaper,
+            amount: SharpenAmount::High,
+        };
+        assert_eq!(batch_summary(&s, 2), "2 photos, full size, quality 80");
+        s.sharpening.on = true;
+        assert_eq!(
+            batch_summary(&s, 2),
+            "2 photos, full size, quality 80, sharpened for Matte Paper (High)"
+        );
+        s.format = FileFormat::Tiff;
+        assert_eq!(
+            export_summary(&s, (600, 400)),
+            "600 x 400 px, TIFF 16 bits/component, sharpened for Matte Paper (High)"
         );
     }
 }

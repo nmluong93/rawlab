@@ -313,15 +313,18 @@ fn export_one(
             metadata,
         };
         if settings.sixteen_bit() {
-            let (w, h, px) = engine.render_rgba16(&image, &params, size).map_err(|e| err(&e))?;
+            let (w, h, mut px) = engine.render_rgba16(&image, &params, size).map_err(|e| err(&e))?;
+            settings.sharpening.apply_rgba16(&mut px, w, h, settings.ppi);
             write_tiff(&item.target, w, h, Pixels::Rgba16(&px), &info).map_err(|e| err(&e))?;
         } else {
-            let (w, h, px) = engine.render_rgba(&image, &params, size).map_err(|e| err(&e))?;
+            let (w, h, mut px) = engine.render_rgba(&image, &params, size).map_err(|e| err(&e))?;
+            settings.sharpening.apply_rgba8(&mut px, w, h, settings.ppi);
             write_tiff(&item.target, w, h, Pixels::Rgba8(&px), &info).map_err(|e| err(&e))?;
         }
         return Ok((item.target, None));
     }
-    let (w, h, px) = engine.render_rgba(&image, &params, size).map_err(|e| err(&e))?;
+    let (w, h, mut px) = engine.render_rgba(&image, &params, size).map_err(|e| err(&e))?;
+    settings.sharpening.apply_rgba8(&mut px, w, h, settings.ppi);
     let exif = exif_block(&photo, metadata, (w, h), settings.color_space);
     let embedded = Embedded {
         icc: Some(icc),

@@ -1,9 +1,9 @@
 //! The Export window, laid out like Lightroom's export dialog: presets, location, file
-//! naming, file settings, image sizing and metadata.
+//! naming, file settings, image sizing, output sharpening and metadata.
 
 use rawlab_core::export::{
-    BitDepth, FileFormat, FileSettings, MEGAPIXELS_RANGE, MetadataInclude, OutputSpace, PERCENTAGE_RANGE,
-    Resize,
+    BitDepth, FileFormat, FileSettings, MEGAPIXELS_RANGE, MetadataInclude, OutputSharpening, OutputSpace,
+    PERCENTAGE_RANGE, Resize, SharpenAmount, SharpenFor,
 };
 use rawlab_core::naming::{TEMPLATES, TOKENS};
 use rawlab_core::presets::{ExportFolder, ExportOptions, ExportPreset};
@@ -214,6 +214,7 @@ pub fn export_dialog(
                 );
             });
 
+            output_sharpening(ui, &mut options.settings.sharpening);
             metadata_section(ui, &mut options.metadata);
 
             ui.separator();
@@ -305,6 +306,36 @@ fn file_settings(ui: &mut egui::Ui, s: &mut FileSettings) {
             s.limit_kb = limit.then_some(kb);
         });
     }
+}
+
+/// The Output Sharpening section: whether to sharpen, for screen or which paper, and how much.
+fn output_sharpening(ui: &mut egui::Ui, s: &mut OutputSharpening) {
+    ui.separator();
+    ui.heading("Output Sharpening");
+    ui.horizontal(|ui| {
+        let label = ui.checkbox(&mut s.on, "Sharpen For:");
+        ui.add_enabled_ui(s.on, |ui| {
+            egui::ComboBox::from_id_salt("sharpen for")
+                .selected_text(s.target.label())
+                .show_ui(ui, |ui| {
+                    for target in SharpenFor::ALL {
+                        ui.selectable_value(&mut s.target, target, target.label());
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+            let amount = ui.label("Amount:");
+            egui::ComboBox::from_id_salt("sharpen amount")
+                .selected_text(s.amount.label())
+                .show_ui(ui, |ui| {
+                    for level in SharpenAmount::ALL {
+                        ui.selectable_value(&mut s.amount, level, level.label());
+                    }
+                })
+                .response
+                .labelled_by(amount.id);
+        });
+    });
 }
 
 /// The Metadata section: what the file keeps, and the creator and copyright it carries.

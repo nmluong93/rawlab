@@ -4,6 +4,7 @@
 //! - `settings`: [`FileSettings`]: format, bit depth, quality, sizing, color space.
 //! - `size`: [`Resize`] and the export size.
 //! - `jpeg`: quality levels, size limits and writing a JPEG.
+//! - `sharpen`: output sharpening for screen, matte or glossy paper.
 //! - `tiff`: writing a TIFF, 8 or 16 bits per channel.
 //! - `write`: writing a file through a temporary file, so a failure leaves no half file.
 //! - `icc`: the ICC profile of the output color space.
@@ -13,6 +14,7 @@ mod exif;
 mod icc;
 mod jpeg;
 mod settings;
+mod sharpen;
 mod size;
 mod tiff;
 mod write;
@@ -26,6 +28,7 @@ pub use jpeg::{
     lightroom_quality_to_encoder, write_jpeg, write_jpeg_with_settings,
 };
 pub use settings::{BitDepth, FileFormat, FileSettings};
+pub use sharpen::{OutputSharpening, SharpenAmount, SharpenFor};
 pub use size::{MEGAPIXELS_RANGE, PERCENTAGE_RANGE, Resize, export_size, output_size};
 pub use tiff::{Pixels, TiffInfo, write_tiff};
 

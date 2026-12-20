@@ -440,6 +440,31 @@ fn choosing_tiff_shows_bit_depth_instead_of_quality() {
 }
 
 #[test]
+fn output_sharpening_turns_on_for_matte_paper_at_high() {
+    use egui::accesskit::Role;
+    use rawlab_core::export::{SharpenAmount, SharpenFor};
+    let mut h = export(false);
+    h.run();
+    assert!(!h.state().options.settings.sharpening.on);
+    h.get_by_role_and_label(Role::CheckBox, "Sharpen For:").click();
+    h.run();
+    assert!(h.state().options.settings.sharpening.on);
+    h.get_by_role_and_label(Role::ComboBox, "Sharpen For:").click();
+    h.run();
+    h.get_by_label("Matte Paper").click();
+    h.run();
+    h.get_by_label("Amount:").click();
+    h.run();
+    h.get_by_label("High").click();
+    h.run();
+    let s = h.state().options.settings.sharpening;
+    assert_eq!(
+        (s.target, s.amount),
+        (SharpenFor::MattePaper, SharpenAmount::High)
+    );
+}
+
+#[test]
 fn every_symbol_the_ui_draws_has_a_glyph() {
     // egui panics (and a release build draws a box) for a character no bundled font has.
     // Keep this list in step with the symbols used in `ui/`.

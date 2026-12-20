@@ -1,9 +1,9 @@
 //! The export's file settings: format (JPEG or TIFF), bit depth, quality, size limit, sizing,
-//! resolution and color space.
+//! resolution, color space and output sharpening.
 
 use serde::{Deserialize, Serialize};
 
-use super::{OutputSpace, Resize};
+use super::{OutputSharpening, OutputSpace, Resize};
 
 /// The file format, as in Lightroom's Image Format menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -61,7 +61,7 @@ impl BitDepth {
     }
 }
 
-/// The export's File Settings and Image Sizing, laid out like Lightroom's export dialog.
+/// The export's File Settings, Image Sizing and Output Sharpening, laid out like Lightroom's export dialog.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct FileSettings {
@@ -80,6 +80,8 @@ pub struct FileSettings {
     pub ppi: u16,
     /// The color space the pixels are written in; its ICC profile is embedded.
     pub color_space: OutputSpace,
+    /// Output Sharpening, applied to the pixels at their final size (off by default).
+    pub sharpening: OutputSharpening,
 }
 
 impl Default for FileSettings {
@@ -93,6 +95,7 @@ impl Default for FileSettings {
             dont_enlarge: true,
             ppi: 240,
             color_space: OutputSpace::Srgb,
+            sharpening: OutputSharpening::default(),
         }
     }
 }
