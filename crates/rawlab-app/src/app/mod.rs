@@ -52,6 +52,7 @@ mod settings;
 mod shell;
 mod sidecars;
 mod spots;
+mod tether;
 mod thumbnails;
 mod toolbar;
 mod view;

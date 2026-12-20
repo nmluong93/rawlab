@@ -60,6 +60,9 @@ pub struct RawlabApp {
     pub(super) syncing: Option<String>,
     /// The merge running in the background, if any.
     pub(super) merging: Option<crate::state::MergeKind>,
+    /// The folder watched for tethered shots, and when it was last looked at.
+    pub(super) tether: Option<crate::state::TetherWatch>,
+    pub(super) tether_polled: Option<std::time::Instant>,
     /// The name typed for a new snapshot.
     pub(super) snapshot_name: String,
     /// The keyboard shortcuts window is open.
@@ -169,6 +172,8 @@ impl RawlabApp {
             camera_profiles: Arc::default(),
             syncing: None,
             merging: None,
+            tether: None,
+            tether_polled: None,
             last_render: Arc::new(Mutex::new(None)),
             jobs: Jobs::new(),
             opening: None,
@@ -408,6 +413,7 @@ impl eframe::App for RawlabApp {
         self.reload_if_demosaic_changed(&ctx);
         self.start_heartbeat(&ctx);
         self.start_due_backup(&ctx);
+        self.tether_tick(&ctx, false);
         if std::mem::take(&mut self.save_metadata_requested) {
             self.save_metadata_to_files(&ctx);
         }
