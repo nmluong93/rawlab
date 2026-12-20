@@ -188,10 +188,6 @@ impl DevelopBinding {
     }
 }
 
-/// The demosaic shader's mode for an RGB frame (a linear DNG): normalize only. Modes 0 and 1
-/// are [`Demosaic::shader_mode`].
-const RGB_MODE: u32 = 2;
-
 impl GpuImage {
     /// Upload sensor data and run the once-per-photo passes (demosaic, mip chain).
     pub(crate) fn upload(
@@ -273,7 +269,11 @@ impl GpuImage {
                 frame.white,
                 w as f32,
                 h as f32,
-                if rgb { RGB_MODE } else { demosaic.shader_mode() } as f32,
+                if rgb {
+                    Demosaic::RGB_SHADER_MODE
+                } else {
+                    demosaic.shader_mode()
+                } as f32,
             ],
             gains: {
                 let g = demosaic_gains(frame);

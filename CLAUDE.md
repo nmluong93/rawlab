@@ -137,7 +137,7 @@ crates/
      out, so the base stays camera RGB. A version change that switches the demosaic rebuilds
      the base image (`app/develop.rs` `reload_if_demosaic_changed`). A linear DNG (`SensorLayout::Rgb`,
      three samples per pixel, already interpolated) skips the demosaic: the same pass only
-     normalizes it with per-channel black levels (shader mode 2, `develop::normalize_rgb`).
+     normalizes it with per-channel black levels (shader mode 2, `normalize_rgb` in `develop/demosaic.rs`).
      X-Trans and monochrome files are still refused.
   2. Per change: per-pixel adjustments (exposure, white balance, camera profile, contrast,
      tone, curves, HSL, color grading, masks) are fused into one shader; Color Grading runs

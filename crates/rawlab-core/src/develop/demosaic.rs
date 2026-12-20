@@ -27,6 +27,9 @@ impl Demosaic {
         }
     }
 
+    /// The GPU demosaic shader's mode for an RGB frame (a linear DNG): normalization only.
+    pub const RGB_SHADER_MODE: u32 = 2;
+
     /// The number the GPU demosaic shader branches on.
     pub const fn shader_mode(self) -> u32 {
         match self {
@@ -156,7 +159,7 @@ pub fn demosaic_bilinear(frame: &RawFrame) -> Vec<[f32; 3]> {
 
 /// Black and white normalization of an RGB frame into camera RGB (before white balance), as
 /// the GPU's mode-2 upload does.
-pub fn normalize_rgb(frame: &RawFrame) -> Vec<[f32; 3]> {
+fn normalize_rgb(frame: &RawFrame) -> Vec<[f32; 3]> {
     let range: [f32; 3] = std::array::from_fn(|c| frame.white - frame.black[c]);
     frame
         .data
@@ -234,6 +237,7 @@ mod tests {
         );
         assert_eq!(Demosaic::Bilinear.shader_mode(), 0);
         assert_eq!(Demosaic::GradientCorrected.shader_mode(), 1);
+        assert_eq!(Demosaic::RGB_SHADER_MODE, 2);
     }
 
     #[test]

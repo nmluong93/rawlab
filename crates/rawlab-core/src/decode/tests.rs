@@ -348,7 +348,7 @@ fn truncated_rgb_data_is_an_error_not_a_panic() {
 }
 
 #[test]
-fn linear_dngs_open_and_xtrans_and_monochrome_are_refused() {
+fn linear_dngs_open_and_other_rgb_xtrans_and_monochrome_are_refused() {
     use rawler::imgop::sensor::SensorType;
     use rawler::rawimage::{CFAConfig, RawPhotometricInterpretation as P};
     use rawler_backend::sensor_layout;
@@ -359,21 +359,23 @@ fn linear_dngs_open_and_xtrans_and_monochrome_are_refused() {
             sensor,
         })
     };
+    let bayer = cfa("RGGB", SensorType::Bayer);
+    for dng in [false, true] {
+        assert_eq!(sensor_layout(&bayer, 1, dng).unwrap(), SensorLayout::Bayer);
+    }
+    assert_eq!(sensor_layout(&P::LinearRaw, 3, true).unwrap(), SensorLayout::Rgb);
     assert_eq!(
-        sensor_layout(&cfa("RGGB", SensorType::Bayer), 1).unwrap(),
-        SensorLayout::Bayer
+        sensor_layout(&P::BlackIsZero, 3, true).unwrap(),
+        SensorLayout::Rgb
     );
-    assert_eq!(sensor_layout(&P::LinearRaw, 3).unwrap(), SensorLayout::Rgb);
-    assert_eq!(sensor_layout(&P::BlackIsZero, 3).unwrap(), SensorLayout::Rgb);
+    // Sony M/S RAW, Nikon small RAW and Sigma come as three samples per pixel from their own
+    // decoders, white balanced or converted: refused.
+    let refused = |r: Result<SensorLayout, DecodeError>| matches!(r, Err(DecodeError::Unsupported(_)));
+    assert!(refused(sensor_layout(&P::LinearRaw, 3, false)));
+    assert!(refused(sensor_layout(&P::BlackIsZero, 3, false)));
     let xtrans = cfa("GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG", SensorType::Xtrans);
-    assert!(matches!(
-        sensor_layout(&xtrans, 1),
-        Err(DecodeError::Unsupported(_))
-    ));
-    assert!(matches!(
-        sensor_layout(&P::BlackIsZero, 1),
-        Err(DecodeError::Unsupported(_))
-    ));
+    assert!(refused(sensor_layout(&xtrans, 1, true)));
+    assert!(refused(sensor_layout(&P::BlackIsZero, 1, true)));
 }
 
 #[test]
@@ -390,6 +392,9 @@ fn black_levels_come_per_tile_per_channel_or_as_one() {
         [1.0, 2.0, 3.0, 4.0]
     );
     assert_eq!(black_levels(&[7.0, 8.0], SensorLayout::Bayer), [7.0; 4]);
+    // A 4x4 repeat pattern is not in 2x2 tile order: its first level stands for all, as before.
+    let sixteen: Vec<f32> = (0..16).map(|i| 100.0 + i as f32).collect();
+    assert_eq!(black_levels(&sixteen, SensorLayout::Bayer), [100.0; 4]);
 }
 
 /// Runs on a linear DNG (a file name containing "linear") when one is present in
