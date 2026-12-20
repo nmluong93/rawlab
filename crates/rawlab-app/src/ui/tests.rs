@@ -1329,6 +1329,54 @@ fn the_grid_menu_makes_a_virtual_copy() {
     );
 }
 
+#[test]
+fn the_grid_menu_merges_two_or_more_selected_photos() {
+    use crate::state::{LibraryState, MergeKind, ThumbCache};
+
+    use super::LibraryAction;
+    struct Grid {
+        library: LibraryState,
+        thumbs: ThumbCache<egui::TextureHandle>,
+        action: Option<LibraryAction>,
+    }
+    let mut second = library_photo();
+    second.id = rawlab_core::PhotoId(2);
+    second.file_name = "DSC00002.ARW".into();
+    second.path = "/rawlab-test-missing/DSC00002.ARW".into();
+    let mut library = LibraryState::default();
+    library.set_photos(vec![library_photo(), second], |_| true);
+    library.select(Some(rawlab_core::PhotoId(1)));
+    let mut h = Harness::builder().with_size([600.0, 500.0]).build_ui_state(
+        |ui, s: &mut Grid| {
+            let out = super::library_grid(ui, &s.library, &mut s.thumbs, true);
+            if out.action.is_some() {
+                s.action = out.action;
+            }
+        },
+        Grid {
+            library,
+            thumbs: ThumbCache::new(4),
+            action: None,
+        },
+    );
+    h.run();
+    // One photo selected: the merge items are there but do nothing.
+    h.get_by_label("DSC00001.ARW").click_secondary();
+    h.run();
+    h.get_by_label("Merge to HDR").click();
+    h.run();
+    assert_eq!(h.state().action, None);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.state_mut().library.toggle(rawlab_core::PhotoId(2));
+    h.run();
+    h.get_by_label("DSC00002.ARW").click_secondary();
+    h.run();
+    h.get_by_label("Merge to Panorama").click();
+    h.run();
+    assert_eq!(h.state().action, Some(LibraryAction::Merge(MergeKind::Panorama)));
+}
+
 /// The shortcuts window, open, with its keymap and editor.
 fn shortcuts() -> Harness<'static, (bool, crate::state::Keymap, crate::state::ShortcutEditor, bool)> {
     Harness::builder().with_size([600.0, 1400.0]).build_ui_state(

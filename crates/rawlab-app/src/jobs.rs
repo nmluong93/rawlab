@@ -88,6 +88,8 @@ pub enum Job {
     CardScanned(PathBuf, Result<CardScan, String>),
     /// A copy import finished (or was cancelled).
     Copied(Box<CopyReport>),
+    /// A merge finished: the new DNG and its photo in the catalog, or why it failed.
+    Merged(crate::state::MergeKind, Result<(PathBuf, PhotoId), String>),
 }
 
 /// What reading a card found.

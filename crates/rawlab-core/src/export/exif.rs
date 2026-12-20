@@ -160,12 +160,15 @@ pub(super) fn exif_fields(
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Value {
     Ascii(Vec<u8>),
+    Bytes(Vec<u8>),
     Short(u16),
     Shorts(Vec<u16>),
     Long(u32),
     Longs(Vec<u32>),
     Rational(u32, u32),
     SRational(i32, i32),
+    Rationals(Vec<(u32, u32)>),
+    SRationals(Vec<(i32, i32)>),
     Undefined(Vec<u8>),
 }
 
@@ -174,25 +177,36 @@ impl Value {
     fn kind(&self) -> (u16, u32) {
         match self {
             Value::Ascii(b) => (2, b.len() as u32),
+            Value::Bytes(b) => (1, b.len() as u32),
             Value::Short(_) => (3, 1),
             Value::Shorts(v) => (3, v.len() as u32),
             Value::Long(_) => (4, 1),
             Value::Longs(v) => (4, v.len() as u32),
             Value::Rational(..) => (5, 1),
             Value::SRational(..) => (10, 1),
+            Value::Rationals(v) => (5, v.len() as u32),
+            Value::SRationals(v) => (10, v.len() as u32),
             Value::Undefined(b) => (7, b.len() as u32),
         }
     }
 
     fn bytes(&self) -> Vec<u8> {
         match self {
-            Value::Ascii(b) | Value::Undefined(b) => b.clone(),
+            Value::Ascii(b) | Value::Bytes(b) | Value::Undefined(b) => b.clone(),
             Value::Short(v) => v.to_le_bytes().to_vec(),
             Value::Shorts(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
             Value::Long(v) => v.to_le_bytes().to_vec(),
             Value::Longs(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
             Value::Rational(n, d) => [n.to_le_bytes(), d.to_le_bytes()].concat(),
             Value::SRational(n, d) => [n.to_le_bytes(), d.to_le_bytes()].concat(),
+            Value::Rationals(v) => v
+                .iter()
+                .flat_map(|(n, d)| [n.to_le_bytes(), d.to_le_bytes()].concat())
+                .collect(),
+            Value::SRationals(v) => v
+                .iter()
+                .flat_map(|(n, d)| [n.to_le_bytes(), d.to_le_bytes()].concat())
+                .collect(),
         }
     }
 }

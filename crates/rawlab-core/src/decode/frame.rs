@@ -20,6 +20,20 @@ pub enum Orientation {
 }
 
 impl Orientation {
+    /// The EXIF Orientation value (1 to 8).
+    pub fn exif_value(self) -> u16 {
+        match self {
+            Self::Normal => 1,
+            Self::FlipHorizontal => 2,
+            Self::Rotate180 => 3,
+            Self::FlipVertical => 4,
+            Self::Transpose => 5,
+            Self::Rotate90 => 6,
+            Self::Transverse => 7,
+            Self::Rotate270 => 8,
+        }
+    }
+
     /// The orientation for an EXIF Orientation tag value (1..8); anything else is upright.
     pub fn from_exif(v: u16) -> Self {
         match v {

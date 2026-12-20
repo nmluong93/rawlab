@@ -45,6 +45,7 @@ mod lightroom_catalog;
 mod loupe;
 mod marks;
 mod masks;
+mod merge;
 mod profiles;
 mod save;
 mod settings;

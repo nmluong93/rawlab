@@ -58,6 +58,8 @@ pub struct RawlabApp {
     /// DCP files in the library's Profiles folder.
     pub(super) camera_profiles: Arc<Vec<Arc<rawlab_core::camera_profile::Dcp>>>,
     pub(super) syncing: Option<String>,
+    /// The merge running in the background, if any.
+    pub(super) merging: Option<crate::state::MergeKind>,
     /// The name typed for a new snapshot.
     pub(super) snapshot_name: String,
     /// The keyboard shortcuts window is open.
@@ -166,6 +168,7 @@ impl RawlabApp {
             presets: Vec::new(),
             camera_profiles: Arc::default(),
             syncing: None,
+            merging: None,
             last_render: Arc::new(Mutex::new(None)),
             jobs: Jobs::new(),
             opening: None,
@@ -247,6 +250,7 @@ impl RawlabApp {
                 Job::Histogram(key, result) => self.histogram_counted(key, result),
                 Job::Straightened(generation, angle) => self.straightened(generation, angle),
                 Job::Synced(done, failed) => self.synced(done, failed),
+                Job::Merged(kind, result) => self.merge_finished(kind, result),
                 Job::LockRefreshed(folder, result) => self.lock_refreshed(folder, result),
                 Job::SidecarsWritten { run, report } => self.sidecars_written(run, report),
                 Job::BackedUp {

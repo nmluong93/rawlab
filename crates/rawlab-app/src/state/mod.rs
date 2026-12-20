@@ -71,6 +71,7 @@ mod lightroom_catalog;
 mod loupe;
 mod mask_edit;
 mod mask_refine;
+mod merge;
 mod panels;
 mod pending_saves;
 mod prefetch;
@@ -126,6 +127,7 @@ pub use mask_edit::{
     linear_from_drag, mask_handles, move_handle, new_mask, radial_from_drag, stroke_dabs, stroke_end,
 };
 pub use mask_refine::{RangeKind, RefineParam};
+pub use merge::{MergeKind, focal_px, merge_sources, merge_status, merged_path};
 pub use panels::{PanelLayout, PanelSide, SLIDER_LABEL_WIDTH, slider_width};
 pub use pending_saves::{PendingSaves, SaveTicket};
 pub use prefetch::Prefetch;
