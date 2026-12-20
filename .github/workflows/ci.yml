@@ -67,6 +67,14 @@ jobs:
             cargo test -q -p rawlab-app --bin rawlab
             cargo test -q -p rawlab-gpu --lib
           done
+      # A longer editing session than the default test run: 60 photos, 1,200 slider moves.
+      # Linux only, where Vulkan reports GPU memory, so a leaked texture fails it.
+      - name: Long-session soak test (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        env:
+          RAWLAB_SOAK_ROUNDS: "60"
+        run: cargo test -q -p rawlab-app --bin rawlab soak
       # Starts the real app in a real window, draws a few frames and quits. Catches a window,
       # GPU or startup failure that the headless UI tests cannot see. macOS only: it is the
       # target, and the Linux runner has no display. Reuses the debug build from the tests.

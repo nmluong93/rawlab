@@ -57,6 +57,8 @@ mod view;
 mod white_balance;
 
 #[cfg(test)]
+mod soak_tests;
+#[cfg(test)]
 mod tests;
 
 pub use shell::RawlabApp;
