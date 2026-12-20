@@ -93,8 +93,8 @@ pub struct RawlabApp {
     pub(super) lock: super::library_folder::LockState,
     /// The open library's catalog backups.
     pub(super) backup: super::backup::BackupState,
-    /// Save metadata to files is running.
-    pub(super) writing_sidecars: bool,
+    /// Save metadata to files: whether it runs, and its worker.
+    pub(super) sidecars: super::sidecars::SidecarRun,
     /// File > Save metadata to files was chosen; started on the next frame.
     pub(super) save_metadata_requested: bool,
     /// Why no library is open, shown instead of the modules; `None` while one is open.
@@ -188,7 +188,7 @@ impl RawlabApp {
             library_folder: None,
             lock: Default::default(),
             backup: Default::default(),
-            writing_sidecars: false,
+            sidecars: Default::default(),
             save_metadata_requested: false,
             gate: None,
             settings: Settings::default(),
@@ -245,7 +245,7 @@ impl RawlabApp {
                 Job::Straightened(generation, angle) => self.straightened(generation, angle),
                 Job::Synced(done, failed) => self.synced(done, failed),
                 Job::LockRefreshed(folder, result) => self.lock_refreshed(folder, result),
-                Job::SidecarsWritten(report) => self.sidecars_written(report),
+                Job::SidecarsWritten { run, report } => self.sidecars_written(run, report),
                 Job::BackedUp {
                     run,
                     folder,

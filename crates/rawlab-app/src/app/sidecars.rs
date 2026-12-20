@@ -1,161 +1,125 @@
 //! Save metadata to files (File menu, Cmd+S): an XMP sidecar beside each chosen photo's
-//! original with its marks, keywords and edits. Written on a worker with its own catalog
-//! connection; the originals are only read.
+//! original with its marks, keywords and edits, written on a worker with its own catalog
+//! connection (`rawlab_core::sidecar::write_for_photos`). The originals are only read.
+//! Closing the library stops the worker and waits for it, like a backup.
 
-use std::sync::atomic::Ordering;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use rawlab_core::catalog::Catalog;
-use rawlab_core::sidecar::{SidecarData, SidecarWrite, write_sidecar};
+use rawlab_core::sidecar::{SidecarReport, write_for_photos};
 use rawlab_core::{EditRecipe, PhotoId};
 
 use super::RawlabApp;
 use crate::jobs::Job;
-use crate::state::{Module, SidecarReport, sidecar_status};
+use crate::state::{Module, metadata_targets, sidecar_status};
+
+/// How long closing a library waits for sidecars being written.
+const STOP_WAIT: Duration = Duration::from_secs(3);
+
+/// The running Save metadata to files.
+#[derive(Default)]
+pub(super) struct SidecarRun {
+    running: bool,
+    /// The number of the latest run; an older run's result is ignored.
+    run: u64,
+    /// Asks the worker to stop.
+    stop: Arc<AtomicBool>,
+    /// Turns true once the worker let go of the library.
+    done: Arc<AtomicBool>,
+}
+
+/// Sets `done` when the worker ends, even by a panic.
+struct DoneGuard(Arc<AtomicBool>);
+
+impl Drop for DoneGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
 
 impl RawlabApp {
-    /// The photos Save metadata to files works on: the one in Develop, or the Library's
-    /// selection.
-    pub(super) fn metadata_targets(&self) -> Vec<PhotoId> {
-        match self.module {
-            Module::Develop => self.photo.iter().filter_map(|p| p.id).collect(),
-            Module::Library => self
-                .library
-                .photos()
-                .iter()
-                .filter(|p| self.library.is_selected(p.id))
-                .map(|p| p.id)
-                .collect(),
-        }
+    /// The photos Save metadata to files works on: the one in Develop, or the selection.
+    fn metadata_targets(&self) -> Vec<PhotoId> {
+        let open = self.photo.as_ref().and_then(|p| p.id);
+        metadata_targets(self.module, open, self.library.selection())
     }
 
-    /// Write XMP sidecars for [`Self::metadata_targets`], after saving the open photo's edits.
-    pub(super) fn save_metadata_to_files(&mut self, ctx: &egui::Context) {
-        let ids = self.metadata_targets();
-        let Some(catalog_path) = self.catalog_path.clone().filter(|_| self.catalog.is_some()) else {
-            return;
+    /// Whether File > Save metadata to files can run now. Cheap: called every frame.
+    pub(super) fn can_save_metadata(&self) -> bool {
+        let has_targets = match self.module {
+            Module::Develop => self.photo.as_ref().is_some_and(|p| p.id.is_some()),
+            Module::Library => !self.library.selection().is_empty(),
         };
-        if ids.is_empty() || self.writing_sidecars {
+        !self.sidecars.running && self.catalog.is_some() && has_targets
+    }
+
+    /// Write XMP sidecars for the chosen photos, with their newest edits: the open photo's
+    /// (saved first, or as they are if the save failed) and those still waiting for a save
+    /// worker.
+    pub(super) fn save_metadata_to_files(&mut self, ctx: &egui::Context) {
+        if !self.can_save_metadata() {
             return;
         }
-        // The sidecar carries the edits as they are now, not as last autosaved.
+        let ids = self.metadata_targets();
+        let Some(catalog_path) = self.catalog_path.clone() else {
+            return;
+        };
         self.save_recipe();
-        self.writing_sidecars = true;
-        self.status = "Saving metadata to XMP files...".into();
+        let mut newer: HashMap<PhotoId, EditRecipe> = ids
+            .iter()
+            .filter_map(|&id| self.pending_recipe(id).map(|r| (id, r)))
+            .collect();
+        if let Some(photo) = &self.photo
+            && let Some(id) = photo.id
+            && photo.autosave.dirty()
+        {
+            newer.insert(id, photo.state.recipe().clone());
+        }
+        let run = &mut self.sidecars;
+        run.running = true;
+        run.run += 1;
+        run.stop = Arc::default();
+        run.done = Arc::default();
+        let (n, stop, done) = (run.run, run.stop.clone(), DoneGuard(run.done.clone()));
         let released = self.lock.released.clone();
+        self.status = "Saving metadata to XMP files...".into();
         self.jobs.spawn(ctx, move || {
+            let keep_going = || !stop.load(Ordering::SeqCst) && !released.load(Ordering::SeqCst);
             let report = match Catalog::open(&catalog_path) {
-                Ok(catalog) => write_all(&catalog, &ids, || !released.load(Ordering::SeqCst)),
+                Ok(catalog) => write_for_photos(&catalog, &ids, &newer, keep_going),
                 Err(e) => SidecarReport {
                     failed: vec![e.to_string()],
                     ..Default::default()
                 },
             };
-            Job::SidecarsWritten(report)
+            drop(done);
+            Job::SidecarsWritten { run: n, report }
         });
     }
 
-    pub(super) fn sidecars_written(&mut self, report: SidecarReport) {
-        self.writing_sidecars = false;
+    /// Stop sidecars being written and wait (a short while) until the worker let go of the
+    /// library. Its result is then ignored.
+    pub(super) fn stop_sidecars(&mut self) {
+        if !self.sidecars.running {
+            return;
+        }
+        self.sidecars.stop.store(true, Ordering::SeqCst);
+        let start = Instant::now();
+        while !self.sidecars.done.load(Ordering::SeqCst) && start.elapsed() < STOP_WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.sidecars.running = false;
+    }
+
+    pub(super) fn sidecars_written(&mut self, run: u64, report: SidecarReport) {
+        // A run stopped by closing the library is not reported over the closing message.
+        if run != self.sidecars.run || self.sidecars.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        self.sidecars.running = false;
         self.status = sidecar_status(&report);
-    }
-}
-
-/// Write the sidecar of each photo in `ids`, while `keep_going` (the library is still open).
-fn write_all(catalog: &Catalog, ids: &[PhotoId], keep_going: impl Fn() -> bool) -> SidecarReport {
-    let mut report = SidecarReport::default();
-    for &id in ids {
-        if !keep_going() {
-            report.failed.push("stopped: the library was closed".into());
-            break;
-        }
-        let photo = match catalog.photo(id) {
-            Ok(p) => p,
-            Err(e) => {
-                report.failed.push(e.to_string());
-                continue;
-            }
-        };
-        if photo.copy.is_some() {
-            report.copies += 1;
-            continue;
-        }
-        let recipe = match photo.edited.then(|| catalog.recipe(id)).transpose() {
-            Ok(r) => r.filter(|r| *r != EditRecipe::default()),
-            Err(e) => {
-                report.failed.push(format!("{}: {e}", photo.file_name));
-                continue;
-            }
-        };
-        let data = SidecarData {
-            rating: photo.rating,
-            flag: photo.flag,
-            label: photo.label,
-            keywords: &photo.keywords,
-            recipe: recipe.as_ref(),
-        };
-        match write_sidecar(&photo.path, &data) {
-            Ok(SidecarWrite::Written(_)) => report.written += 1,
-            Ok(SidecarWrite::KeptForeign(_)) => report.kept_foreign.push(photo.file_name.clone()),
-            Err(e) => report.failed.push(format!("{}: {e}", photo.file_name)),
-        }
-    }
-    report
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-
-    use rawlab_core::catalog::{ColorLabel, NewPhoto};
-    use rawlab_core::sidecar::sidecar_recipe;
-
-    use super::*;
-
-    fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rawlab-sidecars-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn sidecars_carry_marks_and_edits_and_skip_copies_and_foreign_files() {
-        let dir = folder("write-all");
-        let mut catalog = Catalog::open(&dir.join("rawlab-catalog.db")).unwrap();
-        let mut add = |name: &str| {
-            let path = dir.join(name);
-            std::fs::write(&path, b"raw").unwrap();
-            let photo = NewPhoto {
-                path,
-                file_size: 3,
-                ..Default::default()
-            };
-            catalog.add(&photo, None).unwrap().0
-        };
-        let (a, b) = (add("A.ARW"), add("B.ARW"));
-        let bright = EditRecipe {
-            exposure: 1.0,
-            ..EditRecipe::default()
-        };
-        catalog.save_recipe(a, &bright).unwrap();
-        catalog.set_rating(&[a], 4).unwrap();
-        catalog.set_label(&[a], ColorLabel::Blue).unwrap();
-        let copy = catalog.create_virtual_copy(a, None).unwrap();
-        let foreign = "<x:xmpmeta/>";
-        std::fs::write(dir.join("B.xmp"), foreign).unwrap();
-
-        let report = write_all(&catalog, &[a, b, copy], || true);
-        assert_eq!(report.written, 1, "{report:?}");
-        assert_eq!(report.copies, 1);
-        assert_eq!(report.kept_foreign, vec!["B.ARW".to_string()]);
-        let text = std::fs::read_to_string(dir.join("A.xmp")).unwrap();
-        assert!(text.contains("xmp:Rating=\"4\"") && text.contains("xmp:Label=\"Blue\""));
-        assert_eq!(sidecar_recipe(&text).unwrap().unwrap(), bright);
-        assert_eq!(std::fs::read_to_string(dir.join("B.xmp")).unwrap(), foreign);
-        assert_eq!(std::fs::read(dir.join("A.ARW")).unwrap(), b"raw");
-
-        let stopped = write_all(&catalog, &[a], || false);
-        assert_eq!((stopped.written, stopped.failed.len()), (0, 1));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

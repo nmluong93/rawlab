@@ -15,7 +15,7 @@
 //! - `crop_edit`: the Crop & Straighten tool.
 //! - `curve_edit`: point curve editing.
 //! - `export_dialog`: export dialog choices and messages.
-//! - `sidecar`: what Save metadata to files did.
+//! - `sidecar`: which photos Save metadata to files works on, and what it did.
 //! - `backup`: the status line of a catalog backup.
 //! - `batch_export`: export targets, file naming and batch progress.
 //! - `files`: export naming, Open dialog formats, preview sizing.
@@ -128,7 +128,7 @@ pub use settings::{
 };
 pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
-pub use sidecar::{SidecarReport, sidecar_status};
+pub use sidecar::{metadata_targets, sidecar_status};
 pub use slider::{CurveChannel, GradeRange, HslChannel, Slider, is_widget_snap};
 pub use smart_rules::{RuleField, SmartDraft, compare_label, matching_label, text_match_label};
 pub use spot_edit::{SpotDrag, SpotTool, can_add_spot, drag_part, hit_spot, part_at};

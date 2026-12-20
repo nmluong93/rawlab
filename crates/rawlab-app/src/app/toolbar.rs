@@ -9,7 +9,7 @@ impl RawlabApp {
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             let busy = self.importing.is_some() || self.copying.is_some();
-            let can_save_metadata = !self.writing_sidecars && !self.metadata_targets().is_empty();
+            let can_save_metadata = self.can_save_metadata();
             if let Some(choice) = library_menu(
                 ui,
                 self.library_folder.as_deref(),

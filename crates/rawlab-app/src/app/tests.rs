@@ -1263,3 +1263,35 @@ fn cmd_s_saves_the_selected_photos_metadata_beside_the_original() {
     assert_eq!(sidecar_recipe(&text).unwrap().unwrap(), warm);
     assert_eq!(std::fs::read(&raw).unwrap(), b"raw");
 }
+
+#[test]
+fn closing_the_library_while_saving_metadata_keeps_the_closing_message() {
+    use rawlab_core::catalog::NewPhoto;
+    let catalog = TempCatalog::new("sidecar-close");
+    let Some(mut h) = app(&catalog) else {
+        eprintln!("skipped: no GPU");
+        return;
+    };
+    let raw = catalog.0.join("DSC01.ARW");
+    std::fs::write(&raw, b"raw").unwrap();
+    let app = h.state_mut();
+    let photo = NewPhoto {
+        path: raw,
+        file_size: 3,
+        ..Default::default()
+    };
+    let id = app.catalog.as_mut().unwrap().add(&photo, None).unwrap().0;
+    app.refresh_library();
+    app.library.select(Some(id));
+    let ctx = h.ctx.clone();
+    h.state_mut().save_metadata_to_files(&ctx);
+    h.state_mut().close_library_and_forget();
+    assert!(h.state().jobs.wait_idle(Duration::from_secs(30)));
+    h.run();
+    assert!(
+        h.state().status.starts_with("Library closed"),
+        "{}",
+        h.state().status
+    );
+    assert!(!h.state().can_save_metadata());
+}

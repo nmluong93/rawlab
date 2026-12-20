@@ -21,6 +21,7 @@ pub mod recipe;
 pub mod sidecar;
 pub mod straighten;
 pub mod synthetic;
+mod xml;
 
 pub use auto::{AnalysisProxy, AutoSettings, auto_settings, auto_white_balance};
 pub use catalog::{Catalog, CatalogError, CatalogPhoto, ColorLabel, Flag, MAX_RATING, PhotoId};

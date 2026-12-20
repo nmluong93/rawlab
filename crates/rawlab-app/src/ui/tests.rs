@@ -512,12 +512,17 @@ fn the_file_menu_saves_metadata_to_files() {
 }
 
 #[test]
-fn backing_up_needs_an_open_library() {
+fn backing_up_and_saving_metadata_need_an_open_library() {
     let mut h = file_menu(false);
     h.run();
     h.get_by_label("File").click();
     h.run();
     h.get_by_label("Back up catalog now").click();
+    h.run();
+    assert_eq!(h.state().1, None);
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Save metadata to files (Cmd+S)").click();
     h.run();
     assert_eq!(h.state().1, None);
 }

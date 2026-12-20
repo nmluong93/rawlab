@@ -92,8 +92,9 @@ crates/
                   through a copy), import (its photos, marks and edits into a rawlab catalog;
                   photos already there are left alone), error
     src/          history (EditHistory), histogram, straighten (auto angle), naming
-                  (export file name templates), sidecar (XMP sidecars beside originals: marks,
-                  keywords and the recipe in rawlab's namespace; never replaces another app's)
+                  (export file name templates), xml (escaping and entities), sidecar/ (XMP
+                  sidecars beside originals: marks, keywords and the recipe in rawlab's
+                  namespace, sealed with a digest; only rawlab's own unchanged file is replaced)
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
     src/          engine (public facade), image (per-photo upload), guides (local-control
                   guide images), pipelines (shaders, develop pass, preview pacing),

@@ -221,8 +221,10 @@ impl RawlabApp {
             return;
         }
         self.close_photo(None);
-        // A backup still reading the catalog would keep its log from being emptied.
+        // A backup still reading the catalog would keep its log from being emptied, and
+        // sidecars still being written are on the library's drive.
         self.stop_backup();
+        self.stop_sidecars();
         if let Some(catalog) = self.catalog.take()
             && let Err(e) = catalog.checkpoint()
         {
@@ -237,6 +239,7 @@ impl RawlabApp {
     fn forget_library(&mut self, gate: Gate) {
         self.lock.released.store(true, Ordering::SeqCst);
         self.stop_backup();
+        self.stop_sidecars();
         if let Some(run) = &self.copying {
             run.progress.cancel.store(true, Ordering::Relaxed);
         }
