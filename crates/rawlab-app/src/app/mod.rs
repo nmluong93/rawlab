@@ -17,6 +17,7 @@
 //! - `marks`: star ratings and pick / reject flags.
 //! - `lightroom_catalog`: Import Lightroom catalog, on a worker.
 //! - `card_import`: the import window: read a card, copy photos into the library.
+//! - `sidecars`: Save metadata to files (XMP sidecars beside the originals).
 //! - `backup`: catalog backups, when a library opens and from the File menu.
 //! - `library_folder`: which library is open: launch, open, create, close, its lock.
 //! - `thumbnails`: grid thumbnails, loaded for display and stored after edits.
@@ -48,6 +49,7 @@ mod profiles;
 mod save;
 mod settings;
 mod shell;
+mod sidecars;
 mod spots;
 mod thumbnails;
 mod toolbar;

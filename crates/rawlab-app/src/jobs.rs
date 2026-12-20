@@ -68,6 +68,12 @@ pub enum Job {
     Synced(Vec<(PhotoId, bool)>, Vec<String>),
     /// The lock of the library in this folder was refreshed (or could not be).
     LockRefreshed(PathBuf, Result<(), rawlab_core::catalog::LockError>),
+    /// Save metadata to files finished.
+    SidecarsWritten {
+        /// Which run this was, counted per app run.
+        run: u64,
+        report: rawlab_core::sidecar::SidecarReport,
+    },
     /// A catalog backup of the library in `folder` finished; `manual` when the user asked
     /// for it. The backup file, or why it failed.
     BackedUp {

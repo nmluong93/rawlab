@@ -54,7 +54,7 @@ impl RawlabApp {
         let compare = !typing
             && !self.panel.crop.active
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::C));
-        let (help, technical, prev, next, virtual_copy) = ctx.input_mut(|i| {
+        let (help, technical, prev, next, virtual_copy, save_metadata) = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
             let cmd = Modifiers::COMMAND;
             (
@@ -66,6 +66,8 @@ impl RawlabApp {
                 i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::ArrowRight)),
                 // Cmd+' as in Lightroom.
                 i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Quote)),
+                // Cmd+S: Lightroom's Save Metadata to File.
+                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::S)),
             )
         });
         if help {
@@ -85,6 +87,9 @@ impl RawlabApp {
                     self.open_photo(copy, ctx);
                 }
             }
+        }
+        if save_metadata {
+            self.save_metadata_to_files(ctx);
         }
         if technical {
             self.panel.technical = !self.panel.technical;

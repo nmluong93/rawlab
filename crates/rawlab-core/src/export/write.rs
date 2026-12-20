@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// Write `bytes` to `path` through a temporary file next to it, then rename it into place. If
 /// the write fails part way (a full disk), a file already at `path` is left as it was.
-pub(super) fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_replacing_with(path, |w| w.write_all(bytes))
 }
 

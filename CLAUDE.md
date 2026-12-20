@@ -92,7 +92,9 @@ crates/
                   through a copy), import (its photos, marks and edits into a rawlab catalog;
                   photos already there are left alone), error
     src/          history (EditHistory), histogram, straighten (auto angle), naming
-                  (export file name templates)
+                  (export file name templates), xml (escaping and entities), sidecar/ (XMP
+                  sidecars beside originals: marks, keywords and the recipe in rawlab's
+                  namespace, sealed with a digest; only rawlab's own unchanged file is replaced)
   rawlab-gpu    wgpu device setup and the GPU develop pipeline (WGSL in src/shaders/)
     src/          engine (public facade), image (per-photo upload), guides (local-control
                   guide images), pipelines (shaders, develop pass, preview pacing),
@@ -105,12 +107,12 @@ crates/
                   export queue; library: grid; loupe: the loupe; collections: the Collections panel; compare: two photos side by side;
                   marks: ratings, flags, color labels, auto-advance; library_folder: open,
                   create, close a library, its lock; backup: scheduled and requested catalog
-                  backups on a worker; lightroom_catalog: Import Lightroom
+                  backups on a worker; sidecars: Save metadata to files (Cmd+S); lightroom_catalog: Import Lightroom
                   catalog on a worker; profiles: the library's DCP camera
                   profiles; card_import: the import window and copy; settings: Copy/Paste,
                   Sync, presets; history; masks; spots: the Spot Removal tool; crop;
                   white_balance; histogram; thumbnails; save: autosave), jobs (background
-                  work), state/ (testable logic: slider, autosave, backup, editor, auto, history, view,
+                  work), state/ (testable logic: slider, autosave, backup, sidecar, editor, auto, history, view,
                   crop_edit, mask_edit, mask_refine, spot_edit, curve_edit, export_dialog, batch_export,
                   files, library, library_filter, library_sort, grid, collections, smart_rules, loupe, compare, settings_copy, shortcuts,
                   white_balance, pending_saves, prefetch, preset_import, lightroom_catalog, keywords, thumb_cache, settings, gate,

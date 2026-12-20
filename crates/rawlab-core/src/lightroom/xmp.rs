@@ -6,6 +6,7 @@
 //! recorded as [`LrValue::Nested`] so they can be reported, never read as top-level settings.
 
 use super::settings::{LrSettings, LrValue, MAX_CURVE_POINTS};
+use crate::xml::decode_entities;
 
 /// The Camera Raw namespace prefix Lightroom writes.
 const CRS: &str = "crs:";
@@ -241,49 +242,6 @@ fn open_tag(s: &str) -> Result<(Token, &str), String> {
         attrs.push((key, decode_entities(&body[..end])));
         rest = &body[end + 1..];
     }
-}
-
-/// Longest entity name read, `#x10FFFF` with room to spare.
-const MAX_ENTITY: usize = 10;
-
-/// Replace the XML entities (`&amp;`, `&#10;`, ...) in `s`. An unknown one is kept as is. Each
-/// `&` looks only a few bytes ahead for its `;`, so the time stays linear in the length.
-fn decode_entities(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        let after = &rest[amp + 1..];
-        let semi = after.bytes().take(MAX_ENTITY + 1).position(|b| b == b';');
-        let decoded = semi.and_then(|semi| {
-            let entity = &after[..semi];
-            let c = match entity {
-                "amp" => Some('&'),
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "quot" => Some('"'),
-                "apos" => Some('\''),
-                _ => entity
-                    .strip_prefix("#x")
-                    .map(|h| u32::from_str_radix(h, 16).ok())
-                    .unwrap_or_else(|| entity.strip_prefix('#').and_then(|d| d.parse().ok()))
-                    .and_then(char::from_u32),
-            }?;
-            Some((c, semi))
-        });
-        match decoded {
-            Some((c, semi)) => {
-                out.push(c);
-                rest = &after[semi + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 #[cfg(test)]

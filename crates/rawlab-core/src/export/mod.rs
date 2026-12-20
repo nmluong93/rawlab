@@ -31,6 +31,7 @@ pub use settings::{BitDepth, FileFormat, FileSettings};
 pub use sharpen::{OutputSharpening, SharpenAmount, SharpenFor};
 pub use size::{MEGAPIXELS_RANGE, PERCENTAGE_RANGE, Resize, export_size, output_size};
 pub use tiff::{Pixels, TiffInfo, write_tiff};
+pub(crate) use write::write_replacing;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {

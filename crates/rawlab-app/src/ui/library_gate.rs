@@ -19,6 +19,8 @@ pub enum LibraryChoice {
     Close,
     /// Back up the open library's catalog now.
     BackUpNow,
+    /// Write XMP sidecars for the chosen photos.
+    SaveMetadata,
     /// Back catalogs up on this schedule from now on.
     BackupSchedule(BackupSchedule),
 }
@@ -104,6 +106,7 @@ pub fn library_menu(
     recent: &[PathBuf],
     busy: bool,
     backup: BackupSchedule,
+    can_save_metadata: bool,
 ) -> Option<LibraryChoice> {
     let mut choice = None;
     ui.menu_button("File", |ui| {
@@ -136,6 +139,20 @@ pub fn library_menu(
             ui.label("Wait for the import to finish to switch libraries.");
         }
         ui.separator();
+        if ui
+            .add_enabled(
+                can_save_metadata,
+                egui::Button::new("Save metadata to files (Cmd+S)"),
+            )
+            .on_hover_text(
+                "Write each chosen photo's rating, label, flag, keywords and edits into an .xmp \
+                 file beside its original. The original is not changed, and another app's .xmp \
+                 file is never replaced.",
+            )
+            .clicked()
+        {
+            choice = Some(LibraryChoice::SaveMetadata);
+        }
         if ui
             .add_enabled(open.is_some(), egui::Button::new("Back up catalog now"))
             .on_hover_text(format!(

@@ -470,7 +470,7 @@ fn file_menu(open: bool) -> Harness<'static, (rawlab_core::catalog::BackupSchedu
     Harness::builder().with_size([500.0, 400.0]).build_ui_state(
         move |ui, (schedule, choice): &mut (rawlab_core::catalog::BackupSchedule, Option<LibraryChoice>)| {
             let lib = std::path::Path::new("/lib");
-            if let Some(c) = library_menu(ui, open.then_some(lib), &[], false, *schedule) {
+            if let Some(c) = library_menu(ui, open.then_some(lib), &[], false, *schedule, open) {
                 *choice = Some(c);
             }
         },
@@ -501,12 +501,28 @@ fn the_file_menu_backs_up_the_catalog_and_sets_its_schedule() {
 }
 
 #[test]
-fn backing_up_needs_an_open_library() {
+fn the_file_menu_saves_metadata_to_files() {
+    let mut h = file_menu(true);
+    h.run();
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Save metadata to files (Cmd+S)").click();
+    h.run();
+    assert_eq!(h.state().1, Some(LibraryChoice::SaveMetadata));
+}
+
+#[test]
+fn backing_up_and_saving_metadata_need_an_open_library() {
     let mut h = file_menu(false);
     h.run();
     h.get_by_label("File").click();
     h.run();
     h.get_by_label("Back up catalog now").click();
+    h.run();
+    assert_eq!(h.state().1, None);
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Save metadata to files (Cmd+S)").click();
     h.run();
     assert_eq!(h.state().1, None);
 }

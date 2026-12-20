@@ -243,12 +243,6 @@ fn stamp(now: i64) -> String {
     )
 }
 
-/// The Unix time in a backup file name `rawlab-catalog-2026-12-20-031500.db`.
-#[cfg(test)]
-fn parse_stamp(name: &str) -> Option<i64> {
-    parse_name(name).map(|(time, _)| time)
-}
-
 /// The Unix time and same-second number (1, or `n` for `-n` before the extension) of a backup
 /// file name `rawlab-catalog-2026-12-20-031500.db`.
 fn parse_name(name: &str) -> Option<(i64, u32)> {
@@ -330,9 +324,12 @@ mod tests {
         assert_eq!(stamp(NOW), "2026-12-20-031500");
         for t in [0, NOW, NOW + 86_399, 951_782_400 /* 2000-02-29 */] {
             let name = format!("{PREFIX}{}{EXTENSION}", stamp(t));
-            assert_eq!(parse_stamp(&name), Some(t), "{name}");
+            assert_eq!(parse_name(&name), Some((t, 1)), "{name}");
         }
-        assert_eq!(parse_stamp("rawlab-catalog-2026-12-20-031500-2.db"), Some(NOW));
+        assert_eq!(
+            parse_name("rawlab-catalog-2026-12-20-031500-2.db"),
+            Some((NOW, 2))
+        );
         for bad in [
             "rawlab-catalog-2026-12-20-031500.db-wal",
             "rawlab-catalog-2026-13-20-031500.db",
@@ -345,7 +342,7 @@ mod tests {
             "rawlab-catalog-2026-12-é0-031500.db",
             "other.db",
         ] {
-            assert_eq!(parse_stamp(bad), None, "{bad}");
+            assert_eq!(parse_name(bad), None, "{bad}");
         }
     }
 
@@ -417,20 +414,7 @@ mod tests {
         assert_eq!(last_backup(&dir, NOW), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
-}
 
-#[cfg(test)]
-mod more_tests {
-    use super::*;
-
-    fn library(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rawlab-backup2-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    const NOW: i64 = 1_797_736_500;
     const YEAR: i64 = 365 * 86_400;
 
     #[test]

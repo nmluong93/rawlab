@@ -25,6 +25,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s("Everywhere", "Cmd+O", "Open a photo (imports it)"),
     s("Everywhere", "Cmd+Shift+I", "Import photos"),
     s("Everywhere", "Cmd+E", "Export"),
+    s(
+        "Everywhere",
+        "Cmd+S",
+        "Save metadata (marks, keywords, edits) to XMP files beside the originals",
+    ),
     s("Everywhere", "Cmd+/ or ?", "Show this list"),
     s(
         "Everywhere",
