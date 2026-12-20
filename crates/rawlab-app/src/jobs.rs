@@ -90,6 +90,12 @@ pub enum Job {
     Copied(Box<CopyReport>),
     /// A merge finished: the new DNG and its photo in the catalog, or why it failed.
     Merged(crate::state::MergeKind, Result<(PathBuf, PhotoId), String>),
+    /// An AI mask for the open photo (by generation): its coverage, or why there is none.
+    AiMasked(
+        u64,
+        rawlab_core::recipe::AiTarget,
+        Result<rawlab_core::recipe::Coverage, String>,
+    ),
 }
 
 /// What reading a card found.

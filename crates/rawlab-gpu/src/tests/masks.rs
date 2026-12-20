@@ -177,3 +177,46 @@ fn a_mask_changes_only_where_it_covers() {
         "bottom unchanged"
     );
 }
+
+#[test]
+fn an_ai_mask_matches_cpu() {
+    use rawlab_core::recipe::{AiTarget, Coverage};
+    // A 9 x 7 grid with a soft blob, behind the other masks' dabs in the buffer.
+    let (w, h) = (9u32, 7u32);
+    let values = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as f32 - 4.0, (i / w) as f32 - 3.0);
+            (255.0 * (-(x * x + y * y) / 6.0).exp()) as u8
+        })
+        .collect();
+    let mut m = masks();
+    m.push(Mask {
+        refine: Default::default(),
+        name: "Subject".into(),
+        shape: MaskShape::Ai {
+            target: AiTarget::Subject,
+            coverage: Coverage {
+                width: w,
+                height: h,
+                values,
+            },
+            invert: false,
+        },
+        amounts: LocalAmounts {
+            exposure: 1.5,
+            saturation: 50.0,
+            ..LocalAmounts::default()
+        },
+    });
+    let mut inverted = m[3].clone();
+    if let MaskShape::Ai { invert, .. } = &mut inverted.shape {
+        *invert = true;
+    }
+    inverted.amounts.exposure = -1.0;
+    m.push(inverted);
+    let r = EditRecipe {
+        masks: m,
+        ..EditRecipe::default()
+    };
+    assert_matches_cpu(&gradient_frame(64, 48), &r);
+}

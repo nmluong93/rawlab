@@ -50,7 +50,8 @@ struct DevelopParams {
     // count
     mask_info: vec4<f32>,
     // Six rows per mask (rawlab_core::develop::MaskParams::rows): shape A; kind (0 linear,
-    // 1 radial, 2 brush), angle, feather, invert; exposure, contrast, temperature, tint;
+    // 1 radial, 2 brush, 3 AI coverage grid), angle, feather, invert; exposure, contrast,
+    // temperature, tint;
     // saturation, highlights, shadows, clarity; amount, range kind (0 none, 1 luminance,
     // 2 color), two range values; two more range values, dehaze, texture
     masks: array<vec4<f32>, 48>,
@@ -564,6 +565,29 @@ fn soft_disc(dist: f32, radius: f32, feather: f32) -> f32 {
     return 1.0 - smoothstep(1.0 - max(feather, 1e-3), 1.0, dist / radius);
 }
 
+// One value of an AI mask's coverage grid: eight a dab slot, in two rows of four.
+fn coverage_value(start: u32, k: u32) -> f32 {
+    return dabs[2u * start + k / 4u][k % 4u];
+}
+
+// Must match rawlab_core::develop::masks::coverage_at.
+fn coverage_at(start: u32, w: u32, h: u32, disp: vec2<f32>) -> f32 {
+    if (w == 0u || h == 0u) {
+        return 0.0;
+    }
+    let gx = clamp(disp.x * f32(w) - 0.5, 0.0, f32(w - 1u));
+    let gy = clamp(disp.y * f32(h) - 0.5, 0.0, f32(h - 1u));
+    let x0 = u32(floor(gx));
+    let y0 = u32(floor(gy));
+    let x1 = min(x0 + 1u, w - 1u);
+    let y1 = min(y0 + 1u, h - 1u);
+    let fx = gx - f32(x0);
+    let fy = gy - f32(y0);
+    let top = mix(coverage_value(start, y0 * w + x0), coverage_value(start, y0 * w + x1), fx);
+    let bottom = mix(coverage_value(start, y1 * w + x0), coverage_value(start, y1 * w + x1), fx);
+    return mix(top, bottom, fy);
+}
+
 // Must match rawlab_core::develop::mask_weight.
 fn mask_weight(i: u32, disp: vec2<f32>) -> f32 {
     let a = P.masks[6u * i];
@@ -591,6 +615,13 @@ fn mask_weight(i: u32, disp: vec2<f32>) -> f32 {
             return 1.0 - w;
         }
         return w;
+    }
+    if (b.x > 2.5) {
+        let c = coverage_at(u32(a.x), u32(a.y), u32(a.z), disp);
+        if (b.y > 0.5) {
+            return 1.0 - c;
+        }
+        return c;
     }
     var w = 0.0;
     let start = u32(a.x);

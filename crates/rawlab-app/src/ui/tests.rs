@@ -1377,6 +1377,53 @@ fn the_grid_menu_merges_two_or_more_selected_photos() {
     assert_eq!(h.state().action, Some(LibraryAction::Merge(MergeKind::Panorama)));
 }
 
+#[test]
+fn ai_mask_buttons_ask_for_a_mask_and_an_ai_mask_can_be_inverted() {
+    use rawlab_core::recipe::{AiTarget, Coverage, MaskShape};
+
+    use crate::state::{EditorState, MaskTool, new_mask};
+    let mut st = EditorState::new(5200.0, 4.0);
+    let shape = MaskShape::Ai {
+        target: AiTarget::Sky,
+        coverage: Coverage {
+            width: 1,
+            height: 1,
+            values: vec![255],
+        },
+        invert: false,
+    };
+    st.set_masks(vec![new_mask(shape, &[])], true);
+    let tool = MaskTool {
+        selected: Some(0),
+        ..MaskTool::default()
+    };
+    let mut h = Harness::builder().with_size([360.0, 1200.0]).build_ui_state(
+        |ui, (st, tool): &mut (EditorState, MaskTool)| super::masks_panel::masks_section(ui, st, tool),
+        (st, tool),
+    );
+    h.run();
+    h.get_by_label("Masks").click();
+    h.run();
+    h.get_by_label("+ Subject").click();
+    h.run();
+    assert_eq!(h.state().1.ai_request, Some(AiTarget::Subject));
+    h.get_by_label("Invert (everything else)").click();
+    h.run();
+    let inverted = matches!(
+        h.state().0.recipe().masks[0].shape,
+        MaskShape::Ai { invert: true, .. }
+    );
+    assert!(inverted);
+    // While one runs, the buttons wait.
+    h.state_mut().1.ai_request = None;
+    h.state_mut().1.ai_running = Some(AiTarget::Subject);
+    // The spinner keeps asking for frames, so step instead of waiting for quiet.
+    h.run_steps(2);
+    h.get_by_label("+ Sky").click();
+    h.run_steps(2);
+    assert_eq!(h.state().1.ai_request, None);
+}
+
 /// The shortcuts window, open, with its keymap and editor.
 fn shortcuts() -> Harness<'static, (bool, crate::state::Keymap, crate::state::ShortcutEditor, bool)> {
     Harness::builder().with_size([600.0, 1400.0]).build_ui_state(

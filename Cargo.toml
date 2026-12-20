@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rawlab-core", "crates/rawlab-gpu", "crates/rawlab-app"]
+members = ["crates/rawlab-core", "crates/rawlab-gpu", "crates/rawlab-ai", "crates/rawlab-app"]
 
 [workspace.package]
 version = "0.2.0"
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 rawlab-core = { path = "crates/rawlab-core" }
 rawlab-gpu = { path = "crates/rawlab-gpu" }
+rawlab-ai = { path = "crates/rawlab-ai" }
 rawler = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -31,6 +32,9 @@ wgpu = "30" # must match the wgpu major used by egui-wgpu 0.38
 rfd = "0.18"
 log = "0.4"
 env_logger = "0.11"
+# The AI add-on's model runner: pure Rust ONNX inference, no native runtime to ship or
+# download at build time. The models themselves are the separately installed add-on.
+tract-onnx = { version = "0.23", default-features = false }
 
 [profile.release]
 lto = "thin"

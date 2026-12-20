@@ -256,6 +256,7 @@ impl RawlabApp {
                 Job::Straightened(generation, angle) => self.straightened(generation, angle),
                 Job::Synced(done, failed) => self.synced(done, failed),
                 Job::Merged(kind, result) => self.merge_finished(kind, result),
+                Job::AiMasked(generation, target, result) => self.ai_mask_found(generation, target, result),
                 Job::LockRefreshed(folder, result) => self.lock_refreshed(folder, result),
                 Job::SidecarsWritten { run, report } => self.sidecars_written(run, report),
                 Job::BackedUp {
@@ -414,6 +415,7 @@ impl eframe::App for RawlabApp {
         self.start_heartbeat(&ctx);
         self.start_due_backup(&ctx);
         self.tether_tick(&ctx, false);
+        self.start_ai_mask(&ctx);
         if std::mem::take(&mut self.save_metadata_requested) {
             self.save_metadata_to_files(&ctx);
         }

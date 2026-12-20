@@ -34,7 +34,8 @@ pub use effects::Effects;
 pub use grading::{ColorGrading, GradeWheel, grade_limits};
 pub use groups::{SettingGroup, copy_settings};
 pub use masks::{
-    Dab, LocalAmounts, MAX_DABS, MAX_MASKS, Mask, MaskRange, MaskRefine, MaskShape, clamp_masks, mask_limits,
+    AiTarget, COVERAGE_PER_SLOT, Coverage, Dab, LocalAmounts, MAX_COVERAGE_SIDE, MAX_DABS, MAX_MASKS, Mask,
+    MaskRange, MaskRefine, MaskShape, clamp_masks, mask_limits,
 };
 pub use panels::{CurvePoint, HSL_BANDS, HslBand, LensCorrection, ProfileLens, ToneCurve, WhiteBalance};
 pub use profile::Profile;

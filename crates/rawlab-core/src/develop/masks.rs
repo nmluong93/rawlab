@@ -5,7 +5,7 @@
 
 use crate::color::{self, Mat3, REC2020_LUMA};
 use crate::local::LocalSample;
-use crate::recipe::{Dab, LocalAmounts, Mask, MaskRange, MaskShape};
+use crate::recipe::{COVERAGE_PER_SLOT, Coverage, Dab, LocalAmounts, Mask, MaskRange, MaskShape};
 
 use super::local_adjust::{CLARITY_STRENGTH, LocalDetail, TEXTURE_STRENGTH, local_detail};
 use super::smoothstep;
@@ -26,6 +26,8 @@ const MASK_SHADOWS: [f32; 2] = [0.0, 0.6];
 const KIND_LINEAR: f32 = 0.0;
 const KIND_RADIAL: f32 = 1.0;
 const KIND_BRUSH: f32 = 2.0;
+/// An AI mask's coverage grid, packed into the dab buffer eight values a slot.
+const KIND_COVERAGE: f32 = 3.0;
 
 /// Range kinds as the shader numbers them.
 const RANGE_NONE: f32 = 0.0;
@@ -116,6 +118,14 @@ impl MaskParams {
                     let start = dabs.len() as f32;
                     dabs.extend(d.iter().map(dab_rows));
                     ([start, d.len() as f32, 0.0, 0.0], [KIND_BRUSH, 0.0, 0.0, 0.0])
+                }
+                MaskShape::Ai { coverage, invert, .. } => {
+                    let start = dabs.len() as f32;
+                    dabs.extend(coverage_slots(coverage));
+                    (
+                        [start, coverage.width as f32, coverage.height as f32, 0.0],
+                        [KIND_COVERAGE, if *invert { 1.0 } else { 0.0 }, 0.0, 0.0],
+                    )
                 }
             };
             let LocalAmounts {
@@ -231,6 +241,37 @@ fn dab_rows(d: &Dab) -> [[f32; 4]; 2] {
     ]
 }
 
+/// A coverage grid as dab-buffer slots: eight values (0..1) a slot, in two rows of four.
+fn coverage_slots(c: &Coverage) -> impl Iterator<Item = [[f32; 4]; 2]> + '_ {
+    c.values.chunks(COVERAGE_PER_SLOT).map(|chunk| {
+        let mut slot = [[0.0; 4]; 2];
+        for (k, &v) in chunk.iter().enumerate() {
+            slot[k / 4][k % 4] = v as f32 / 255.0;
+        }
+        slot
+    })
+}
+
+/// The coverage grid of `w` x `h` values starting at slot `start`, sampled smoothly at `disp`
+/// (0..1 over the photo), the edge cells held beyond the edge.
+fn coverage_at(dabs: &[[[f32; 4]; 2]], start: usize, w: usize, h: usize, disp: [f32; 2]) -> f32 {
+    if w == 0 || h == 0 {
+        return 0.0;
+    }
+    let value = |x: usize, y: usize| {
+        let k = y * w + x;
+        dabs[start + k / COVERAGE_PER_SLOT][(k % COVERAGE_PER_SLOT) / 4][k % 4]
+    };
+    let gx = (disp[0] * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+    let gy = (disp[1] * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+    let (x0, y0) = (gx.floor() as usize, gy.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (fx, fy) = (gx - x0 as f32, gy - y0 as f32);
+    let top = value(x0, y0) * (1.0 - fx) + value(x1, y0) * fx;
+    let bottom = value(x0, y1) * (1.0 - fx) + value(x1, y1) * fx;
+    top * (1.0 - fy) + bottom * fy
+}
+
 /// A point in photo-height units, so distances are the same in x and y.
 fn scaled(p: [f32; 2], aspect: f32) -> [f32; 2] {
     [p[0] * aspect, p[1]]
@@ -264,6 +305,9 @@ pub fn mask_weight(rows: &[[f32; 4]; MASK_ROWS], dabs: &[[[f32; 4]; 2]], disp: [
         let n = ((local[0] / a[2]).powi(2) + (local[1] / a[3]).powi(2)).sqrt();
         let w = soft_disc(n, 1.0, b[2]);
         if b[3] > 0.5 { 1.0 - w } else { w }
+    } else if b[0] == KIND_COVERAGE {
+        let w = coverage_at(dabs, a[0] as usize, a[1] as usize, a[2] as usize, disp);
+        if b[1] > 0.5 { 1.0 - w } else { w }
     } else {
         let (start, count) = (a[0] as usize, a[1] as usize);
         let mut w = 0.0f32;
@@ -331,6 +375,39 @@ mod tests {
     /// The summed settings at `d` for a mid-grey pixel.
     fn at(p: &MaskParams, d: [f32; 2]) -> MaskSum {
         p.sum_at(d, [0.18; 3], &color::IDENTITY)
+    }
+
+    #[test]
+    fn an_ai_mask_follows_its_coverage_grid() {
+        use crate::recipe::{AiTarget, Coverage};
+        // Left column covered, right not, on a 2 x 2 grid; then the same, inverted.
+        let coverage = Coverage {
+            width: 2,
+            height: 2,
+            values: vec![255, 0, 255, 0],
+        };
+        for invert in [false, true] {
+            let shape = MaskShape::Ai {
+                target: AiTarget::Subject,
+                coverage: coverage.clone(),
+                invert,
+            };
+            let p = MaskParams::resolve(&[mask(shape, 1.0)], (60, 40));
+            assert_eq!(p.dabs.len(), 1, "four values fit one slot");
+            let w = |x: f32| mask_weight(&p.rows[0], &p.dabs, [x, 0.5], p.aspect);
+            let (left, mid, right) = if invert { (0.0, 0.5, 1.0) } else { (1.0, 0.5, 0.0) };
+            assert!((w(0.1) - left).abs() < 1e-6);
+            assert!((w(0.5) - mid).abs() < 1e-6, "halfway between cells");
+            assert!((w(0.9) - right).abs() < 1e-6);
+        }
+        // An empty grid (dropped by clamping) covers nothing.
+        let empty = MaskShape::Ai {
+            target: AiTarget::Sky,
+            coverage: Coverage::default(),
+            invert: false,
+        };
+        let p = MaskParams::resolve(&[mask(empty, 1.0)], (60, 40));
+        assert_eq!(mask_weight(&p.rows[0], &p.dabs, [0.5, 0.5], p.aspect), 0.0);
     }
 
     fn mask(shape: MaskShape, exposure: f32) -> Mask {

@@ -1,7 +1,7 @@
 //! The Masks section of the Develop panel: add gradients and brushes, pick a mask, and set
 //! what it changes. Drawing and painting on the photo is in `app/masks.rs`.
 
-use rawlab_core::recipe::{MaskShape, mask_limits};
+use rawlab_core::recipe::{AiTarget, MaskShape, mask_limits};
 
 use rawlab_core::recipe::MaskRefine;
 
@@ -79,6 +79,28 @@ pub fn masks_section(ui: &mut egui::Ui, st: &mut EditorState, tool: &mut MaskToo
                     tool.selected = Some(masks.len());
                     tool.mode = MaskMode::Paint;
                     tool.active = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                for target in AiTarget::ALL {
+                    let tip = match target {
+                        AiTarget::Subject => "Let the AI add-on find the main subject",
+                        AiTarget::Sky => "Let the AI add-on find the sky",
+                    };
+                    let free = can_add && tool.ai_running.is_none();
+                    if ui
+                        .add_enabled(free, egui::Button::new(format!("+ {}", target.label())))
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        tool.ai_request = Some(target);
+                        // The app starts it at the top of the next frame.
+                        ui.ctx().request_repaint();
+                    }
+                }
+                if let Some(t) = tool.ai_running {
+                    ui.spinner();
+                    ui.weak(format!("Finding the {}...", t.label().to_lowercase()));
                 }
             });
             if !can_add {
@@ -189,6 +211,23 @@ pub fn masks_section(ui: &mut egui::Ui, st: &mut EditorState, tool: &mut MaskToo
                             tool.active = true;
                         }
                     });
+                }
+                MaskShape::Ai {
+                    target,
+                    coverage,
+                    invert,
+                } => {
+                    ui.weak("Found by the AI add-on. It stays with the photo.");
+                    let mut inv = *invert;
+                    if ui.checkbox(&mut inv, "Invert (everything else)").changed() {
+                        let mut next = masks.clone();
+                        next[i].shape = MaskShape::Ai {
+                            target: *target,
+                            coverage: coverage.clone(),
+                            invert: inv,
+                        };
+                        st.set_masks(next, true);
+                    }
                 }
                 MaskShape::Linear { .. } => {}
             }
