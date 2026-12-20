@@ -64,7 +64,9 @@ crates/
     src/lens/     lens facts per photo: Sony embedded profile, lensfun profiles (bundled
                   data in data/lensfun/, CC BY-SA 3.0), automatic lateral CA measurement
     src/export/   export files: settings (format, bit depth, quality, color space), size
-                  (Resize to fit), jpeg (quality, size limit, writing), tiff (8 or 16 bits), icc
+                  (Resize to fit), sharpen (Output Sharpening for screen or paper, on the
+                  read-back pixels at their final size; export only), jpeg (quality, size
+                  limit, writing), tiff (8 or 16 bits), icc
                   (the embedded color profile), exif (camera, exposure, creator and copyright
                   written into the file; never location). The facts come from
                   `RawDecoder::read_metadata` (`decode/metadata.rs`)

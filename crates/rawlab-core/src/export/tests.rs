@@ -304,9 +304,24 @@ fn settings_roundtrip_as_json() {
         dont_enlarge: false,
         ppi: 300,
         color_space: OutputSpace::AdobeRgb,
+        sharpening: OutputSharpening {
+            on: true,
+            target: SharpenFor::GlossyPaper,
+            amount: SharpenAmount::Low,
+        },
     };
     let json = serde_json::to_string(&s).unwrap();
     assert_eq!(serde_json::from_str::<FileSettings>(&json).unwrap(), s);
+}
+
+#[test]
+fn settings_saved_before_output_sharpening_read_with_it_off() {
+    let old = r#"{"format":"tiff","bit_depth":"eight","quality":70,"ppi":300}"#;
+    let s: FileSettings = serde_json::from_str(old).unwrap();
+    assert_eq!(s.format, FileFormat::Tiff);
+    assert_eq!(s.ppi, 300);
+    assert_eq!(s.sharpening, OutputSharpening::default());
+    assert!(!s.sharpening.on);
 }
 
 /// The fields of one IFD: tag -> (type, count, value bytes).

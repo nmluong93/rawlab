@@ -107,13 +107,17 @@ fn app(catalog: &TempCatalog) -> Option<AppHarness> {
 
 /// Hand the app a decoded synthetic photo, as the decode job does after File > Open.
 fn open_gray_photo(h: &mut Harness<'_, RawlabApp>) {
+    open_frame(h, flat_frame(240, 160, [0.18, 0.18, 0.18]));
+}
+
+/// Open `frame` as the photo `synthetic.ARW`, outside the catalog.
+fn open_frame(h: &mut Harness<'_, RawlabApp>, frame: rawlab_core::RawFrame) {
     let request = OpenRequest {
         path: PathBuf::from("synthetic.ARW"),
         id: None,
         recipe: EditRecipe::default(),
         history: None,
     };
-    let frame = flat_frame(240, 160, [0.18, 0.18, 0.18]);
     let proxy = std::sync::Arc::new(rawlab_core::AnalysisProxy::from_frame(&frame));
     let ctx = h.ctx.clone();
     h.state_mut().photo_decoded(
@@ -1064,4 +1068,63 @@ fn a_16_bit_tiff_export_writes_a_tif_file() {
     let n = bytes.len();
     let red = u16::from_le_bytes([bytes[n - 6], bytes[n - 5]]);
     assert!((10_000..55_000).contains(&red), "{red}");
+}
+
+#[test]
+fn output_sharpening_makes_an_exported_edge_crisper() {
+    use rawlab_core::export::{BitDepth, FileFormat, OutputSharpening, SharpenAmount, SharpenFor};
+    use rawlab_core::presets::ExportFolder;
+
+    let catalog = TempCatalog::new("export-sharpen");
+    let Some(mut h) = app(&catalog) else {
+        eprintln!("skipped: no GPU");
+        return;
+    };
+    // Dark on the left half, light on the right.
+    let mut frame = flat_frame(240, 160, [0.05, 0.05, 0.05]);
+    let light = flat_frame(240, 160, [0.4, 0.4, 0.4]);
+    for (i, v) in frame.data.iter_mut().enumerate() {
+        if i % 240 >= 120 {
+            *v = light.data[i];
+        }
+    }
+    open_frame(&mut h, frame);
+    // Contrast across the edge (0..255) in a TIFF of `depth` exported into `dir`.
+    let mut export = |dir: &str, depth: BitDepth, sharpening: OutputSharpening| {
+        let out = catalog.0.join(dir);
+        std::fs::create_dir_all(&out).unwrap();
+        let options = &mut h.state_mut().export_options;
+        options.folder = ExportFolder::Folder(out.clone());
+        options.settings.format = FileFormat::Tiff;
+        options.settings.bit_depth = depth;
+        options.settings.sharpening = sharpening;
+        let ctx = h.ctx.clone();
+        assert!(h.state_mut().start_export(&ctx));
+        assert!(h.state().jobs.wait_idle(Duration::from_secs(60)));
+        h.run();
+        let status = h.state().status.clone();
+        let bytes = std::fs::read(out.join("synthetic.tif")).unwrap_or_else(|e| panic!("{e}: {status}"));
+        // The pixels end the file: 240 x 160, 3 channels of 1 or 2 bytes.
+        let bytes_per = usize::from(depth.bits() / 8);
+        let start = bytes.len() - 240 * 160 * 3 * bytes_per;
+        let green = |x: usize| {
+            let at = start + ((80 * 240 + x) * 3 + 1) * bytes_per;
+            match depth {
+                BitDepth::Eight => i32::from(bytes[at]),
+                BitDepth::Sixteen => i32::from(u16::from_le_bytes([bytes[at], bytes[at + 1]])) / 257,
+            }
+        };
+        green(121) - green(118)
+    };
+    let sharpening = OutputSharpening {
+        on: true,
+        target: SharpenFor::Screen,
+        amount: SharpenAmount::High,
+    };
+    for (depth, name) in [(BitDepth::Eight, "8"), (BitDepth::Sixteen, "16")] {
+        let plain = export(&format!("plain{name}"), depth, OutputSharpening::default());
+        let sharp = export(&format!("sharp{name}"), depth, sharpening);
+        assert!(plain > 20, "{name} bits: the edge is visible: {plain}");
+        assert!(sharp > plain, "{name} bits: sharpened {sharp}, plain {plain}");
+    }
 }
