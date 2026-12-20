@@ -23,7 +23,8 @@ pub use decoder::{DecodeError, RAW_EXTENSIONS, RawDecoder, decode_file, default_
 pub use frame::{Orientation, RawFrame, SensorLayout};
 pub use metadata::{PhotoMetadata, Ratio};
 pub use rawler_backend::RawlerDecoder;
-pub(crate) use sensor::{Mosaic, Samples, SensorImage, build_frame};
+use sensor::Mosaic;
+pub(crate) use sensor::{Samples, SensorImage, build_frame};
 pub use summary::{PhotoSummary, PreviewImage};
 
 #[cfg(test)]

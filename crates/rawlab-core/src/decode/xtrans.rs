@@ -14,7 +14,7 @@
 use rayon::prelude::*;
 
 /// A 6x6 X-Trans pattern: `cfa[y][x]` is the color (0 red, 1 green, 2 blue) at (x, y).
-pub(crate) type XTransCfa = [[u8; 6]; 6];
+pub(super) type XTransCfa = [[u8; 6]; 6];
 
 /// Offsets of the sites of one color around a pattern position: the 3x3 window first, then
 /// the 5x5 one.
@@ -23,7 +23,7 @@ type Neighbours = [Vec<(isize, isize)>; 2];
 /// Interpolates a cropped X-Trans mosaic (`w * h` samples, `cfa` already in phase with its
 /// origin) to RGB. The result is black-subtracted and scaled so `white` maps to 65535; values
 /// below black clamp to 0.
-pub(crate) fn interpolate(
+pub(super) fn interpolate(
     mosaic: &[u16],
     w: usize,
     h: usize,
@@ -32,7 +32,8 @@ pub(crate) fn interpolate(
     white: f32,
 ) -> Vec<u16> {
     let scale = 65535.0 / (white - black);
-    let lin: Vec<f32> = mosaic.iter().map(|&v| (v as f32 - black) * scale).collect();
+    // Normalized on read rather than copied: a 40 MP f32 copy would cost 160 MB more at peak.
+    let lin = |i: usize| (mosaic[i] as f32 - black) * scale;
     let color = |x: usize, y: usize| cfa[y % 6][x % 6] as usize;
     let table = neighbour_table(cfa);
     let around = |x: usize, y: usize, ch: usize| &table[(y % 6) * 6 + x % 6][ch];
@@ -60,9 +61,9 @@ pub(crate) fn interpolate(
         for (x, g) in row.iter_mut().enumerate() {
             let i = y * w + x;
             *g = if color(x, y) == 1 {
-                lin[i]
+                lin(i)
             } else {
-                mean(x, y, 1, &|j| lin[j]).unwrap_or(lin[i])
+                mean(x, y, 1, &|j| lin(j)).unwrap_or(lin(i))
             };
         }
     });
@@ -74,11 +75,11 @@ pub(crate) fn interpolate(
             let own = color(x, y);
             for ch in 0..3 {
                 let v = if ch == own {
-                    lin[i]
+                    lin(i)
                 } else if ch == 1 {
                     green[i]
                 } else {
-                    green[i] + mean(x, y, ch, &|j| lin[j] - green[j]).unwrap_or(0.0)
+                    green[i] + mean(x, y, ch, &|j| lin(j) - green[j]).unwrap_or(0.0)
                 };
                 row[x * 3 + ch] = v.round().clamp(0.0, 65535.0) as u16;
             }
@@ -112,11 +113,11 @@ fn neighbour_table(cfa: &XTransCfa) -> Vec<[Neighbours; 3]> {
 
 /// Fujifilm's X-Trans pattern (as in the X-T3, from its sensor origin), for tests.
 #[cfg(test)]
-pub(crate) const FUJI_PATTERN: &str = "GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
+pub(super) const FUJI_PATTERN: &str = "GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
 
 /// Parses a 36-letter R/G/B pattern, row by row.
 #[cfg(test)]
-pub(crate) fn parse_pattern(p: &str) -> XTransCfa {
+pub(super) fn parse_pattern(p: &str) -> XTransCfa {
     let mut cfa = [[0u8; 6]; 6];
     for (i, c) in p.bytes().enumerate() {
         cfa[i / 6][i % 6] = match c {

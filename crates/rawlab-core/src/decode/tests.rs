@@ -382,7 +382,8 @@ fn an_xtrans_sensor_becomes_rgb_with_black_removed() {
 
 #[test]
 fn an_xtrans_crop_with_the_wrong_phase_would_mix_colors() {
-    // Guards the phase test above: a pattern shifted by one column decodes to other colors.
+    // Shows the fixture is phase sensitive, so the crop test above would catch a wrong phase:
+    // a pattern off by one column decodes to other colors.
     let rgb = [0.9, 0.1, 0.4];
     let mut data = Vec::new();
     let mosaic = xtrans_sensor(&mut data, 12, 12, rgb);
@@ -401,6 +402,30 @@ fn an_xtrans_crop_with_the_wrong_phase_would_mix_colors() {
         .iter()
         .any(|px| (px[0] as f32 - rgb[0] * 65535.0).abs() > 1000.0);
     assert!(off);
+}
+
+#[test]
+fn an_xtrans_sensor_with_float_samples_becomes_rgb() {
+    let rgb = [0.5, 0.25, 0.75];
+    let mut ints = Vec::new();
+    let mosaic = xtrans_sensor(&mut ints, 12, 6, rgb);
+    // Float samples on a 0..1 scale: black 1024 and white 16383 divided by 16383.
+    let floats: Vec<f32> = ints.iter().map(|&v| v as f32 / 16383.0).collect();
+    let mut s = sensor(&[]);
+    (s.width, s.height, s.mosaic) = (12, 6, mosaic);
+    (s.black, s.white) = ([1024.0 / 16383.0; 4], 1.0);
+    s.samples = Samples::Float(&floats);
+    s.crop = Some((1, 1, 10, 4));
+    let f = build_frame(s).unwrap();
+    assert_eq!((f.black, f.white), ([0.0; 4], 65535.0));
+    for px in f.data.as_chunks::<3>().0 {
+        for c in 0..3 {
+            assert!(
+                (px[c] as f32 - rgb[c] * 65535.0).abs() <= 16.0,
+                "{px:?} vs {rgb:?}"
+            );
+        }
+    }
 }
 
 #[test]
