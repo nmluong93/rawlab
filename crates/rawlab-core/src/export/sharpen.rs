@@ -2,8 +2,9 @@
 //! Standard or High amount, applied to the exported pixels after they are rendered at their
 //! final size.
 //!
-//! It is an unsharp mask on luminance (Rec. 709 weights on the encoded values), so edges get
-//! crisper without colored fringes. Detail is added to each channel equally. It never shows in
+//! It is an unsharp mask on luminance (Rec. 709 weights on the encoded values, in every output
+//! space: the mask only needs to find edges, and the weights of Display P3 or Adobe RGB differ
+//! too little to matter), so edges get crisper without colored fringes. Detail is added to each channel equally. It never shows in
 //! the preview, like Lightroom's, because it only makes sense at the output's own resolution.
 //! The radius is in output pixels: fixed for a screen, and for paper grown with the file's
 //! pixels per inch, so a print gets the same sharpening on paper whatever its resolution.
@@ -74,7 +75,7 @@ const PAPER_PPI: f32 = 240.0;
 impl OutputSharpening {
     /// The Gaussian radius (sigma, in output pixels) and the strength of the unsharp mask, or
     /// `None` when output sharpening is off.
-    pub fn mask(&self, ppi: u16) -> Option<(f32, f32)> {
+    fn mask(&self, ppi: u16) -> Option<(f32, f32)> {
         if !self.on {
             return None;
         }
@@ -108,7 +109,7 @@ impl OutputSharpening {
     }
 }
 
-/// Rows each worker sharpens at a time; small enough to keep the blur scratch in cache.
+/// Rows each worker sharpens at a time, so each holds only a small blur scratch buffer.
 const BAND_ROWS: usize = 64;
 
 /// One channel value of an RGBA buffer.
@@ -153,6 +154,9 @@ fn kernel(sigma: f32) -> Vec<f32> {
 /// neighbours' rows unchanged while they are being sharpened.
 fn unsharp<T: Sample>(px: &mut [T], w: u32, h: u32, radius: f32, amount: f32, band_rows: usize) {
     let (w, h) = (w as usize, h as usize);
+    // The engine's readback always matches; a release build exports unsharpened rather than
+    // failing if it ever did not.
+    debug_assert_eq!(px.len(), w * h * 4, "pixel buffer does not match {w}x{h}");
     if w == 0 || h == 0 || px.len() != w * h * 4 {
         return;
     }
@@ -321,6 +325,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(debug_assertions))]
     fn a_wrong_buffer_size_is_left_alone() {
         let mut px = vec![10u8; 7];
         unsharp(&mut px, 2, 2, 1.0, 1.0, 64);

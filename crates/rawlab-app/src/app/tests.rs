@@ -1089,14 +1089,14 @@ fn output_sharpening_makes_an_exported_edge_crisper() {
         }
     }
     open_frame(&mut h, frame);
-    // Contrast across the edge in an 8-bit TIFF exported into `dir`.
-    let mut export = |dir: &str, sharpening: OutputSharpening| {
+    // Contrast across the edge (0..255) in a TIFF of `depth` exported into `dir`.
+    let mut export = |dir: &str, depth: BitDepth, sharpening: OutputSharpening| {
         let out = catalog.0.join(dir);
         std::fs::create_dir_all(&out).unwrap();
         let options = &mut h.state_mut().export_options;
         options.folder = ExportFolder::Folder(out.clone());
         options.settings.format = FileFormat::Tiff;
-        options.settings.bit_depth = BitDepth::Eight;
+        options.settings.bit_depth = depth;
         options.settings.sharpening = sharpening;
         let ctx = h.ctx.clone();
         assert!(h.state_mut().start_export(&ctx));
@@ -1104,20 +1104,27 @@ fn output_sharpening_makes_an_exported_edge_crisper() {
         h.run();
         let status = h.state().status.clone();
         let bytes = std::fs::read(out.join("synthetic.tif")).unwrap_or_else(|e| panic!("{e}: {status}"));
-        // The pixels end the file: 240 x 160, 3 bytes each.
-        let start = bytes.len() - 240 * 160 * 3;
-        let green = |x: usize| i32::from(bytes[start + (80 * 240 + x) * 3 + 1]);
+        // The pixels end the file: 240 x 160, 3 channels of 1 or 2 bytes.
+        let bytes_per = usize::from(depth.bits() / 8);
+        let start = bytes.len() - 240 * 160 * 3 * bytes_per;
+        let green = |x: usize| {
+            let at = start + ((80 * 240 + x) * 3 + 1) * bytes_per;
+            match depth {
+                BitDepth::Eight => i32::from(bytes[at]),
+                BitDepth::Sixteen => i32::from(u16::from_le_bytes([bytes[at], bytes[at + 1]])) / 257,
+            }
+        };
         green(121) - green(118)
     };
-    let plain = export("plain", OutputSharpening::default());
-    let sharp = export(
-        "sharp",
-        OutputSharpening {
-            on: true,
-            target: SharpenFor::Screen,
-            amount: SharpenAmount::High,
-        },
-    );
-    assert!(plain > 20, "the edge is visible: {plain}");
-    assert!(sharp > plain, "sharpened {sharp}, plain {plain}");
+    let sharpening = OutputSharpening {
+        on: true,
+        target: SharpenFor::Screen,
+        amount: SharpenAmount::High,
+    };
+    for (depth, name) in [(BitDepth::Eight, "8"), (BitDepth::Sixteen, "16")] {
+        let plain = export(&format!("plain{name}"), depth, OutputSharpening::default());
+        let sharp = export(&format!("sharp{name}"), depth, sharpening);
+        assert!(plain > 20, "{name} bits: the edge is visible: {plain}");
+        assert!(sharp > plain, "{name} bits: sharpened {sharp}, plain {plain}");
+    }
 }
