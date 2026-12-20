@@ -366,9 +366,17 @@ mod tests {
         // More in the same second get their own names, and list in the order they were made.
         let made: Vec<PathBuf> = (0..10).map(|_| catalog.back_up(NOW).unwrap()).collect();
         assert!(made.iter().all(|p| p != &path && p.exists()));
-        let listed: Vec<PathBuf> = list_backups(&dir).into_iter().map(|b| b.0).collect();
+        // By name: the folder may be listed under another spelling (/var and /private/var).
+        let names = |paths: Vec<PathBuf>| -> Vec<String> {
+            paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        let listed = names(list_backups(&dir).into_iter().map(|b| b.0).collect());
         assert_eq!(
-            listed, made,
+            listed,
+            names(made),
             "in the order made; the first went when 11 were made"
         );
         assert!(!path.exists());

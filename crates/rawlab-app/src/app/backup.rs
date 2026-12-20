@@ -30,6 +30,17 @@ pub(super) struct BackupState {
     stop: Arc<AtomicBool>,
     /// Turns true once the running backup's worker let go of the catalog file.
     done: Arc<AtomicBool>,
+    /// The number of the latest backup started; an older one's result does not end it.
+    run: u64,
+}
+
+/// Sets `done` when the worker ends, even by a panic, so closing never waits for nothing.
+struct DoneGuard(Arc<AtomicBool>);
+
+impl Drop for DoneGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 impl RawlabApp {
@@ -57,9 +68,11 @@ impl RawlabApp {
 
     fn start_backup(&mut self, ctx: &egui::Context, folder: PathBuf, manual: bool) {
         self.backup.running = true;
+        self.backup.run += 1;
         self.backup.stop = Arc::default();
         self.backup.done = Arc::default();
-        let (stop, done) = (self.backup.stop.clone(), self.backup.done.clone());
+        let (stop, run) = (self.backup.stop.clone(), self.backup.run);
+        let done = DoneGuard(self.backup.done.clone());
         let released = self.lock.released.clone();
         self.jobs.spawn(ctx, move || {
             let keep_going = || !stop.load(Ordering::SeqCst) && !released.load(Ordering::SeqCst);
@@ -67,8 +80,9 @@ impl RawlabApp {
                 .and_then(|catalog| catalog.back_up_while(unix_now(), keep_going))
                 .map_err(|e| e.to_string());
             // The catalog connection is closed by now.
-            done.store(true, Ordering::SeqCst);
+            drop(done);
             Job::BackedUp {
+                run,
                 folder,
                 manual,
                 result,
@@ -92,7 +106,17 @@ impl RawlabApp {
     }
 
     /// A backup finished: say so when the user asked for it, or when it failed.
-    pub(super) fn backed_up(&mut self, folder: &Path, manual: bool, result: Result<PathBuf, String>) {
+    pub(super) fn backed_up(
+        &mut self,
+        run: u64,
+        folder: &Path,
+        manual: bool,
+        result: Result<PathBuf, String>,
+    ) {
+        // A stopped backup's result can arrive after the next one started.
+        if run != self.backup.run {
+            return;
+        }
         self.backup.running = false;
         match &result {
             Ok(path) => log::info!("catalog backed up to {}", path.display()),

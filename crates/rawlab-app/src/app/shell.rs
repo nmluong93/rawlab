@@ -240,10 +240,11 @@ impl RawlabApp {
                 Job::Synced(done, failed) => self.synced(done, failed),
                 Job::LockRefreshed(folder, result) => self.lock_refreshed(folder, result),
                 Job::BackedUp {
+                    run,
                     folder,
                     manual,
                     result,
-                } => self.backed_up(&folder, manual, result),
+                } => self.backed_up(run, &folder, manual, result),
                 Job::Auto {
                     path,
                     revision,

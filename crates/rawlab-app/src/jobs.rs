@@ -71,6 +71,8 @@ pub enum Job {
     /// A catalog backup of the library in `folder` finished; `manual` when the user asked
     /// for it. The backup file, or why it failed.
     BackedUp {
+        /// Which backup this was, counted per app run.
+        run: u64,
         folder: PathBuf,
         manual: bool,
         result: Result<PathBuf, String>,
