@@ -283,6 +283,10 @@ Follow these in every change. A PR that breaks one says why in its description.
   GPU with a throwaway library (`RawlabApp::with_library`, never the user's): open a synthetic
   photo, move a slider, check the rendered preview, press shortcuts. Skipped without a GPU.
 - CI launches the real app on macOS with `rawlab --smoke-test` (draws a few frames, quits).
+- **Soak test** (`rawlab-app/src/app/soak_tests.rs`): the whole app edits photo after photo
+  and fails if egui textures, GPU memory (`Engine::gpu_memory_bytes`, Vulkan and DX12 only) or
+  undo history keep growing. Short by default; CI runs 60 rounds on Linux, and
+  `RAWLAB_SOAK_ROUNDS=300` runs a longer session locally.
 - RAW sample files are **not committed** (too large). Put them in `test-images/` (git-ignored).
   Tests that need them are `#[ignore]` and run with `cargo test -- --ignored`.
 - GPU tests run where an adapter exists and are skipped otherwise.

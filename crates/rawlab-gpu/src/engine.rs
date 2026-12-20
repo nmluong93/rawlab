@@ -122,6 +122,14 @@ impl Engine {
         self.queue.on_submitted_work_done(done);
     }
 
+    /// GPU memory in use on this device, in bytes, for the long-session soak test. `None`
+    /// where the backend keeps no report (Metal); Vulkan and DX12 report it.
+    pub fn gpu_memory_bytes(&self) -> Option<u64> {
+        self.device
+            .generate_allocator_report()
+            .map(|r| r.total_allocated_bytes)
+    }
+
     /// Wait until all submitted GPU work has finished (benchmarks and tests).
     pub fn wait_idle(&self) {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());

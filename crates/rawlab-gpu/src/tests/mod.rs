@@ -379,6 +379,28 @@ fn engine() -> Option<Engine> {
 }
 
 #[test]
+fn gpu_memory_is_given_back_when_a_photo_goes() {
+    let Some(e) = engine() else { return };
+    e.wait_idle();
+    let Some(before) = e.gpu_memory_bytes() else {
+        return;
+    };
+    let frame = gradient_frame(512, 384);
+    let img = e.load(&frame, current_demosaic()).unwrap();
+    e.wait_idle();
+    let loaded = e.gpu_memory_bytes().unwrap();
+    // The half-float base image alone is 512 * 384 * 8 bytes.
+    assert!(loaded >= before + 512 * 384 * 8, "{before} -> {loaded}");
+    drop(img);
+    e.wait_idle();
+    let after = e.gpu_memory_bytes().unwrap();
+    assert!(
+        after <= before,
+        "a dropped photo keeps its memory: {before} -> {after}"
+    );
+}
+
+#[test]
 fn engine_preview_recreates_only_on_resize() {
     let Some(e) = engine() else { return };
     let frame = gradient_frame(128, 96);
