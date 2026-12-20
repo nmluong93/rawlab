@@ -62,6 +62,8 @@ pub struct RawlabApp {
     pub(super) snapshot_name: String,
     /// The keyboard shortcuts window is open.
     pub(super) show_shortcuts: bool,
+    /// The shortcuts window's key editor.
+    pub(super) shortcut_editor: crate::state::ShortcutEditor,
     /// Time from submitting a render until the GPU finished it.
     pub(super) last_render: Arc<Mutex<Option<Duration>>>,
     pub(super) jobs: Jobs,
@@ -157,6 +159,7 @@ impl RawlabApp {
             histogram: None,
             histogram_requests: HistogramRequests::default(),
             show_shortcuts: false,
+            shortcut_editor: Default::default(),
             copied: None,
             copy_groups: GroupChoice::default(),
             settings_dialog: None,
@@ -403,7 +406,14 @@ impl eframe::App for RawlabApp {
             Module::Library => self.library_module(ui, &ctx),
             Module::Develop => self.develop_module(ui),
         }
-        shortcuts_window(&ctx, &mut self.show_shortcuts);
+        if shortcuts_window(
+            &ctx,
+            &mut self.show_shortcuts,
+            &mut self.settings.shortcuts,
+            &mut self.shortcut_editor,
+        ) {
+            self.save_settings();
+        }
         self.show_settings_dialog(&ctx);
         self.import_window(&ctx);
         if self.export_dialog && self.show_export_dialog(&ctx) {

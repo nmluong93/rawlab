@@ -1,5 +1,6 @@
-//! The keyboard shortcuts, listed once for the shortcuts window (Cmd+/ or ?). The handlers
-//! live with the code they drive; a test keeps this list free of clashes.
+//! The fixed keyboard shortcuts, listed once for the shortcuts window (Cmd+/ or ?). The handlers
+//! live with the code they drive; a test keeps this list free of clashes. Commands the user
+//! can give other keys live in `keymap`.
 
 /// One shortcut: where it works, its keys, and what it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,30 +14,10 @@ const fn s(area: &'static str, keys: &'static str, action: &'static str) -> Shor
     Shortcut { area, keys, action }
 }
 
-/// Every shortcut, grouped by area in display order.
+/// The fixed shortcuts, grouped by area in display order. The commands whose keys the user
+/// can change are listed from `super::keymap::Command` instead.
 pub const SHORTCUTS: &[Shortcut] = &[
-    s("Everywhere", "G", "Library grid"),
-    s("Everywhere", "D", "Develop"),
-    s(
-        "Everywhere",
-        "E",
-        "Library loupe (one photo large) / back to the grid",
-    ),
-    s("Everywhere", "Cmd+O", "Open a photo (imports it)"),
-    s("Everywhere", "Cmd+Shift+I", "Import photos"),
-    s("Everywhere", "Cmd+E", "Export"),
-    s(
-        "Everywhere",
-        "Cmd+S",
-        "Save metadata (marks, keywords, edits) to XMP files beside the originals",
-    ),
     s("Everywhere", "Cmd+/ or ?", "Show this list"),
-    s(
-        "Everywhere",
-        "Cmd+Shift+D",
-        "Show technical info (render time, memory, recipe)",
-    ),
-    s("Everywhere", "Cmd+'", "Make a virtual copy of the photo"),
     s("Everywhere", "1-5 / 0", "Rate / clear rating"),
     s("Everywhere", "P / X / U", "Pick / reject / unflag"),
     s(
@@ -52,11 +33,6 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s("Library", "Arrow keys", "Move the selection"),
     s("Library", "Enter", "Open in Develop"),
     s("Library", "Cmd+Shift+V", "Sync copied settings to the selection"),
-    s(
-        "Everywhere",
-        "C",
-        "Compare two photos side by side (again: back to the grid)",
-    ),
     s("Loupe", "Left / Right", "Previous / next photo"),
     s("Loupe", "Z or click", "Fit / 1:1 zoom"),
     s("Loupe", "Enter", "Open in Develop"),
@@ -75,12 +51,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Cmd+click / Shift+click / Cmd+A",
         "Add to / extend / select all",
     ),
-    s("Develop", "Cmd+Z / Cmd+Shift+Z", "Undo / redo"),
-    s("Develop", "Cmd+U", "Auto tone"),
-    s("Develop", "Cmd+Shift+U", "Auto white balance"),
     s("Develop", "Shift+double-click a slider", "Auto for that slider"),
     s("Develop", "Cmd+Shift+C / Cmd+Shift+V", "Copy / paste settings"),
-    s("Develop", "Cmd+Left / Cmd+Right", "Previous / next photo"),
     s("Develop", "Z or click", "Fit / 1:1 zoom"),
     s("Develop", "Cmd+= / Cmd+-", "Zoom in / out"),
     s("Develop", "\\", "Before / after"),

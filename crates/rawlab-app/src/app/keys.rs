@@ -1,13 +1,15 @@
-//! Keyboard shortcuts of the window and the photo view. The list shown to the user is
-//! `crate::state::SHORTCUTS`; keep it in step with these handlers.
+//! Keyboard shortcuts of the window and the photo view. Commands go by the user's keys
+//! (`crate::state::Keymap`); the fixed keys shown to the user are `crate::state::SHORTCUTS`,
+//! keep that list in step with these handlers.
 
 use super::RawlabApp;
-use crate::state::{AutoTarget, MaskMode, Module};
+use crate::state::{AutoTarget, Command, MaskMode, Module};
 
 impl RawlabApp {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
-        if self.settings_dialog.is_some() {
+        if self.settings_dialog.is_some() || self.shortcut_editor.capturing.is_some() {
+            // While the shortcuts window waits for a new key, that key must not run anything.
             return;
         }
         self.settings_shortcuts(ctx);
@@ -28,52 +30,18 @@ impl RawlabApp {
         if self.confirm_remove.is_none() {
             self.mark_shortcuts(ctx);
         }
-        let (open, import, export, redo, undo, library, develop, auto_wb, auto) = ctx.input_mut(|i| {
+        let fired = self.fired_commands(ctx, typing);
+        let has = |c: Command| fired.contains(&c);
+        let help = ctx.input_mut(|i| {
             use egui::{Key, KeyboardShortcut, Modifiers};
-            let cmd = Modifiers::COMMAND;
-            // Lightroom's G (grid) and D (develop), only while no text field has focus.
-            let mut letter = |k| !typing && i.consume_key(Modifiers::NONE, k);
-            let (g, d) = (letter(Key::G), letter(Key::D));
-            (
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::O)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::I)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::E)),
-                // Redo first: egui matches Cmd+Z even when Shift is also held.
-                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::Z)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Z)),
-                g,
-                d,
-                // Auto white balance first, for the same reason as redo.
-                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::U)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::U)),
-            )
-        });
-        // E after Cmd+E is consumed above: Lightroom's loupe key, in and out.
-        let loupe = !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::E));
-        // C: compare, in and out. Not while cropping, where keys belong to the crop tool.
-        let compare = !typing
-            && !self.panel.crop.active
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::C));
-        let (help, technical, prev, next, virtual_copy, save_metadata) = ctx.input_mut(|i| {
-            use egui::{Key, KeyboardShortcut, Modifiers};
-            let cmd = Modifiers::COMMAND;
-            (
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Slash))
-                    || (!typing && i.consume_key(Modifiers::SHIFT, Key::Questionmark))
-                    || (!typing && i.consume_key(Modifiers::NONE, Key::Questionmark)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::D)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::ArrowLeft)),
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::ArrowRight)),
-                // Cmd+' as in Lightroom.
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Quote)),
-                // Cmd+S: Lightroom's Save Metadata to File.
-                i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::S)),
-            )
+            i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Slash))
+                || (!typing && i.consume_key(Modifiers::SHIFT, Key::Questionmark))
+                || (!typing && i.consume_key(Modifiers::NONE, Key::Questionmark))
         });
         if help {
             self.show_shortcuts = !self.show_shortcuts;
         }
-        if virtual_copy {
+        if has(Command::VirtualCopy) {
             // The active photo: the one in Develop, or the Library's.
             let id = match self.module {
                 Module::Develop => self.photo.as_ref().and_then(|p| p.id),
@@ -88,55 +56,75 @@ impl RawlabApp {
                 }
             }
         }
-        if save_metadata {
+        if has(Command::SaveMetadata) {
             self.save_metadata_to_files(ctx);
         }
-        if technical {
+        if has(Command::TechnicalInfo) {
             self.panel.technical = !self.panel.technical;
         }
+        let (prev, next) = (has(Command::PreviousPhoto), has(Command::NextPhoto));
         if self.module == Module::Develop && (prev || next) {
             let current = self.photo.as_ref().and_then(|p| p.id);
             if let Some(id) = self.library.neighbor(current, if next { 1 } else { -1 }) {
                 self.open_photo(id, ctx);
             }
         }
-        if open {
+        if has(Command::Open) {
             self.pick_and_open(ctx);
         }
-        if import {
+        if has(Command::Import) {
             self.pick_and_import(false, ctx);
         }
-        if library {
+        if has(Command::Grid) {
             self.show_library(ctx);
         }
-        if develop {
+        if has(Command::Develop) {
             self.show_develop();
         }
-        if loupe {
+        if has(Command::Loupe) {
             self.toggle_loupe(ctx);
         }
-        if compare {
+        if has(Command::Compare) {
             self.toggle_compare(ctx);
         }
-        if export && !self.export_sources().is_empty() {
+        if has(Command::Export) && !self.export_sources().is_empty() {
             self.export_dialog = true;
         }
         if self.module == Module::Develop {
-            if auto_wb {
+            if has(Command::AutoWhiteBalance) {
                 self.start_auto(AutoTarget::WhiteBalance, ctx);
-            } else if auto {
+            } else if has(Command::AutoTone) {
                 self.start_auto(AutoTarget::Tone, ctx);
             }
         }
         if let Some(p) = &mut self.photo
             && self.module == Module::Develop
         {
-            if redo {
+            if has(Command::Redo) {
                 p.state.redo();
-            } else if undo {
+            } else if has(Command::Undo) {
                 p.state.undo();
             }
         }
+    }
+
+    /// The commands whose keys (the user's, see `Keymap`) were pressed this frame, each key
+    /// consumed. Keys without Cmd only count while no text field has focus, and Compare's key
+    /// belongs to the crop tool while it is open.
+    fn fired_commands(&self, ctx: &egui::Context, typing: bool) -> Vec<Command> {
+        let order = self.settings.shortcuts.match_order();
+        let cropping = self.panel.crop.active;
+        ctx.input_mut(|i| {
+            order
+                .into_iter()
+                .filter(|&(command, combo)| {
+                    let blocked =
+                        (typing && combo.is_typing_key()) || (cropping && command == Command::Compare);
+                    !blocked && i.consume_shortcut(&egui::KeyboardShortcut::new(combo.modifiers(), combo.key))
+                })
+                .map(|(command, _)| command)
+                .collect()
+        })
     }
 
     /// Lightroom's photo view keys: Z zoom, \ Before/After, J clipping, Cmd+= and Cmd+- zoom

@@ -15,6 +15,8 @@
 //! - `crop_edit`: the Crop & Straighten tool.
 //! - `curve_edit`: point curve editing.
 //! - `export_dialog`: export dialog choices and messages.
+//! - `keymap`: commands whose keys the user can change, and their keys.
+//! - `shortcut_edit`: changing those keys in the shortcuts window.
 //! - `sidecar`: which photos Save metadata to files works on, and what it did.
 //! - `backup`: the status line of a catalog backup.
 //! - `batch_export`: export targets, file naming and batch progress.
@@ -57,6 +59,7 @@ mod gate;
 mod grid;
 mod histogram;
 mod history;
+mod keymap;
 mod keywords;
 mod launch;
 mod lens;
@@ -73,6 +76,7 @@ mod preset_import;
 mod profile_menu;
 mod settings;
 mod settings_copy;
+mod shortcut_edit;
 mod shortcuts;
 mod sidecar;
 mod slider;
@@ -106,6 +110,7 @@ pub use gate::{Gate, gate_text, taken_over_status};
 pub use grid::{GRID_CELL, grid_columns};
 pub use histogram::{HistogramKey, HistogramRequests};
 pub use history::snapshot_name;
+pub use keymap::{Command, KeyCombo, Keymap};
 pub use keywords::{KeywordEdit, KeywordInput};
 pub use launch::{LaunchArgs, smoke_test_done};
 pub use lens::{lens_summary, picker_maker};
@@ -127,6 +132,7 @@ pub use settings::{
     Settings, Startup, legacy_library_folder, settings_file, startup, suggested_library_parent,
 };
 pub use settings_copy::{CopiedSettings, GroupChoice, SettingsDialog, new_preset, sync_status};
+pub use shortcut_edit::ShortcutEditor;
 pub use shortcuts::{SHORTCUTS, shortcut_areas};
 pub use sidecar::{metadata_targets, sidecar_status};
 pub use slider::{CurveChannel, GradeRange, HslChannel, Slider, is_widget_snap};

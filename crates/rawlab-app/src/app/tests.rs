@@ -445,6 +445,27 @@ fn export_button_opens_the_dialog_and_cancel_closes_it() {
 }
 
 #[test]
+fn a_custom_export_key_opens_the_dialog_and_the_old_one_does_not() {
+    use crate::state::{Command, KeyCombo};
+    let catalog = TempCatalog::new("custom-export-key");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    let custom = KeyCombo::new(true, false, egui::Key::K);
+    h.state_mut()
+        .settings
+        .shortcuts
+        .set(Command::Export, custom)
+        .unwrap();
+    let old = Command::Export.default_combo();
+    h.key_press_modifiers(old.modifiers(), old.key);
+    h.run();
+    assert!(!h.state().export_dialog, "the old key no longer exports");
+    h.key_press_modifiers(custom.modifiers(), custom.key);
+    h.run();
+    assert!(h.state().export_dialog);
+}
+
+#[test]
 fn library_button_returns_to_the_grid() {
     let catalog = TempCatalog::new("back-to-library");
     let Some(mut h) = app(&catalog) else { return };
