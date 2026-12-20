@@ -435,7 +435,7 @@ fn export_button_opens_the_dialog_and_cancel_closes_it() {
     let catalog = TempCatalog::new("export-dialog");
     let Some(mut h) = app(&catalog) else { return };
     open_gray_photo(&mut h);
-    h.get_by_label("Export JPEG...").click();
+    h.get_by_label("Export...").click();
     h.run();
     assert!(h.state().export_dialog);
     h.get_by_label("Cancel").click();
@@ -492,6 +492,29 @@ fn a_key_pressed_for_the_shortcut_editor_reaches_nothing_else() {
         h.state().settings.shortcuts.combo(Command::Export),
         crate::state::KeyCombo::new(true, false, egui::Key::K)
     );
+}
+
+#[test]
+fn tab_hides_the_side_panels_and_shift_tab_every_panel() {
+    let catalog = TempCatalog::new("hide-panels");
+    let Some(mut h) = app(&catalog) else { return };
+    open_gray_photo(&mut h);
+    assert!(h.query_all_by_label("Exposure").next().is_some());
+    h.key_press(egui::Key::Tab);
+    h.run();
+    let panels = h.state().settings.panels;
+    assert!(!panels.left && !panels.right && panels.filmstrip);
+    assert!(
+        h.query_all_by_label("Exposure").next().is_none(),
+        "the adjustments are hidden"
+    );
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert!(h.query_all_by_label("Exposure").next().is_some());
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run();
+    assert!(!h.state().settings.panels.filmstrip);
+    assert!(h.query_all_by_label("Exposure").next().is_none());
 }
 
 #[test]

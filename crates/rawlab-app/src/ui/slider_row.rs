@@ -1,7 +1,7 @@
 //! One labelled slider bound to a [`Slider`] of the editor state: double-click the label or
 //! the slider to reset it, hover and use the arrow keys to nudge it.
 
-use crate::state::{AutoTarget, EditorState, Slider};
+use crate::state::{AutoTarget, EditorState, SLIDER_LABEL_WIDTH, Slider, slider_width};
 
 /// What happened on a slider row this frame.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -18,9 +18,10 @@ pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> RowResp
     let current = st.value(s);
     let mut v = current;
     ui.horizontal(|ui| {
+        fit_slider(ui);
         let label = ui
             .add_sized(
-                [80.0, 18.0],
+                [SLIDER_LABEL_WIDTH, 18.0],
                 egui::Label::new(s.label()).sense(egui::Sense::click()),
             )
             .on_hover_text(
@@ -56,6 +57,12 @@ pub fn slider_row(ui: &mut egui::Ui, st: &mut EditorState, s: Slider) -> RowResp
         RowResponse { hovered, auto }
     })
     .inner
+}
+
+/// Make the sliders of this row fill what its label and value box leave, so a wider panel
+/// gives longer sliders and finer control. Call at the start of the row.
+pub(super) fn fit_slider(ui: &mut egui::Ui) {
+    ui.spacing_mut().slider_width = slider_width(ui.available_width());
 }
 
 /// Steps asked for by arrow keys this frame: Up/Right +1, Down/Left -1, times 10 with Shift.

@@ -16,6 +16,7 @@
 //! - `curve_edit`: point curve editing.
 //! - `export_dialog`: export dialog choices and messages.
 //! - `keymap`: commands whose keys the user can change, and their keys.
+//! - `panels`: which panels are shown, and how wide sliders are.
 //! - `shortcut_edit`: changing those keys in the shortcuts window.
 //! - `sidecar`: which photos Save metadata to files works on, and what it did.
 //! - `backup`: the status line of a catalog backup.
@@ -70,6 +71,7 @@ mod lightroom_catalog;
 mod loupe;
 mod mask_edit;
 mod mask_refine;
+mod panels;
 mod pending_saves;
 mod prefetch;
 mod preset_import;
@@ -124,6 +126,7 @@ pub use mask_edit::{
     linear_from_drag, mask_handles, move_handle, new_mask, radial_from_drag, stroke_dabs, stroke_end,
 };
 pub use mask_refine::{RangeKind, RefineParam};
+pub use panels::{PanelLayout, PanelSide, SLIDER_LABEL_WIDTH, slider_width};
 pub use pending_saves::{PendingSaves, SaveTicket};
 pub use prefetch::Prefetch;
 pub use preset_import::{plan_preset_import, preset_import_status};

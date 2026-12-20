@@ -277,7 +277,7 @@ impl RawlabApp {
         egui::Panel::right("develop")
             .resizable(true)
             .default_size(320.0)
-            .show(ui, |ui| {
+            .show_collapsible(ui, &mut self.settings.panels.right, |ui| {
                 histogram_view(ui, self.histogram.as_ref(), &mut self.view.clipping);
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     preset_action = presets_section(ui, &self.presets);
@@ -307,7 +307,7 @@ impl RawlabApp {
             egui::Panel::left("history")
                 .resizable(true)
                 .default_size(200.0)
-                .show(ui, |ui| {
+                .show_collapsible(ui, &mut self.settings.panels.left, |ui| {
                     history_action = history_panel(
                         ui,
                         &photo.state,
@@ -339,7 +339,7 @@ impl RawlabApp {
         if self.photo.is_some() {
             egui::Panel::top("view bar").show(ui, |ui| view_bar(ui, &mut self.view));
         }
-        if !self.library.photos().is_empty() {
+        if self.settings.panels.filmstrip && !self.library.photos().is_empty() {
             let current = self.photo.as_ref().and_then(|p| p.id);
             let out = egui::Panel::bottom("filmstrip")
                 .show(ui, |ui| filmstrip(ui, &self.library, &mut self.thumbs, current))
@@ -387,6 +387,8 @@ impl eframe::App for RawlabApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_jobs(&ctx);
+        // Tab, the Panels menu or dragging a panel shut can change which panels show.
+        let panels = self.settings.panels;
         if capture_shortcut_key(&ctx, &mut self.settings.shortcuts, &mut self.shortcut_editor) {
             self.save_settings();
         }
@@ -408,6 +410,9 @@ impl eframe::App for RawlabApp {
         match self.module {
             Module::Library => self.library_module(ui, &ctx),
             Module::Develop => self.develop_module(ui),
+        }
+        if self.settings.panels != panels {
+            self.save_settings();
         }
         if shortcuts_window(
             &ctx,

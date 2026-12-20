@@ -41,6 +41,24 @@ impl RawlabApp {
         if help {
             self.show_shortcuts = !self.show_shortcuts;
         }
+        if !typing && self.gate.is_none() {
+            // Shift first: a pattern without Shift also matches a press with Shift held.
+            let (all, sides) = ctx.input_mut(|i| {
+                use egui::{Key, Modifiers};
+                let all = i.consume_key(Modifiers::SHIFT, Key::Tab);
+                (all, !all && i.consume_key(Modifiers::NONE, Key::Tab))
+            });
+            if all || sides {
+                // egui would also read Tab as "focus the next widget", and a focused widget
+                // turns the single-key shortcuts off. Nothing has focus here, so keep it so.
+                ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            }
+            if all {
+                self.settings.panels.toggle_all();
+            } else if sides {
+                self.settings.panels.toggle_sides();
+            }
+        }
         if has(Command::VirtualCopy) {
             // The active photo: the one in Develop, or the Library's.
             let id = match self.module {
