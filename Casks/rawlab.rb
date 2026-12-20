@@ -7,7 +7,7 @@
 # `version` must equal the workspace version in Cargo.toml (a test in rawlab-app checks it);
 # tools/release.sh updates both.
 cask "rawlab" do
-  version "0.2.0"
+  version "0.3.0"
   # The DMG is built by this repository's release workflow and served by GitHub over HTTPS.
   # A pinned checksum would need a commit after every build, so it is not checked.
   sha256 :no_check
